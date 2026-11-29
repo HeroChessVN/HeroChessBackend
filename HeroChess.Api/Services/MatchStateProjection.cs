@@ -8,7 +8,7 @@ namespace HeroChess.Api.Services;
 
 public static class MatchStateProjection
 {
-    public static JsonElement State(JsonElement stored, Side viewer, IReadOnlyDictionary<Guid, string>? heroNames = null)
+    public static JsonElement State(JsonElement stored, Side? viewer, IReadOnlyDictionary<Guid, string>? heroNames = null)
     {
         var state = stored.Deserialize<GameState>(GameJson.Options) ?? throw new InvalidOperationException("Invalid stored state.");
         state.RiverSnares.RemoveAll(trap => trap.Owner != viewer);
@@ -40,7 +40,7 @@ public static class MatchStateProjection
 
     public static bool HasPublicStakes(JsonElement state) => state.TryGetProperty("publicRiverStakes", out var value) && value.ValueKind == JsonValueKind.True;
 
-    public static JsonElement Events(JsonElement stored, Side viewer, bool publicRiverStakes = false)
+    public static JsonElement Events(JsonElement stored, Side? viewer, bool publicRiverStakes = false)
     {
         if (publicRiverStakes || stored.ValueKind != JsonValueKind.Array) return stored.Clone();
         var safe = stored.EnumerateArray().Where(e =>

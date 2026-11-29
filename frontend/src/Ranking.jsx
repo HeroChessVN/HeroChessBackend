@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api } from './api.js';
 import { query, rankBadge, recordLabel } from './records.js';
 
-export default function Ranking({ token, onError }) {
+export default function Ranking({ token, onOpenPlayer, onError }) {
   const [rows, setRows] = useState([]);
   const [cursor, setCursor] = useState(null);
   const [total, setTotal] = useState(0);
@@ -53,7 +53,9 @@ export default function Ranking({ token, onError }) {
               <thead><tr><th>Hạng</th><th>Người chơi</th><th>Elo</th><th>Trận</th><th>Thành tích</th></tr></thead>
               <tbody>{rows.map(row => <tr key={row.playerId} className={mine?.playerId === row.playerId ? 'me' : ''}>
                 <td><span className="rank-badge">{rankBadge(row.rank)}</span></td>
-                <td className="name">{row.displayName}</td>
+                <td className="name"><button className="secondary side-card-head" onClick={() => onOpenPlayer(row.playerId)} aria-label={`Xem hồ sơ ${row.displayName}`}>
+                  {row.avatarUrl ? <img className="avatar" src={row.avatarUrl} alt="" /> : <span className="avatar placeholder">{row.displayName?.slice(0, 1) || '?'}</span>}
+                  <span>{row.displayName}</span></button></td>
                 <td><strong>{row.rating}</strong></td>
                 <td>{row.gamesPlayed}</td>
                 <td>{recordLabel(row)}</td>

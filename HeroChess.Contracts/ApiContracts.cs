@@ -9,13 +9,13 @@ public sealed record ApiError(string Code, string Message, string? RequestId = n
 
 // MeDto: userId/role/status chung; chỉ Player có playerId/isGuest/coinBalance/elo, Admin trả các trường game null.
 public sealed record MeDto(Guid UserId, string DisplayName, string Role, string Status, Guid? PlayerId = null, bool? IsGuest = null, string? CoinBalance = null, int? Elo = null,
-    string? AvatarName = null, string? FrameName = null, string? AvatarUrl = null, string? Description = null);
+    string? AvatarName = null, string? FrameName = null, string? AvatarUrl = null, string? Description = null, string? Uid = null);
 
 // UpdateProfileRequest: Sửa hồ sơ hiển thị; field null nghĩa là giữ nguyên giá trị đang lưu.
 public sealed record UpdateProfileRequest(string? DisplayName = null, string? AvatarName = null, string? FrameName = null, string? Description = null);
 
 // PlayerProfileDto: Hồ sơ công khai của một tài khoản trong trận; không chứa email hay dữ liệu riêng tư.
-public sealed record PlayerProfileDto(Guid PlayerId, string DisplayName, int Elo, string? AvatarName, string? FrameName, string? AvatarUrl);
+public sealed record PlayerProfileDto(Guid PlayerId, string DisplayName, int Elo, string? AvatarName, string? FrameName, string? AvatarUrl, string? Uid = null);
 
 // MatchSidePlayerDto: Một phe trong trận kèm hồ sơ người chơi; phe bot không có hồ sơ.
 public sealed record MatchSidePlayerDto(string Side, bool IsBot,
@@ -164,12 +164,24 @@ public sealed record AdminAuditPageDto(IReadOnlyList<AdminAuditDto> Items, strin
 
 // RankingEntryDto: Một dòng bảng xếp hạng; chỉ có dữ liệu công khai, không lộ email hay thông tin nhạy cảm.
 public sealed record RankingEntryDto(int Rank, Guid PlayerId, string DisplayName, int Rating,
-    int GamesPlayed, int Wins, int Draws, int Losses);
+    int GamesPlayed, int Wins, int Draws, int Losses, string? AvatarUrl = null, string? AvatarName = null, string? FrameName = null);
 // RankingPageDto: Trang bảng xếp hạng cùng cursor tiếp theo (keyset theo rating rồi playerId).
 public sealed record RankingPageDto(IReadOnlyList<RankingEntryDto> Items, string? NextCursor, int Total);
 // MyRankingDto: Thông tin xếp hạng của người chơi hiện tại; null khi chưa có hồ sơ rating.
 public sealed record MyRankingDto(int? Rank, Guid PlayerId, string DisplayName, int Rating,
     int GamesPlayed, int Wins, int Draws, int Losses, int Total);
+
+public sealed record PublicPlayerProfileDto(PlayerProfileDto Player, string Description, MyRankingDto Ranking);
+public sealed record PublicMatchListItemDto(Guid MatchId, string Mode, string Status, string? Side,
+    string? Result, string? EndReason, DateTimeOffset CreatedAt, DateTimeOffset? EndedAt,
+    string? Outcome, int? EloBefore, int? EloAfter, int? EloDelta, double? DurationSeconds,
+    bool ReplayAvailable, IReadOnlyList<MatchSidePlayerDto> Sides);
+public sealed record PublicMatchPageDto(IReadOnlyList<PublicMatchListItemDto> Items, string? NextCursor);
+public sealed record PublicMatchSideDto(string Side, PlayerProfileDto? Player, bool IsBot,
+    string? Outcome, int? EloBefore, int? EloAfter, MatchSideLineupDto Lineup);
+public sealed record PublicMatchDetailDto(Guid MatchId, string Mode, string Status, string? Result,
+    string? EndReason, DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset? EndedAt,
+    IReadOnlyList<PublicMatchSideDto> Sides, bool ReplayAvailable, int ActionCount);
 // MatchDetailDto: Chi tiết một trận đã kết thúc: hai bên, kết quả, Elo, thời lượng, replay và lineup đã đóng băng.
 public sealed record MatchDetailDto(Guid MatchId, string Mode, string Status, string? Result, string? EndReason,
     DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset? EndedAt,

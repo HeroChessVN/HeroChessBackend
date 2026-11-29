@@ -6,6 +6,8 @@ import MatchView from './Match.jsx';
 import MatchDetail from './MatchDetail.jsx';
 import MatchHistory from './MatchHistory.jsx';
 import Ranking from './Ranking.jsx';
+import PlayerProfile from './PlayerProfile.jsx';
+import PlayerUid from './PlayerUid.jsx';
 import { botDifficultyLabels, modeLabel, outcomeLabel, statusLabel } from './records.js';
 
 const roomsPath = '/matchmaking/rooms';
@@ -41,6 +43,8 @@ export default function App() {
   const [botDifficulty, setBotDifficulty] = useState('medium');
   const [matchId, setMatchId] = useState(() => sessionStorage.getItem('heroChessMatchId'));
   const [detailId, setDetailId] = useState(null);
+  const [publicPlayerId, setPublicPlayerId] = useState(null);
+  const [publicMatchId, setPublicMatchId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [draftName, setDraftName] = useState('');
@@ -278,6 +282,7 @@ export default function App() {
           <div className="profile">{me?.avatarUrl ? <img className="avatar" src={me.avatarUrl} alt="" /> : <span className="avatar placeholder">{(me?.displayName || 'P').slice(0, 1)}</span>}
             <span>{me?.displayName || email || 'Player'}</span><strong>Elo {me?.elo ?? '—'}</strong><small>{me?.coinBalance ?? '—'} coin · {me?.role || '...'}</small></div></div>
         <section className="card profile-edit"><h2>Hồ sơ</h2>
+          <PlayerUid uid={me?.uid} />
           <div className="filters">
             <label>Tên hiển thị<input value={draftName} onChange={event => setDraftName(event.target.value)} maxLength={80} /></label>
             <label>Ảnh đại diện (mã)<input value={draftAvatar} onChange={event => setDraftAvatar(event.target.value)} placeholder="leloi" /></label>
@@ -315,7 +320,10 @@ export default function App() {
         onRematch={rematch} onContinue={() => openMatch(room.matchId, room.status)} onError={setError} />}
       {page === 'lineup' && catalog && <LineupEditor token={token} catalog={catalog} lineups={lineups} onChanged={refresh} onError={setError} />}
       {page === 'history' && <MatchHistory token={token} onOpenMatch={openDetail} onError={setError} />}
-      {page === 'ranking' && <Ranking token={token} onError={setError} />}
+      {page === 'ranking' && <Ranking token={token} onOpenPlayer={id => { setPublicPlayerId(id); setPage('player'); }} onError={setError} />}
+      {page === 'player' && publicPlayerId && <PlayerProfile key={publicPlayerId} token={token} playerId={publicPlayerId} onBack={() => setPage('ranking')} onOpenMatch={id => { setPublicMatchId(id); setPage('public-detail'); }} onError={setError} />}
+      {page === 'public-detail' && publicMatchId && <MatchDetail token={token} playerId={publicPlayerId} matchId={publicMatchId} onBack={() => setPage('player')} onOpenReplay={() => setPage('public-replay')} onError={setError} />}
+      {page === 'public-replay' && publicMatchId && <MatchView key={`public-${publicMatchId}`} token={token} matchId={publicMatchId} publicReplayPath={`/players/${publicPlayerId}/matches/${publicMatchId}/replay`} catalog={catalog} lineups={[]} backLabel="Hồ sơ" onBack={() => setPage('public-detail')} onError={setError} />}
       {page === 'detail' && detailId && <MatchDetail token={token} matchId={detailId} onOpenReplay={openReplay} onBack={() => setPage('history')} onError={setError} />}
       {page === 'match' && matchId && <MatchView key={matchId} token={token} matchId={matchId} catalog={catalog} lineups={lineups} matchInfo={currentMatch} playerId={me?.playerId} backLabel={inRoomMatch ? 'Phòng riêng' : 'Sảnh'} onBack={backFromMatch} onCancel={() => backFromMatch(true)} onError={setError} />}
     </div>

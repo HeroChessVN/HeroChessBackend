@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
-public sealed class RankingService(AppDbContext db)
+public sealed class RankingService(AppDbContext db, PlayerProfileService profiles)
 {
     // LeaderboardAsync: Xếp theo Elo giảm dần, tie-break playerId tăng dần; phân trang keyset (elo, playerId) và tính rank tuyệt đối.
     public async Task<RankingPageDto> LeaderboardAsync(int limit, string? cursor, CancellationToken ct)
@@ -25,10 +25,15 @@ public sealed class RankingService(AppDbContext db)
         string? next = rows.Count > limit && page.Length > 0 ? CursorCodec.FormatRating(page[^1].Elo, page[^1].PlayerId) : null;
         var total = await db.Ratings.AsNoTracking().CountAsync(ct);
         var items = new List<RankingEntryDto>(page.Length);
+        var playerProfiles = await profiles.ForPlayersAsync(page.Select(x => x.PlayerId), null, ct);
         // Hạng tuyệt đối của dòng đầu; các dòng sau tăng dần vì tie-break theo playerId là duy nhất.
         var rank = page.Length == 0 ? 0 : await RankOfAsync(page[0].Elo, page[0].PlayerId, ct);
         foreach (var row in page)
-            items.Add(new RankingEntryDto(rank++, row.PlayerId, row.DisplayName, row.Elo, row.GamesPlayed, row.Wins, row.Draws, row.Losses));
+        {
+            var profile = playerProfiles.GetValueOrDefault(row.PlayerId);
+            items.Add(new RankingEntryDto(rank++, row.PlayerId, row.DisplayName, row.Elo, row.GamesPlayed, row.Wins, row.Draws, row.Losses,
+                profile?.AvatarUrl, profile?.AvatarName, profile?.FrameName));
+        }
         return new(items, next, total);
     }
 

@@ -11,13 +11,13 @@ BEGIN
 
  CREATE TEMP TABLE rollout_catalog ON COMMIT DROP AS
  SELECT * FROM (VALUES
- ('tran-thanh-tong-general','tranthanhtong',0,true),('nguyen-nhac-general','nguyennhac',0,true),
- ('mac-dinh-chi-advisor','macdinhchi',0,true),('nguyen-trai-1-advisor','nguyentrai',0,true),
- ('nguyen-binh-khiem-advisor','nguyenbinhkhiem',0,true),('le-khoi-elephant','lekhoi',0,true),
- ('le-van-hung-elephant','levanhung',0,true),('tran-khanh-du-rook','trankhanhdu',0,true),
- ('tran-quang-dieu-rook','tranquangdieu',0,true),('tran-quoc-toan-horse','tranquoctoan',0,true),
- ('le-sat-horse','lesat',0,true),('nguyen-xi-cannon','nguyenxi',0,true),
- ('nguyen-van-tuyet-cannon','nguyenvantuyet',0,true),('linh-nha-tran-soldier','linhnhatran',0,true),
+ ('tran-thanh-tong-general','tranthanhtong',100,true),('nguyen-nhac-general','nguyennhac',100,true),
+ ('mac-dinh-chi-advisor','macdinhchi',100,true),('nguyen-trai-1-advisor','nguyentrai',100,true),
+ ('nguyen-binh-khiem-advisor','nguyenbinhkhiem',100,true),('le-khoi-elephant','lekhoi',100,true),
+ ('le-van-hung-elephant','levanhung',100,true),('tran-khanh-du-rook','trankhanhdu',100,true),
+ ('tran-quang-dieu-rook','tranquangdieu',100,true),('tran-quoc-toan-horse','tranquoctoan',100,true),
+ ('le-sat-horse','lesat',100,true),('nguyen-xi-cannon','nguyenxi',100,true),
+ ('nguyen-van-tuyet-cannon','nguyenvantuyet',100,true),('linh-nha-tran-soldier','linhnhatran',100,true),
  ('tran-nhat-duat-advisor','trannhatduat',100,false),('le-lai-advisor','lelai',200,false),
  ('tran-thu-do-advisor','tranthudo',200,false),('nguyen-nhac-advisor','nguyennhac',200,false),
  ('nguyen-lu-advisor','nguyenlu_rig',200,false),('dinh-le-cannon','dinhle',100,false),
@@ -106,7 +106,7 @@ BEGIN
 
  UPDATE hero_chess.hero SET is_starter=false WHERE is_starter;
  UPDATE hero_chess.hero h SET coin_price=c.price,is_starter=c.starter,
-  is_in_shop=NOT c.starter AND c.model_key IS NOT NULL,asset_key=c.model_key
+  is_in_shop=c.model_key IS NOT NULL,asset_key=c.model_key
  FROM pg_temp.rollout_catalog c WHERE h.code=c.code;
  IF to_regclass('hero_chess.starter_hero_config') IS NOT NULL THEN
   EXECUTE 'INSERT INTO hero_chess.starter_hero_config(hero_id,position)

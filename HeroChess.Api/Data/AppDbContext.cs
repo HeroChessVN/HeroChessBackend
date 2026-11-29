@@ -55,6 +55,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasDiscriminator(x => x.Role).HasValue<User>("unassigned").HasValue<Player>("player").HasValue<Admin>("admin");
             e.HasIndex(x => x.NormalizedUserName).IsUnique();
             e.HasIndex(x => x.NormalizedEmail).IsUnique();
+            e.Property(x => x.Uid).HasMaxLength(12).IsRequired().ValueGeneratedOnAdd();
+            e.Property(x => x.Uid).Metadata.SetAfterSaveBehavior(Microsoft.EntityFrameworkCore.Metadata.PropertySaveBehavior.Ignore);
+            e.HasIndex(x => x.Uid).IsUnique().HasDatabaseName("uq_user_account_uid");
         });
         model.Entity<AuthIdentity>(e => { Table(e, "auth_identity"); e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId); });
         model.Entity<PlayerWallet>(e => { e.ToTable("player_wallet", "hero_chess"); e.HasKey(x => x.PlayerId); e.Property(x => x.PlayerId).HasColumnName("player_id"); e.HasOne<Player>().WithOne().HasForeignKey<PlayerWallet>(x => x.PlayerId); });

@@ -30,6 +30,10 @@ public sealed class AdminModuleTests : IClassFixture<HeroChessFactory>
         Assert.Equal(HttpStatusCode.Forbidden, (await player.GetAsync("/api/v1/admin/stats")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await player.GetAsync("/api/v1/admin/players")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await player.GetAsync("/api/v1/admin/gift-codes")).StatusCode);
+        var admin = await AdminClient();
+        var publicProfile = $"/api/v1/players/{Guid.NewGuid()}";
+        foreach (var suffix in new[] { "", "/matches", $"/matches/{Guid.NewGuid()}", $"/matches/{Guid.NewGuid()}/replay" })
+            Assert.Equal(HttpStatusCode.Forbidden, (await admin.GetAsync(publicProfile + suffix)).StatusCode);
     }
 
     [Fact]

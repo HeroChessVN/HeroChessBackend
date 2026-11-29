@@ -11,13 +11,14 @@ namespace HeroChess.Api.Services;
 public sealed class MatchHistoryService(AppDbContext db, PlayerProfileService profiles, HeroNameLookup heroNames)
 {
     // ListAsync: Phân trang keyset theo thời điểm/ID; chỉ liệt kê trận actor tham gia. Lọc theo mode và kết quả nếu có.
-    public async Task<MatchPageDto> ListAsync(Guid playerId, string? cursor, int limit, string? mode, string? outcome, CancellationToken ct)
+    public async Task<MatchPageDto> ListAsync(Guid playerId, string? cursor, int limit, string? mode, string? outcome, CancellationToken ct, bool publicView = false)
     {
         limit = Math.Clamp(limit, 1, 50);
         var query = from p in db.MatchParticipants.AsNoTracking()
                     join m in db.Matches.AsNoTracking() on p.MatchId equals m.Id
                     where p.PlayerId == playerId
                     select new { Match = m, p.Side };
+        if (publicView) query = query.Where(x => x.Match.Status == "completed" && x.Match.EndedAt != null);
         if (!string.IsNullOrWhiteSpace(cursor))
         {
             var (at, id) = CursorCodec.Parse(cursor);
@@ -68,11 +69,13 @@ public sealed class MatchHistoryService(AppDbContext db, PlayerProfileService pr
     }
 
     // DetailAsync: Chi tiết trận cho participant; đối thủ, Elo, thời lượng và lineup đã đóng băng.
-    public async Task<MatchDetailDto> DetailAsync(Guid playerId, Guid matchId, CancellationToken ct)
+    public async Task<MatchDetailDto> DetailAsync(Guid playerId, Guid matchId, CancellationToken ct, bool publicView = false)
     {
         var match = await db.Matches.AsNoTracking().SingleOrDefaultAsync(x => x.Id == matchId, ct)
             ?? throw new ApiException(404, "MATCH_NOT_FOUND", "The match was not found.");
         var sides = await SidesOfAsync([matchId], ct);
+        if (publicView && (match.Status != "completed" || match.EndedAt is null))
+            throw new ApiException(404, "MATCH_NOT_FOUND", "The match was not found.");
         if (!sides.Any(x => x.PlayerId == playerId)) throw new ApiException(404, "MATCH_NOT_FOUND", "The match was not found.");
         var actionCount = await db.MatchActions.AsNoTracking().CountAsync(x => x.MatchId == matchId, ct);
         var lineups = await LineupOfAsync(matchId, sides, ct);
@@ -100,16 +103,18 @@ public sealed class MatchHistoryService(AppDbContext db, PlayerProfileService pr
     }
 
     // ReplayAsync: Participant xem được action sau khi trận bắt đầu; đọc theo sequence, trả cursor cho trang tiếp.
-    public async Task<ReplayPageDto> ReplayAsync(Guid playerId, Guid matchId, int afterSequence, int limit, CancellationToken ct)
+    public async Task<ReplayPageDto> ReplayAsync(Guid playerId, Guid matchId, int afterSequence, int limit, CancellationToken ct, bool publicView = false)
     {
         limit = Math.Clamp(limit, 1, 100);
         var match = await db.Matches.AsNoTracking().SingleOrDefaultAsync(x => x.Id == matchId, ct);
         var participant = await db.MatchParticipants.AsNoTracking().SingleOrDefaultAsync(x => x.MatchId == matchId && x.PlayerId == playerId, ct);
         if (match is null || participant is null)
             throw new ApiException(404, "MATCH_NOT_FOUND", "The match was not found.");
+        if (publicView && (match.Status != "completed" || match.EndedAt is null))
+            throw new ApiException(404, "MATCH_NOT_FOUND", "The match was not found.");
         if (match.Status is not ("active" or "completed" or "cancelled")) throw new ApiException(409, "REPLAY_NOT_AVAILABLE", "Actions are available after the match starts.");
         var rows = await db.MatchActions.AsNoTracking().Where(x => x.MatchId == matchId && x.SequenceNo > afterSequence).OrderBy(x => x.SequenceNo).Take(limit + 1).ToListAsync(ct);
-        var viewer = participant.Side == "red" ? Side.Red : Side.Black;
+        Side? viewer = publicView ? null : participant.Side == "red" ? Side.Red : Side.Black;
         // Tên tướng để bù cho stateAfter lưu từ trước khi có heroName.
         var names = await heroNames.MissingAsync(db, rows.Select(x => x.StateAfter.RootElement), ct);
         var entries = rows.Take(limit).Select(x =>

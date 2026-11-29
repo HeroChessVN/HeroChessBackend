@@ -4,7 +4,7 @@ import { durationLabel, eloClass, eloLabel, endReasonLabel, modeLabel, outcomeCl
 
 const classes = { general: 'TƯỚNG', advisor: 'SĨ', elephant: 'TƯỢNG', rook: 'XE', cannon: 'PHÁO', horse: 'MÃ', soldier: 'TỐT' };
 
-export default function MatchDetail({ token, matchId, onOpenReplay, onBack, onError }) {
+export default function MatchDetail({ token, matchId, playerId, onOpenReplay, onBack, onError }) {
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -12,12 +12,12 @@ export default function MatchDetail({ token, matchId, onOpenReplay, onBack, onEr
   useEffect(() => {
     let live = true;
     setLoading(true); setError(null);
-    api(token, `/matches/${matchId}`)
+    api(token, playerId ? `/players/${playerId}/matches/${matchId}` : `/matches/${matchId}`)
       .then(value => { if (live) setDetail(value); })
       .catch(failure => { if (live) { if (failure.status === 401) onError(failure); else setError(failure); } })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [token, matchId, onError]);
+  }, [token, matchId, playerId, onError]);
 
   if (loading) return <div className="page"><p className="muted">Đang tải chi tiết trận…</p></div>;
   if (error) return <div className="page"><div className="error" role="alert"><strong>{error.code || 'Lỗi'}</strong>: {error.message}</div>
@@ -55,7 +55,7 @@ export default function MatchDetail({ token, matchId, onOpenReplay, onBack, onEr
         </div>
         <small>Elo {side.eloBefore ?? '—'} → {side.eloAfter ?? '—'}
           {side.eloBefore != null && side.eloAfter != null && <> (<span className={`elo ${eloClass(side.eloAfter - side.eloBefore)}`}>{eloLabel(side.eloAfter - side.eloBefore)}</span>)</>}
-          {' · '}thưởng {side.coinReward} coin</small>
+          {side.coinReward != null && <> · thưởng {side.coinReward} coin</>}</small>
         <h3>Đội hình đã dùng</h3>
         {!side.lineup?.entries?.length ? <p className="muted">Không có dữ liệu đội hình.</p>
           : <div className="lineup-grid">{side.lineup.entries.map(entry => <div className="lineup-cell" key={entry.slotNo}>

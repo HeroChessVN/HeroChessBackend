@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api } from './api.js';
 import { query, durationLabel, eloClass, eloLabel, endReasonLabel, modeLabel, outcomeClass, outcomeLabel, playerName, sideLabel, statusLabel } from './records.js';
 
-export default function MatchHistory({ token, onOpenMatch, onError }) {
+export default function MatchHistory({ token, playerId, onOpenMatch, onError }) {
+  const path = playerId ? `/players/${playerId}/matches` : '/matches';
   const [items, setItems] = useState([]);
   const [cursor, setCursor] = useState(null);
   const [mode, setMode] = useState('');
@@ -14,27 +15,27 @@ export default function MatchHistory({ token, onOpenMatch, onError }) {
   const load = useCallback(async () => {
     setLoading(true); setError(null);
     try {
-      const page = await api(token, `/matches${query({ limit: 20, mode, outcome })}`);
+      const page = await api(token, `${path}${query({ limit: 20, mode, outcome })}`);
       setItems(page.items); setCursor(page.nextCursor);
     } catch (failure) {
       if (failure.status === 401) onError(failure); else setError(failure);
     } finally { setLoading(false); }
-  }, [token, mode, outcome, onError]);
+  }, [token, path, mode, outcome, onError]);
 
   useEffect(() => { load(); }, [load]);
 
   async function loadMore() {
     setLoadingMore(true); setError(null);
     try {
-      const page = await api(token, `/matches${query({ limit: 20, cursor, mode, outcome })}`);
+      const page = await api(token, `${path}${query({ limit: 20, cursor, mode, outcome })}`);
       setItems(previous => [...previous, ...page.items]); setCursor(page.nextCursor);
     } catch (failure) { setError(failure); } finally { setLoadingMore(false); }
   }
 
   return <div className="page">
     <div className="section-head"><div>
-      <span className="eyebrow">LỊCH SỬ</span><h1>Trận đấu của bạn</h1>
-      <p className="muted">Chỉ hiển thị các trận bạn đã tham gia, mới nhất trước.</p>
+      <span className="eyebrow">LỊCH SỬ</span><h1>{playerId ? 'Lịch sử đấu' : 'Trận đấu của bạn'}</h1>
+      <p className="muted">{playerId ? 'Chỉ hiển thị các trận đã hoàn tất, mới nhất trước.' : 'Chỉ hiển thị các trận bạn đã tham gia, mới nhất trước.'}</p>
     </div><button className="secondary" onClick={load} disabled={loading}>Làm mới</button></div>
 
     <div className="filters">
@@ -60,8 +61,8 @@ export default function MatchHistory({ token, onOpenMatch, onError }) {
             </div>
             <div className="match-row-meta">
               <span className={`elo ${eloClass(item.eloDelta)}`}>{eloLabel(item.eloDelta)} Elo</span>
-              {item.ratingChange !== 0 && <small>Đổi điểm: {eloLabel(item.ratingChange)}</small>}
-              {item.bonus !== 0 && <small>Thưởng: {item.bonus} coin</small>}
+              {item.ratingChange != null && item.ratingChange !== 0 && <small>Đổi điểm: {eloLabel(item.ratingChange)}</small>}
+              {item.bonus != null && item.bonus !== 0 && <small>Thưởng: {item.bonus} coin</small>}
               <small>{item.replayAvailable ? 'Có replay' : item.status === 'completed' ? 'Không có replay' : 'Chưa kết thúc'}</small>
             </div>
           </button>;})}</div>

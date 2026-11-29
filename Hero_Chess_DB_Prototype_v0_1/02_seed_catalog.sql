@@ -163,13 +163,13 @@ ON CONFLICT(code) DO NOTHING;
 --      no gameplay meaning assigned in this step.
 --    Pham Ngu Lao: note "8d( co the 9d)" stored as 8d; 9d ambiguity noted.
 WITH release_prices(code,model_key,price,starter) AS (VALUES
- ('tran-thanh-tong-general','tranthanhtong',0,true),('nguyen-nhac-general','nguyennhac',0,true),
- ('mac-dinh-chi-advisor','macdinhchi',0,true),('nguyen-trai-1-advisor','nguyentrai',0,true),
- ('nguyen-binh-khiem-advisor','nguyenbinhkhiem',0,true),('le-khoi-elephant','lekhoi',0,true),
- ('le-van-hung-elephant','levanhung',0,true),('tran-khanh-du-rook','trankhanhdu',0,true),
- ('tran-quang-dieu-rook','tranquangdieu',0,true),('tran-quoc-toan-horse','tranquoctoan',0,true),
- ('le-sat-horse','lesat',0,true),('nguyen-xi-cannon','nguyenxi',0,true),
- ('nguyen-van-tuyet-cannon','nguyenvantuyet',0,true),('linh-nha-tran-soldier','linhnhatran',0,true),
+ ('tran-thanh-tong-general','tranthanhtong',100,true),('nguyen-nhac-general','nguyennhac',100,true),
+ ('mac-dinh-chi-advisor','macdinhchi',100,true),('nguyen-trai-1-advisor','nguyentrai',100,true),
+ ('nguyen-binh-khiem-advisor','nguyenbinhkhiem',100,true),('le-khoi-elephant','lekhoi',100,true),
+ ('le-van-hung-elephant','levanhung',100,true),('tran-khanh-du-rook','trankhanhdu',100,true),
+ ('tran-quang-dieu-rook','tranquangdieu',100,true),('tran-quoc-toan-horse','tranquoctoan',100,true),
+ ('le-sat-horse','lesat',100,true),('nguyen-xi-cannon','nguyenxi',100,true),
+ ('nguyen-van-tuyet-cannon','nguyenvantuyet',100,true),('linh-nha-tran-soldier','linhnhatran',100,true),
  ('tran-nhat-duat-advisor','trannhatduat',100,false),('le-lai-advisor','lelai',200,false),
  ('tran-thu-do-advisor','tranthudo',200,false),('nguyen-nhac-advisor','nguyennhac',200,false),
  ('nguyen-lu-advisor','nguyenlu_rig',200,false),('dinh-le-cannon','dinhle',100,false),
@@ -250,7 +250,7 @@ FROM (VALUES
  JOIN release_prices release ON release.code=seeded.code
  ON CONFLICT (code) DO NOTHING;
 INSERT INTO hero(code,class_code,name,setup_points,coin_price,is_starter,is_enabled,asset_key)
-VALUES ('linh-nha-tran-soldier','SOLDIER','Lính nhà Trần',1,0,true,true,'linhnhatran'),
+VALUES ('linh-nha-tran-soldier','SOLDIER','Lính nhà Trần',1,100,true,true,'linhnhatran'),
  ('linh-nha-le-soldier','SOLDIER','Lính nhà Lê',1,100,false,true,'linhnhale'),
  ('linh-nha-tay-son-soldier','SOLDIER','Lính nhà Tây Sơn',1,100,false,true,'linhnhatayson')
 ON CONFLICT(code) DO NOTHING;

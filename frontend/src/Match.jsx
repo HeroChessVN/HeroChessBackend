@@ -21,7 +21,7 @@ function forecastLabel({ side, action, from, pieceClass, pieceName, skillName })
   return `${label} · dùng ${skillName || (action.type === 'team_skill' ? `Command Skill ô ${action.slot}` : 'Hero Skill')}`;
 }
 
-export default function MatchView({ token, matchId, catalog, lineups, matchInfo, playerId, backLabel = 'Sảnh', onBack, onCancel, onError }) {
+export default function MatchView({ token, matchId, publicReplayPath, catalog, lineups, matchInfo, playerId, backLabel = 'Sảnh', onBack, onCancel, onError }) {
   const [selection, setSelection] = useState(null);
   const [snapshot, setSnapshot] = useState(null);
   const [legal, setLegal] = useState([]);
@@ -96,6 +96,7 @@ export default function MatchView({ token, matchId, catalog, lineups, matchInfo,
 
   const refresh = useCallback(options => viewSession.current === viewKey ? syncRef.current?.refresh(options) ?? Promise.resolve() : Promise.resolve(), [viewKey]);
   useEffect(() => {
+    if (publicReplayPath) return;
     const sync = createMatchRefresh(async signal => {
       if (!latestSnapshot.current) {
         const stage = await api(token, `/matches/${matchId}/selection`, { signal });
@@ -109,9 +110,10 @@ export default function MatchView({ token, matchId, catalog, lineups, matchInfo,
     syncRef.current = sync;
     setSnapshot(latestSnapshot.current); setSelection(null);
     return () => { sync.dispose(); if (syncRef.current === sync) syncRef.current = null; };
-  }, [token, matchId, viewKey, accept]);
+  }, [token, matchId, viewKey, accept, publicReplayPath]);
 
   useEffect(() => {
+    if (publicReplayPath) return;
     let stopped = false, timer, failures = 0, terminalReads = 0, retryAfter = 0;
     async function poll() {
       try {
@@ -128,7 +130,7 @@ export default function MatchView({ token, matchId, catalog, lineups, matchInfo,
     }
     poll();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [refresh]);
+  }, [refresh, publicReplayPath]);
 
   useEffect(() => {
     if (snapshot?.status !== 'active') { setSocketStatus('chờ bắt đầu trận'); return; }
@@ -254,26 +256,26 @@ export default function MatchView({ token, matchId, catalog, lineups, matchInfo,
   }
 
   useEffect(() => {
-    if (snapshot?.status !== 'active' && snapshot?.status !== 'completed') return;
+    if (!publicReplayPath && snapshot?.status !== 'active' && snapshot?.status !== 'completed') return;
     let current = true;
     setHistoryError(false);
     async function loadHistory() {
       const cached = historyCache.current?.matchId === matchId ? historyCache.current.entries : [];
       const all = [...cached]; let after = cached.at(-1)?.sequenceNo ?? -1;
       do {
-        const page = await api(token, `/matches/${matchId}/replay?afterSequence=${after}&limit=100`);
+        const page = await api(token, `${publicReplayPath || `/matches/${matchId}/replay`}?afterSequence=${after}&limit=100`);
         all.push(...page.entries); after = page.nextAfterSequence ?? -1;
       } while (after >= 0);
-      if (snapshot.status === 'completed' && !all.length) throw new Error('Replay không có bàn cờ ban đầu.');
+      if ((publicReplayPath || snapshot?.status === 'completed') && !all.length) throw new Error('Replay không có bàn cờ ban đầu.');
       if (current) {
         historyCache.current = { matchId, entries: all };
         setHistory(all);
-        if (snapshot.status === 'completed' && all.length) { setReplay(all); setReplayIndex(0); }
+        if ((publicReplayPath || snapshot?.status === 'completed') && all.length) { setReplay(all); setReplayIndex(0); }
       }
     }
     loadHistory().catch(error => { if (current) { setHistoryError(true); onError(error); } });
     return () => { current = false; };
-  }, [token, matchId, snapshot?.version, snapshot?.status, historyRetry]);
+  }, [token, matchId, publicReplayPath, snapshot?.version, snapshot?.status, historyRetry]);
 
   // Replay autoplay: Bước tiếp theo mỗi 900ms; dừng ở bước cuối.
   useEffect(() => {
@@ -370,7 +372,7 @@ export default function MatchView({ token, matchId, catalog, lineups, matchInfo,
     {status === 'selecting' && <MatchSelection selection={selection} catalog={catalog} lineups={lineups} ownSide={matchInfo?.side} playerId={playerId}
       matchCreatedAt={matchInfo?.createdAt} selectedLineupId={selectedLineupId}
       onPickLineup={setSelectedLineupId} onSelect={selectLineup} onConfirm={confirm} onCancel={cancel} busy={busy} />}
-    {snapshot?.status === 'completed' && !replay ? <div className="card"><p className="hint">{historyError ? 'Không tải được replay.' : 'Đang tải replay từ bước 0…'}</p>{historyError && <button onClick={() => setHistoryRetry(value => value + 1)}>Thử lại</button>}</div> : <div className="battle-layout"><section className="board-wrap"><div className="board" role="grid" aria-label="Bàn cờ Hero Chess">{ys.flatMap(y => xs.map(x => {
+    {(publicReplayPath || snapshot?.status === 'completed') && !replay ? <div className="card"><p className="hint">{historyError ? 'Không tải được replay.' : 'Đang tải replay từ bước 0…'}</p>{historyError && <button onClick={() => setHistoryRetry(value => value + 1)}>Thử lại</button>}</div> : <div className="battle-layout"><section className="board-wrap"><div className="board" role="grid" aria-label="Bàn cờ Hero Chess">{ys.flatMap(y => xs.map(x => {
       const piece = pieces.find(item => item.position.x === x && item.position.y === y);
       const obstacle = obstacles.find(item => item.position?.x === x && item.position?.y === y);
       const stake = obstacles.find(item => item.kind === 'thd_tuong_coc' && item.position?.x === x && item.position?.y === y);
