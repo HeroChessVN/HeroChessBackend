@@ -11,7 +11,7 @@ using Xunit;
 
 namespace HeroChess.IntegrationTests;
 
-public sealed class AdminModuleTests : IClassFixture<HeroChessFactory>
+public sealed partial class AdminModuleTests : IClassFixture<HeroChessFactory>
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly HeroChessFactory _factory;

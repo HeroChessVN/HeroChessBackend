@@ -232,23 +232,32 @@ public sealed record AdminBotAnalyticsDto(int BotMatches, int BotWins, int Playe
 
 // AdminGiftCodeDto: Một gift code kèm số lượt đã quy đổi.
 public sealed record AdminGiftCodeDto(Guid Id, string Code, string RewardKind, int RewardQuantity, Guid? RewardHeroId,
-    Guid? RewardCosmeticId, DateTimeOffset StartsAt, DateTimeOffset? ExpiresAt, int MaxRedemptions, int MaxPerPlayer,
-    bool IsActive, int RedemptionCount, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+    Guid? RewardCosmeticId, DateTimeOffset StartsAt, DateTimeOffset? ExpiresAt, int? MaxRedemptions, int MaxPerPlayer,
+    bool IsActive, int RedemptionCount, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
+    string Audience = "all", string UsageMode = "per_player", IReadOnlyList<GiftCodePlayerDto>? Recipients = null, GiftCodeRewardsDto? Rewards = null);
+
+public sealed record GiftCodeHeroDto(Guid HeroId, string HeroName, string HeroCode);
+public sealed record GiftCodeRewardsDto(int CoinAmount, IReadOnlyList<GiftCodeHeroDto> Heroes, IReadOnlyList<Guid>? SkippedHeroIds = null);
+
+public sealed record GiftCodePlayerDto(Guid PlayerId, string DisplayName, string Uid);
+public sealed record GiftCodePlayerPageDto(IReadOnlyList<GiftCodePlayerDto> Items, string? NextCursor, int Total);
 
 // AdminGiftCodePageDto: Trang danh sách gift code.
 public sealed record AdminGiftCodePageDto(IReadOnlyList<AdminGiftCodeDto> Items, string? NextCursor, int Total);
 
 // AdminGiftCodeUpsertRequest: Tạo gift code; để trống Code để server sinh mã.
 public sealed record AdminGiftCodeUpsertRequest(string? Code, string RewardKind, int RewardQuantity, Guid? RewardHeroId,
-    Guid? RewardCosmeticId, DateTimeOffset? StartsAt, DateTimeOffset? ExpiresAt, int MaxRedemptions, int MaxPerPlayer,
-    bool? IsActive, string? Reason);
+    Guid? RewardCosmeticId, DateTimeOffset? StartsAt, DateTimeOffset? ExpiresAt, int? MaxRedemptions, int MaxPerPlayer,
+    bool? IsActive, string? Reason, string Audience = "all", string UsageMode = "per_player", IReadOnlyList<Guid>? PlayerIds = null,
+    int CoinAmount = 0, IReadOnlyList<Guid>? RewardHeroIds = null);
 
 // AdminGiftCodeUpdateRequest: Sửa cấu hình gift code.
-public sealed record AdminGiftCodeUpdateRequest(bool? IsActive, DateTimeOffset? ExpiresAt, int? MaxRedemptions, int? MaxPerPlayer, string? Reason);
+public sealed record AdminGiftCodeUpdateRequest(bool? IsActive, DateTimeOffset? ExpiresAt, int? MaxRedemptions, int? MaxPerPlayer, string? Reason,
+    bool ClearExpiry = false, bool ClearMaxRedemptions = false);
 
 // AdminGiftCodeRedemptionDto: Một lần quy đổi gift code.
 public sealed record AdminGiftCodeRedemptionDto(Guid Id, Guid PlayerId, string? PlayerDisplayName, string RewardKind,
-    int RewardQuantity, long? CoinBalanceAfter, DateTimeOffset RedeemedAt);
+    int RewardQuantity, long? CoinBalanceAfter, DateTimeOffset RedeemedAt, GiftCodeRewardsDto? Rewards = null);
 
 // AdminGiftCodeRedemptionPageDto: Trang lịch sử quy đổi.
 public sealed record AdminGiftCodeRedemptionPageDto(IReadOnlyList<AdminGiftCodeRedemptionDto> Items, string? NextCursor, int Total);
@@ -257,7 +266,8 @@ public sealed record AdminGiftCodeRedemptionPageDto(IReadOnlyList<AdminGiftCodeR
 public sealed record RedeemGiftCodeRequest(string Code);
 
 // RedeemGiftCodeDto: Kết quả quy đổi gift code cho người chơi.
-public sealed record RedeemGiftCodeDto(string Code, string RewardKind, int RewardQuantity, Guid? HeroId, Guid? CosmeticId, string CoinBalance);
+public sealed record RedeemGiftCodeDto(string Code, string RewardKind, int RewardQuantity, Guid? HeroId, Guid? CosmeticId, string CoinBalance,
+    GiftCodeRewardsDto? Rewards = null);
 
 // ---------- Admin account ----------
 

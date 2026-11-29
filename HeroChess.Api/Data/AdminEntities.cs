@@ -21,9 +21,12 @@ public sealed class GiftCode
     public int RewardQuantity { get; set; }
     public Guid? RewardHeroId { get; set; }
     public Guid? RewardCosmeticId { get; set; }
+    public int RewardCoins { get; set; }
     public DateTimeOffset StartsAt { get; set; }
     public DateTimeOffset? ExpiresAt { get; set; }
-    public int MaxRedemptions { get; set; }
+    public int? MaxRedemptions { get; set; }
+    public string Audience { get; set; } = "all";
+    public string UsageMode { get; set; } = "per_player";
     public int MaxPerPlayer { get; set; } = 1;
     public bool IsActive { get; set; } = true;
     public Guid CreatedBy { get; set; }
@@ -32,6 +35,12 @@ public sealed class GiftCode
 }
 
 // GiftCodeRedemption: Một lần quy đổi; redemption_no để giữ giới hạn nhiều lần cho mỗi player.
+public sealed class GiftCodeRecipient
+{
+    public Guid GiftCodeId { get; set; }
+    public Guid PlayerId { get; set; }
+}
+
 public sealed class GiftCodeRedemption
 {
     public Guid Id { get; set; }
@@ -41,5 +50,12 @@ public sealed class GiftCodeRedemption
     public string RewardKind { get; set; } = "";
     public int RewardQuantity { get; set; }
     public long? CoinBalanceAfter { get; set; }
+    public JsonDocument Rewards { get; set; } = JsonDocument.Parse("{}");
     public DateTimeOffset RedeemedAt { get; set; }
+}
+
+public sealed class GiftCodeRewardHero
+{
+    public Guid GiftCodeId { get; set; }
+    public Guid HeroId { get; set; }
 }
