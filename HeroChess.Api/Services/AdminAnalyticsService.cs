@@ -10,28 +10,30 @@ namespace HeroChess.Api.Services;
 public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
 {
     // StatsAsync: Số liệu tổng quan cho dashboard; đếm trực tiếp trên bảng, không dùng số liệu dựng sẵn.
-    public async Task<AdminStatsDto> StatsAsync(CancellationToken ct)
+    public async Task<AdminStatsDto> StatsAsync(CancellationToken ct, DateTimeOffset? from = null, DateTimeOffset? to = null)
     {
         var totalPlayers = await db.Players.CountAsync(ct);
         var activePlayers = await db.Players.CountAsync(x => x.Status == "active", ct);
-        var totalHeroes = await db.Heroes.CountAsync(ct);
-        var enabledHeroes = await db.Heroes.CountAsync(x => x.IsEnabled, ct);
-        var inShop = await db.Heroes.CountAsync(x => x.IsInShop && x.IsEnabled, ct);
-        var totalMatches = await db.Matches.CountAsync(ct);
-        var completed = await db.Matches.CountAsync(x => x.Status == "completed", ct);
-        var ranked = await db.Matches.CountAsync(x => x.Mode == "ranked", ct);
-        var bot = await db.Matches.CountAsync(x => x.Mode == "bot", ct);
-        var active = await db.Matches.CountAsync(x => x.Status == "active", ct);
+        var heroes = await db.Heroes.Where(x => !x.IsTestFixture && !x.Code.StartsWith("dev-") && x.ClassCode != "SOLDIER")
+            .GroupBy(x => 1).Select(g => new { Total = g.Count(), Enabled = g.Count(x => x.IsEnabled), Shop = g.Count(x => x.IsInShop && x.IsEnabled) })
+            .SingleOrDefaultAsync(ct);
+        ValidateRange(from, to);
+        var query = db.Matches.AsNoTracking();
+        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value);
+        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value);
+        var matches = await query.GroupBy(x => 1).Select(g => new { Total = g.Count(), Completed = g.Count(x => x.Status == "completed"),
+            Ranked = g.Count(x => x.Mode == "ranked"), Bot = g.Count(x => x.Mode == "bot"), Active = g.Count(x => x.Status == "active") }).SingleOrDefaultAsync(ct);
         var balance = await db.Wallets.SumAsync(x => (long?)x.Balance, ct) ?? 0;
         var admins = await db.Admins.CountAsync(ct);
-        return new(totalPlayers, activePlayers, totalPlayers - activePlayers, totalHeroes, enabledHeroes, inShop,
-            totalMatches, completed, ranked, bot, active, balance, admins, clock.GetUtcNow());
+        return new(totalPlayers, activePlayers, totalPlayers - activePlayers, heroes?.Total ?? 0, heroes?.Enabled ?? 0, heroes?.Shop ?? 0,
+            matches?.Total ?? 0, matches?.Completed ?? 0, matches?.Ranked ?? 0, matches?.Bot ?? 0, matches?.Active ?? 0, balance, admins, clock.GetUtcNow());
     }
 
     // BalanceAsync: Báo cáo cân bằng cho một mode (ranked hoặc bot); cỡ mẫu đi kèm mọi tỉ lệ.
     public async Task<AdminBalanceAnalyticsDto> BalanceAsync(string mode, DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct)
     {
         var normalized = mode.Trim().ToLowerInvariant();
+        ValidateRange(from, to);
         if (normalized is not ("ranked" or "bot")) throw new ApiException(400, "INVALID_MODE", "mode must be 'ranked' or 'bot'.");
         var query = db.Matches.AsNoTracking().Where(x => x.Mode == normalized && x.Status == "completed");
         if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value);
@@ -40,9 +42,18 @@ public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
         var matchIds = matches.Select(x => x.Id).ToArray();
         var participants = matchIds.Length == 0 ? [] : await db.MatchParticipants.AsNoTracking().Where(x => matchIds.Contains(x.MatchId)).ToListAsync(ct);
         var byMatch = participants.GroupBy(x => x.MatchId).ToDictionary(g => g.Key, g => g.ToList());
-
-        var durations = matches.Where(x => x.StartedAt is not null && x.EndedAt is not null)
-            .Select(x => (x.EndedAt!.Value - x.StartedAt!.Value).TotalSeconds).ToList();
+        // Constant query count: never query factions or the first action once per participant/match.
+        var heroes = await db.Heroes.AsNoTracking().Where(x => !x.IsTestFixture && !x.Code.StartsWith("dev-") && x.ClassCode != "SOLDIER")
+            .ToDictionaryAsync(x => x.Id, ct);
+        var reportHeroIds = heroes.Keys.ToArray();
+        var links = await db.HeroFactions.AsNoTracking().Where(x => reportHeroIds.Contains(x.HeroId)).ToListAsync(ct);
+        var factionCodes = await db.Factions.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Code, ct);
+        var factionsByHero = links.Where(x => factionCodes.ContainsKey(x.FactionId)).GroupBy(x => x.HeroId)
+            .ToDictionary(g => g.Key, g => g.Select(x => factionCodes[x.FactionId]).Distinct().ToArray());
+        var firstActors = normalized != "ranked" || matchIds.Length == 0 ? new Dictionary<Guid, string?>() :
+            await db.MatchActions.AsNoTracking().Where(x => matchIds.Contains(x.MatchId) && x.SequenceNo > 0)
+                .GroupBy(x => x.MatchId).Select(g => new { MatchId = g.Key, Side = g.OrderBy(x => x.SequenceNo).Select(x => x.ActorSide).First() })
+                .ToDictionaryAsync(x => x.MatchId, x => x.Side, ct);
         var durationsForHumans = new List<double>();
         var heroStats = new Dictionary<Guid, (int Picks, int Matches, int Wins, int Draws, int Losses)>();
         var factionStats = new Dictionary<string, (int Matches, int Wins, int Draws, int Losses)>();
@@ -56,9 +67,10 @@ public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
             var human = sides.Where(x => x.ParticipantType == "human").ToList();
             if (human.Count == 2)
             {
-                durationsForHumans.Add((match.EndedAt!.Value - match.StartedAt!.Value).TotalSeconds);
+                if (match.StartedAt is not null && match.EndedAt is not null)
+                    durationsForHumans.Add((match.EndedAt.Value - match.StartedAt.Value).TotalSeconds);
                 // Lợi thế đi trước: phe có hành động đầu tiên và tỉ lệ thắng của phe đi trước.
-                var first = await FirstActorAsync(match.Id, ct);
+                var first = firstActors.GetValueOrDefault(match.Id);
                 if (first is not null && human.Any(x => x.Side == first))
                 {
                     firstMoveSamples++;
@@ -68,8 +80,8 @@ public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
             foreach (var side in sides)
             {
                 var outcome = Outcome(match.Result, side.Side);
-                var picked = PickedHeroes(side.LineupSnapshot);
-                var pickedFactions = await FactionCodesAsync(picked, ct);
+                var picked = PickedHeroes(side.LineupSnapshot).Where(heroes.ContainsKey).Distinct().ToArray();
+                var pickedFactions = picked.SelectMany(id => factionsByHero.GetValueOrDefault(id) ?? []).Distinct();
                 foreach (var heroId in picked)
                 {
                     var current = heroStats.GetValueOrDefault(heroId);
@@ -89,11 +101,6 @@ public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
             }
         }
 
-        var heroIds = heroStats.Keys.ToArray();
-        var heroes = await db.Heroes.AsNoTracking().Where(x => heroIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
-        var links = await db.HeroFactions.AsNoTracking().Where(x => heroIds.Contains(x.HeroId)).ToListAsync(ct);
-        var factionIds = links.Select(x => x.FactionId).Distinct().ToArray();
-        var factionCodes = await db.Factions.AsNoTracking().Where(x => factionIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Code, ct);
         var factionByHero = links.Where(x => factionCodes.ContainsKey(x.FactionId)).GroupBy(x => x.HeroId)
             .ToDictionary(x => x.Key, x => factionCodes[x.First().FactionId]);
         var playerMatchCount = participants.Count(x => x.ParticipantType == "human");
@@ -114,9 +121,25 @@ public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
             .OrderByDescending(x => x.Matches).ToArray();
 
         var skillIdList = skillUses.Keys.ToArray();
-        var skillRows = await db.TeamSkills.AsNoTracking().Where(x => skillIdList.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
-        var skillDtos = skillUses.Select(entry => new AdminSkillUsageDto(entry.Key, skillRows.GetValueOrDefault(entry.Key)?.Code ?? "?",
-            skillRows.GetValueOrDefault(entry.Key)?.Name ?? "?", 0, entry.Value)).OrderByDescending(x => x.Uses).ToArray();
+        var uses = new Dictionary<Guid, int>();
+        var lineupsBySide = participants.ToDictionary(x => (x.MatchId, x.Side), x => x.LineupSnapshot);
+        var skillActions = matchIds.Length == 0 ? [] : await db.MatchActions.AsNoTracking()
+            .Where(x => matchIds.Contains(x.MatchId) && x.Kind == "team_skill")
+            .Select(x => new { x.MatchId, x.ActorSide, x.RequestPayload }).ToListAsync(ct);
+        foreach (var action in skillActions)
+        {
+            if (action.ActorSide is null || !lineupsBySide.TryGetValue((action.MatchId, action.ActorSide), out var lineup) ||
+                !action.RequestPayload.RootElement.TryGetProperty("slot", out var slot) || slot.ValueKind != JsonValueKind.Number || !slot.TryGetInt32(out var slotNo) ||
+                !lineup.RootElement.TryGetProperty("skills", out var selected) || selected.ValueKind != JsonValueKind.Array) continue;
+            foreach (var skill in selected.EnumerateArray())
+                if (skill.ValueKind == JsonValueKind.Object && skill.TryGetProperty("slotNo", out var number) && number.ValueKind == JsonValueKind.Number && number.TryGetInt32(out var n) && n == slotNo &&
+                    skill.TryGetProperty("skillId", out var id) && id.ValueKind == JsonValueKind.String && id.TryGetGuid(out var skillId))
+                { uses[skillId] = uses.GetValueOrDefault(skillId) + 1; break; }
+        }
+        var skillRows = await db.TeamSkills.AsNoTracking().Where(x => skillIdList.Contains(x.Id) && !x.IsTestFixture && !x.Code.StartsWith("dev-"))
+            .ToDictionaryAsync(x => x.Id, ct);
+        var skillDtos = skillUses.Where(entry => skillRows.ContainsKey(entry.Key)).Select(entry => new AdminSkillUsageDto(entry.Key, skillRows.GetValueOrDefault(entry.Key)?.Code ?? "?",
+            skillRows.GetValueOrDefault(entry.Key)?.Name ?? "?", entry.Value, uses.GetValueOrDefault(entry.Key))).OrderByDescending(x => x.Uses).ToArray();
 
         var averageDuration = durationsForHumans.Count == 0 ? (double?)null
             : Math.Round(durationsForHumans.Average(), 1);
@@ -128,12 +151,15 @@ public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
     // BotAnalyticsAsync: Báo cáo bot tách khỏi cân bằng PvP; tỉ lệ tính trên trận bot đã kết thúc.
     public async Task<AdminBotAnalyticsDto> BotAnalyticsAsync(DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct)
     {
+        ValidateRange(from, to);
         var query = db.Matches.AsNoTracking().Where(x => x.Mode == "bot" && x.Status == "completed");
         if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value);
         if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value);
         var matches = await query.Select(x => new { x.Id, x.Result, x.RulesetId }).ToListAsync(ct);
         var matchIds = matches.Select(x => x.Id).ToArray();
-        var participants = matchIds.Length == 0 ? [] : await db.MatchParticipants.AsNoTracking().Where(x => matchIds.Contains(x.MatchId)).ToListAsync(ct);
+        var participants = matchIds.Length == 0 ? [] : await db.MatchParticipants.AsNoTracking().Where(x => matchIds.Contains(x.MatchId))
+            .Select(x => new { x.MatchId, x.ParticipantType, x.Side, x.BotConfig }).ToListAsync(ct);
+        var byMatch = participants.GroupBy(x => x.MatchId).ToDictionary(g => g.Key, g => g.ToList());
 
         var botWins = 0; var playerWins = 0; var draws = 0;
         var byDifficulty = new Dictionary<string, (int Matches, int Wins, int Draws, int Losses)>();
@@ -142,11 +168,12 @@ public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
 
         foreach (var match in matches)
         {
-            var sides = participants.Where(x => x.MatchId == match.Id).ToList();
+            var sides = byMatch.GetValueOrDefault(match.Id) ?? [];
             var bot = sides.FirstOrDefault(x => x.ParticipantType == "bot");
             var human = sides.FirstOrDefault(x => x.ParticipantType == "human");
             if (bot is null || human is null) continue;
             var outcome = Outcome(match.Result, bot.Side);
+            if (outcome is null) continue;
             if (outcome == "win") botWins++; else if (outcome == "draw") draws++; else playerWins++;
             var difficulty = BotConfiguration.Client(bot.BotConfig)?.Difficulty ?? "unknown";
             var current = byDifficulty.GetValueOrDefault(difficulty);
@@ -157,7 +184,7 @@ public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
                 ruleset.Draws + (outcome == "draw" ? 1 : 0), ruleset.Losses + (outcome == "loss" ? 1 : 0));
         }
 
-        var total = matches.Count;
+        var total = botWins + playerWins + draws;
         return new(total, botWins, playerWins, draws, WinRate(botWins, total),
             byDifficulty.Select(x => new AdminBotDifficultyDto(x.Key, x.Value.Matches, x.Value.Wins, x.Value.Draws, x.Value.Losses,
                 WinRate(x.Value.Wins, x.Value.Matches))).OrderBy(x => x.Difficulty).ToArray(),
@@ -165,19 +192,10 @@ public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
                 x.Value.Draws, x.Value.Losses, WinRate(x.Value.Wins, x.Value.Matches))).ToArray());
     }
 
-    // FirstActorAsync: Phe làm hành động đầu tiên (sequence khác 0); null nếu chưa có hành động.
-    private async Task<string?> FirstActorAsync(Guid matchId, CancellationToken ct) =>
-        await db.MatchActions.AsNoTracking().Where(x => x.MatchId == matchId && x.SequenceNo > 0)
-            .OrderBy(x => x.SequenceNo).Select(x => x.ActorSide).FirstOrDefaultAsync(ct);
-
-    // FactionCodesAsync: Mã phe của các hero đã chọn; hero không thuộc phe không tính.
-    private async Task<IReadOnlyList<string>> FactionCodesAsync(IReadOnlyList<Guid> heroIds, CancellationToken ct)
+    private static void ValidateRange(DateTimeOffset? from, DateTimeOffset? to)
     {
-        if (heroIds.Count == 0) return [];
-        var links = await db.HeroFactions.AsNoTracking().Where(x => heroIds.Contains(x.HeroId)).ToListAsync(ct);
-        var ids = links.Select(x => x.FactionId).Distinct().ToArray();
-        var codes = await db.Factions.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => x.Code).ToListAsync(ct);
-        return codes;
+        if (from.HasValue && to.HasValue && from > to)
+            throw new ApiException(400, "INVALID_DATE_RANGE", "from must not be after to.");
     }
 
     // PickedHeroes: Đọc danh sách heroId từ lineup snapshot đã đóng băng.
@@ -185,7 +203,7 @@ public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
     {
         if (snapshot.RootElement.ValueKind != JsonValueKind.Object) return [];
         if (!snapshot.RootElement.TryGetProperty("pieces", out var pieces) || pieces.ValueKind != JsonValueKind.Array) return [];
-        return pieces.EnumerateArray().Where(p => p.TryGetProperty("heroId", out _))
+        return pieces.EnumerateArray().Where(p => p.ValueKind == JsonValueKind.Object && p.TryGetProperty("heroId", out var id) && id.ValueKind == JsonValueKind.String && id.TryGetGuid(out _))
             .Select(p => p.GetProperty("heroId").GetGuid()).ToArray();
     }
 
@@ -194,8 +212,8 @@ public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
     {
         if (snapshot.RootElement.ValueKind != JsonValueKind.Object) return [];
         if (!snapshot.RootElement.TryGetProperty("skills", out var skills) || skills.ValueKind != JsonValueKind.Array) return [];
-        return skills.EnumerateArray().Where(s => s.TryGetProperty("skillId", out _))
-            .Select(s => s.GetProperty("skillId").GetGuid()).ToArray();
+        return skills.EnumerateArray().Where(s => s.ValueKind == JsonValueKind.Object && s.TryGetProperty("skillId", out var id) && id.ValueKind == JsonValueKind.String && id.TryGetGuid(out _))
+            .Select(s => s.GetProperty("skillId").GetGuid()).Distinct().ToArray();
     }
 
     // WinRate: Tỉ lệ thắng theo phần trăm; null khi không có mẫu để không hiển thị số 0 giả.

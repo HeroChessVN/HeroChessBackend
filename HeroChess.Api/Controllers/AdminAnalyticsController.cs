@@ -15,8 +15,9 @@ public sealed class AdminAnalyticsController(AdminAnalyticsService analytics) : 
     // Stats: Số liệu tổng quan cho dashboard.
     [HttpGet("stats")]
     [Authorize(Policy = AccountPolicies.ReadAll)]
-    public async Task<ActionResult<AdminStatsDto>> Stats(CancellationToken ct = default) =>
-        Ok(await analytics.StatsAsync(ct));
+    public async Task<ActionResult<AdminStatsDto>> Stats([FromQuery] DateTimeOffset? from = null,
+        [FromQuery] DateTimeOffset? to = null, CancellationToken ct = default) =>
+        Ok(await analytics.StatsAsync(ct, from, to));
 
     // Balance: Báo cáo cân bằng theo mode (ranked hoặc bot).
     [HttpGet("analytics/balance")]
