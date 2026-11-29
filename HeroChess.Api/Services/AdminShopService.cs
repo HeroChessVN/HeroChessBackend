@@ -12,7 +12,7 @@ public sealed class AdminShopService(AppDbContext db, AdminAuditWriter audit, Ad
     public async Task<AdminShopHeroPageDto> ListAsync(string? query, bool? inShop, string? cursor, int limit, CancellationToken ct)
     {
         limit = Math.Clamp(limit, 1, 200);
-        var heroes = db.Heroes.AsNoTracking().AsQueryable();
+        var heroes = db.Heroes.AsNoTracking().Where(x => !x.IsTestFixture && !x.Code.StartsWith("dev-"));
         if (!string.IsNullOrWhiteSpace(query))
         {
             var text = query.Trim();
