@@ -19,6 +19,8 @@ Mọi REST route bên dưới bắt đầu bằng `/api/v1`. Ví dụ `GET /me` 
 
 ## 2. Tài khoản và dữ liệu sảnh
 
+Email xác minh và quên mật khẩu: xem [hướng dẫn Unity](UNITY_Email_Authentication.md) và [cấu hình Gmail/Azure](DEPLOY_Gmail_Authentication.md). Các route `/auth/resendConfirmationEmail`, `/auth/forgotPassword`, `/auth/resetPassword` và link `/auth/confirmEmail` không cần bearer. Khi bật gửi mail, tài khoản mới phải xác minh trước login; tài khoản cũ theo mốc rollout vẫn đăng nhập như trước.
+
 | Method | Route | Body / kết quả chính |
 |---|---|---|
 | `POST` | `/auth/register` | `{ "email": "...", "password": "..." }`; tạo tài khoản Player. |
@@ -409,3 +411,39 @@ Lỗi nghiệp vụ thường có dạng:
 Trong `HeroChessApi.cs`, đặt `BaseUrl` thành origin Azure ở đầu tài liệu. Client tự nối prefix `/api/v1`. Nếu scene có ô Endpoint thì điền origin vào ô đó. Unity có thể dùng giá trị đã lưu trong `PlayerPrefs` với key `HeroChess.ApiUrl`, nên kiểm tra ô Endpoint khi máy từng kết nối một backend khác.
 
 Nguồn chuẩn để đối chiếu khi backend thay đổi: [DTO](../HeroChess.Contracts/ApiContracts.cs), [controller](../HeroChess.Api/Controllers/MatchesController.cs), [pipeline command](../HeroChess.Api/Services/MatchCommandService.cs), [WebSocket](../HeroChess.Api/Services/WebSocketEndpoint.cs). Tài liệu này mô tả source, không xác nhận Render đã deploy đúng commit mới nhất; nếu behavior khác, kiểm tra commit đang chạy trên Render.
+# Player profiles from the leaderboard
+
+All routes below require an authenticated **active player** (`AccountPolicies.Player`).
+Anonymous callers receive 401; disabled accounts and admin accounts receive 403.
+`playerId` is the profile being viewed, never the caller's authenticated identity.
+
+| Method | Route | Response |
+|---|---|---|
+| GET | `/api/v1/players/{playerId}` | `{ player: PlayerProfileDto, description, ranking: MyRankingDto }` |
+| GET | `/api/v1/players/{playerId}/matches` | `PublicMatchPageDto`: `{ items, nextCursor }` |
+| GET | `/api/v1/players/{playerId}/matches/{matchId}` | `PublicMatchDetailDto` with frozen lineups |
+| GET | `/api/v1/players/{playerId}/matches/{matchId}/replay` | Existing `ReplayPageDto` with spectator projection |
+
+History accepts `cursor`, `limit` (default 20, clamped 1–50), `mode`, and `outcome` (`win`, `loss`, `draw`, relative to the profile owner).
+Replay accepts `afterSequence` (default -1, minimum -1) and `limit` (default 50, clamped 1–100).
+Use `nextCursor` and `nextAfterSequence` to fetch subsequent pages.
+
+`GET /api/v1/ranking` items now also include nullable `avatarUrl`, `avatarName`, and `frameName`.
+Unity should render `avatarUrl` when available, otherwise use the named/default avatar; clicking a player opens `/players/{playerId}`.
+`GET /api/v1/me` includes `uid`, and `PlayerProfileDto` includes the same `uid` in public profiles and nested match/room profiles. It is a **12-character string of uppercase A–Z and digits 0–9**, for example `"K7M2X9A4P6Q8"`, generated randomly by the database, unique and unchanged after profile edits. Show `UID: K7M2X9A4P6Q8` with a copy button. Do not parse it as an integer, truncate it, or derive it from the UUID. Older responses may omit it; hide the UID row in that case.
+`playerId` remains the UUID used in every route and authorization check. UID is display-only in this release; no lookup-by-UID endpoint is added. Profile updates cannot set UID. The database enforces uniqueness and format; allocation retries up to 100 candidates if a collision occurs, with candidate-level transaction locks for concurrent registrations. UID is not a password or access token.
+
+Deployment: `26_player_uid.sql` is included in API bootstrap and the fresh installer. With `DatabaseBootstrap:Enabled=true`, deploying the API assigns UID to existing accounts and generates UID for new accounts automatically; reruns preserve IDs. If bootstrap is disabled, run `HeroChess.Api/Data/Bootstrap/26_player_uid.sql` manually **before starting the new API**. The script adds a column and unique index; it does not change UUIDs, balances or ownership. Update Unity to read `/me.uid` for the current user and `/players/{playerId}` → `player.uid` for the viewed profile. No Unity source is changed here.
+If the earlier numeric UID draft was applied, this migration converts the column to text and replaces numeric IDs once with random 12-character IDs. Existing valid alphanumeric IDs remain unchanged. Deploy the matching BE build with this migration; the old numeric BE model cannot read the text column. Unity keeps the field as a string and copies the full value.
+Render the public profile and stats, then fetch its match history. Open the selected public match detail and fetch replay pages from the same player route.
+Do not call participant-only `/matches/{matchId}/state`, `/selection`, or WebSocket subscriptions when viewing another player's replay.
+
+Only matches with `status=completed` and a non-null `endedAt` are publicly readable, including bot, ranked, and custom games.
+Selecting, active, and cancelled matches return 404 from public detail/replay and are omitted from public history.
+The target must be an active player and must actually have participated in the requested match; unrelated IDs return 404.
+Missing, disabled, and admin target accounts return 404. Public profile routes expose no write actions.
+
+Public DTOs omit email, role/status, wallet balance, coin rewards, inventory, credentials, and raw bot configuration.
+Replay omits request payloads and uses the shared state/event projection with no participant side, hiding both sides' river snares and retaining legacy hidden-stake filtering.
+Existing `/me`, `/matches`, commands, selection, forecast, and WebSocket permissions remain participant/owner scoped.
+Public profile/history/replay GETs share the existing per-account read quota and global/IP limits.

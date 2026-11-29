@@ -123,12 +123,14 @@ public sealed class PlayerProfileService(AppDbContext db, IHttpContextAccessor h
         var elo = await db.Ratings.AsNoTracking().Where(x => x.PlayerId == player.Id)
             .Select(x => (int?)x.Elo).SingleOrDefaultAsync(ct) ?? 0;
         return new MeDto(player.Id, player.DisplayName, player.Role, player.Status, player.Id, player.IsGuest,
-            wallet.ToString(), elo, player.AvatarName, player.FrameName, AvatarUrl(player.AvatarPath), player.Description);
+            wallet.ToString(), elo, player.AvatarName, player.FrameName, AvatarUrl(player.AvatarPath), player.Description,
+            player.Uid);
     }
 
     // Build: Dựng DTO hồ sơ công khai từ entity player.
     private PlayerProfileDto Build(Player player, int elo) =>
-        new(player.Id, player.DisplayName, elo, player.AvatarName, player.FrameName, AvatarUrl(player.AvatarPath));
+        new(player.Id, player.DisplayName, elo, player.AvatarName, player.FrameName, AvatarUrl(player.AvatarPath),
+            player.Uid);
 
     // Asset: Kiểm tra mã ảnh/khung là token không dấu cách, không chứa '/' hoặc '\'.
     private static string? Asset(string value, string code, string message)

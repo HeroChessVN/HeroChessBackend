@@ -4,6 +4,9 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using HeroChess.Contracts;
+using HeroChess.Api.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace HeroChess.IntegrationTests;
@@ -14,6 +17,71 @@ public sealed class RankingAndHistoryTests : IClassFixture<HeroChessFactory>
     private readonly HeroChessFactory _factory;
 
     public RankingAndHistoryTests(HeroChessFactory factory) => _factory = factory;
+
+    [Fact]
+    public async Task Public_profile_exposes_finished_matches_but_never_grants_participant_access()
+    {
+        var player = await CreatePlayerWithLineup();
+        var observer = await CreatePlayer();
+        var root = $"/api/v1/players/{player.PlayerId}";
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var owner = await db.Players.SingleAsync(x => x.Id == player.PlayerId);
+        owner.AvatarPath = "profile-test.png";
+        owner.Description = "Public description";
+        await db.SaveChangesAsync();
+        var profile = (await observer.Client.GetFromJsonAsync<PublicPlayerProfileDto>(root, Json))!;
+        Assert.Equal("Public description", profile.Description);
+        Assert.Matches("^[A-Z0-9]{12}$", profile.Player.Uid!);
+        var me = (await player.Client.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!;
+        var other = (await observer.Client.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!;
+        Assert.Equal(me.Uid, profile.Player.Uid);
+        Assert.NotEqual(me.Uid, other.Uid);
+        var updated = await Post<MeDto>(player.Client, "/api/v1/me", new { displayName = "UID remains" }, HttpMethod.Patch);
+        Assert.Equal(me.Uid, updated.Uid);
+        Assert.EndsWith("/avatars/profile-test.png", profile.Player.AvatarUrl);
+        var board = await AllRankingRows(observer.Client);
+        Assert.Equal(profile.Player.AvatarUrl, board.Items.Single(x => x.PlayerId == player.PlayerId).AvatarUrl);
+        var ticket = await Post<MatchmakingTicketDto>(player.Client, "/api/v1/matchmaking/tickets", new CreateMatchmakingTicketRequest("bot"));
+        var id = ticket.MatchId!.Value;
+        foreach (var suffix in new[] { $"/matches/{id}", $"/matches/{id}/replay" })
+            Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync(root + suffix)).StatusCode);
+        await Post<MatchSelectionDto>(player.Client, $"/api/v1/matches/{id}/selection",
+            new SelectLineupRequest(player.Lineup.Id, player.Lineup.Revision), HttpMethod.Put);
+        (await player.Client.PostAsync($"/api/v1/matches/{id}/confirm", null)).EnsureSuccessStatusCode();
+        Assert.Empty((await observer.Client.GetFromJsonAsync<PublicMatchPageDto>(root + "/matches", Json))!.Items);
+        Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync(root + $"/matches/{id}?publicView=false")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync(root + $"/matches/{id}/replay")).StatusCode);
+        await Post<MatchCommandResultDto>(player.Client, $"/api/v1/matches/{id}/commands",
+            new MatchCommandRequest(Guid.NewGuid(), 0, JsonSerializer.SerializeToElement(new { type = "resign" })));
+        var page = (await observer.Client.GetFromJsonAsync<PublicMatchPageDto>(root + "/matches?limit=1", Json))!;
+        Assert.Equal(id, Assert.Single(page.Items).MatchId);
+        Assert.All(page.Items[0].Sides, s => Assert.False(s.IsSelf));
+        (await observer.Client.GetAsync(root + $"/matches/{id}")).EnsureSuccessStatusCode();
+        var replay = (await observer.Client.GetFromJsonAsync<ReplayPageDto>(root + $"/matches/{id}/replay", Json))!;
+        Assert.NotEmpty(replay.Entries);
+        Assert.Equal(HttpStatusCode.BadRequest, (await observer.Client.GetAsync(root + $"/matches/{id}/replay?afterSequence=-2")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _factory.CreateClient().GetAsync(root + $"/matches/{id}/replay")).StatusCode);
+        foreach (var path in new[] { root, root + "/matches", root + $"/matches/{id}" })
+        {
+            var json = await observer.Client.GetStringAsync(path);
+            foreach (var field in new[] { "email", "coinBalance", "coinReward", "bonus", "passwordHash", "securityStamp", "botConfig" })
+                Assert.DoesNotContain($"\"{field}\"", json);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await _factory.CreateClient().GetAsync(path)).StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync($"/api/v1/players/{observer.PlayerId}/matches/{id}/replay")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync($"/api/v1/matches/{id}/replay")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync($"/api/v1/matches/{id}/state")).StatusCode);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, (await observer.Client.PatchAsJsonAsync(root, new { displayName = "stolen" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync($"/api/v1/players/{Guid.NewGuid()}")).StatusCode);
+        owner.Status = "disabled";
+        await db.SaveChangesAsync();
+        Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync(root)).StatusCode);
+        var caller = await db.Players.SingleAsync(x => x.Id == observer.PlayerId);
+        caller.Status = "disabled";
+        await db.SaveChangesAsync();
+        Assert.Equal(HttpStatusCode.Forbidden, (await observer.Client.GetAsync(root)).StatusCode);
+    }
 
     [Fact]
     // Ranking_orders_by_elo_and_exposes_own_rank: Xếp hạng theo Elo, tie-break theo ID và trả hạng của chính người chơi.

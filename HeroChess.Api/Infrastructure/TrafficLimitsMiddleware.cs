@@ -16,7 +16,9 @@ public sealed class TrafficLimitsMiddleware(RequestDelegate next)
         if (context.User.Identity?.IsAuthenticated == true && Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var account))
         {
             limits.CheckAccount(account);
-            if (HttpMethods.IsGet(context.Request.Method) && context.Request.Path.StartsWithSegments("/api/v1/matches", StringComparison.OrdinalIgnoreCase))
+            if (HttpMethods.IsGet(context.Request.Method) &&
+                (context.Request.Path.StartsWithSegments("/api/v1/matches", StringComparison.OrdinalIgnoreCase) ||
+                 context.Request.Path.StartsWithSegments("/api/v1/players", StringComparison.OrdinalIgnoreCase)))
                 limits.CheckAccount(account, "reads");
             if (HttpMethods.IsPost(context.Request.Method) && context.Request.Path.StartsWithSegments("/api/v1/ws-ticket", StringComparison.OrdinalIgnoreCase))
                 limits.CheckAccount(account, "tickets");

@@ -10,6 +10,7 @@ public class User
     public User() { }
     protected User(string role) => Role = role;
     public Guid Id { get; set; } = Guid.NewGuid();
+    public string Uid { get; private set; } = null!;
     public string? UserName { get; set; }
     public string? NormalizedUserName { get; set; }
     public string? Email { get; set; }

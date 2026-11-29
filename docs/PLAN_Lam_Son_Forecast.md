@@ -1,12 +1,14 @@
 # Plan sửa Lam Sơn Quân Lược
 
+> Mục 8 đã triển khai và kiểm chứng local ngày 28/11/2026: đủ năm ply trừ terminal, 250 ms mềm/128 lần thử và bảo vệ hợp tác 2 giây. 235 integration và 457 Rules test pass. Chưa commit/push/deploy đợt nâng cấp này. Mục 1–7 giữ lại lịch sử thiết kế; thông số hiện hành lấy ở mục 8.
+
 Trạng thái: phần BE đã triển khai local theo kế hoạch này. Chưa sửa Unity, commit, push hoặc deploy. Không cần migration DB.
 
 Kiểm chứng ngày 14/11/2026: 392 test Rules và 45 test bot/API liên quan pass. Test API chạy trên PostgreSQL Docker tạm, không dùng Supabase. Bao gồm chuyển lượt/undo trong lúc tính, undo nhiều tầng trên cache hit và miss, quyền riêng tư, request trùng, cancellation, tham số lỗi, snapshot lỗi và rate limit. Chưa đo tải trên Azure 1 GB hoặc kiểm chứng giao diện Unity.
 
 ## 1. Mục tiêu và luật giữ nguyên
 
-- Người dùng Lam Sơn nhận một chuỗi tối đa ba hành động: địch → mình → địch, cùng tối đa hai phương án nguy hiểm của địch ở bước đầu.
+- Người dùng Lam Sơn nhận một chuỗi tối đa năm hành động: địch → mình → địch → mình → địch, cùng tối đa hai phương án nguy hiểm của địch ở bước đầu. Chuỗi có thể ngắn hơn khi hết ngân sách hoặc trận kết thúc.
 - Đây là gợi ý chiến thuật theo thế cờ lúc kích hoạt, không phải biết chắc đối phương sẽ đi đâu.
 - Dùng skill vẫn tốn một hành động, chuyển lượt và tính cooldown theo snapshot trận. Không hoàn lượt, không dùng lại skill khi tải lại dự đoán.
 - Giữ điều kiện đội hình và tối đa một faction skill trong ba slot. Không đổi CD, ngưỡng phe, DB hoặc Unity trong phần triển khai BE này.
@@ -52,7 +54,7 @@ Trước khi sửa, `BotEngine.Forecast` chọn tham lam tối đa sáu ứng vi
 
 - `version` tiếp tục là sequence của **lần kích hoạt**, không đổi sang version bàn hiện tại. GET `version=42` phải trả `version=42` kể cả bàn đã lên 43 hoặc 44.
 - Mỗi mục giữ `side`, `action`, `from`, `pieceClass`, `pieceName`, `skillName`. Trường không áp dụng có thể null.
-- `variation` dài 0–3 và `threats` dài 0–2; không bịa cho đủ số lượng. Ghi “tối đa” trong mô tả. Mỗi bước sau được tính từ kết quả giả lập của bước trước.
+- `variation` dài 0–5 và `threats` dài 0–2 (quy ước hoàn thành hiện hành ở mục 8); không bịa cho đủ số lượng. Ghi “tối đa” trong mô tả. Mỗi bước sau được tính từ kết quả giả lập của bước trước.
 - Bàn thay đổi thông thường không còn gây `409 STALE_STATE` tại endpoint này. Sai participant/action/code/nhánh dùng `404 FORECAST_NOT_FOUND` hoặc `MATCH_NOT_FOUND` theo quy ước che quyền truy cập hiện có.
 - Không thay đổi quy tắc `409 STALE_STATE` của endpoint gửi command: command vẫn cần expectedVersion hiện tại.
 - Nếu trận kết thúc nhưng action kích hoạt còn hợp lệ trên nhánh, vẫn cho chính người đã dùng xem lại dự đoán lịch sử. Không cho người còn lại xem vì trận đã kết thúc.
@@ -61,7 +63,7 @@ Trước khi sửa, `BotEngine.Forecast` chọn tham lam tối đa sáu ứng vi
 
 Chỉ thực hiện sau khi giai đoạn một ổn định; không tăng độ sâu hoặc thời gian một cách mặc định.
 
-1. Giữ giới hạn ba hành động và hai nguy cơ. Lấy thêm sự đa dạng trong sáu ứng viên: nước ăn, nước cứu quân bị dọa, nước giải chiếu và kỹ năng hợp lệ. Không để bốn nước ăn đầu lấp hết phương án phòng thủ.
+1. Giới hạn năm hành động luân phiên và hai nguy cơ. Lấy thêm sự đa dạng trong sáu ứng viên: nước ăn, nước cứu quân bị dọa, nước giải chiếu và kỹ năng hợp lệ. Không để bốn nước ăn đầu lấp hết phương án phòng thủ. Giữ ngân sách toàn cục 64 lần thử mô phỏng và ngưỡng mềm 50 ms.
 2. Với từng ứng viên, chấm thế cờ sau hành động và phạt tổn thất do phản ứng ăn lại hợp lệ. Tái sử dụng logic đánh giá đổi quân của bot khó ở nơi có thể dùng chung; không viết engine thứ hai hoặc gọi search bot khó đầy đủ ba lần.
 3. Mỗi ply tối ưu cho bên đang đi tại ply đó. Phương án nguy hiểm vẫn là hành động hợp lệ của địch ở bước đầu có ăn quân, chiếu hoặc thắng; không cam kết luôn có hai phương án.
 4. Ngân sách thời gian và node dùng chung cho toàn bộ lượt dự đoán, bao gồm bước kiểm tra ăn lại. Kiểm tra cancellation ở các vòng tính. Không coi 50 ms là deadline cứng vì một lần sinh nước có thể vượt mức đó.
@@ -108,3 +110,111 @@ Deploy BE trước, xác nhận GET lịch sử trả được, rồi bên Unity
 - Giữ bốn lượt khóa sau lifecycle, sáu lượt tồn tại và CD theo cấu hình cũ; không sửa các số này.
 - Nếu dừng sớm làm Tướng mình bị chiếu hoặc hai Tướng đối mặt: tính thua ngay với `endReason=river_snare`, theo quyết định người dùng.
 - Bẫy vẫn ẩn trước khi kích hoạt: legal preview không trả sẵn tọa độ chặn. Khi commit, state và sự kiện `piece.moved.to` dùng tọa độ thực tế.
+
+## 8. Thiết kế ưu tiên hoàn thành năm lượt dự đoán
+
+### 8.1. Kết quả cần đạt
+
+- Với trạng thái hợp lệ có thể tiếp tục chơi, response thành công có năm hành động luân phiên: địch 1 → mình 1 → địch 2 → mình 2 → địch 3.
+- Chuỗi chỉ ngắn hơn khi trạng thái mô phỏng đã kết thúc, kể cả bắt Tướng, hết hành động hợp lệ hoặc chạm giới hạn hành động của ruleset. Nếu trạng thái đầu đã terminal, chuỗi rỗng là hợp lệ.
+- Hết ngân sách đánh giá không phải lý do trả thành công với một chuỗi bị cắt. Yêu cầu bị hủy, dữ liệu lỗi hoặc vượt ngưỡng bảo vệ phải kết thúc theo đường lỗi tương ứng, không gắn nhãn một kết quả thiếu là hoàn chỉnh.
+- Đây vẫn là greedy rollout có chọn lọc: chọn một hành động tốt tại mỗi bước rồi đi tiếp trên bản sao. Không triển khai cây minimax sâu năm ply và không bảo đảm đối thủ sẽ chọn các hành động này.
+
+### 8.2. Sửa luồng hiện có, không dựng lại hai chuỗi
+
+Không tạo một engine mới hoặc xây chuỗi hai lần. Tái sử dụng `OrderedMoves`, `Candidates`, `Simulate`, `Evaluate`, `ExchangeLoss`, `MatchTurnRules` và projection hiện có.
+
+Tại từng ply:
+
+1. Kiểm tra cancellation, ngưỡng bảo vệ và kết quả mô phỏng. Xác định bên thực sự đang đi từ state.
+2. Tìm một hành động hợp lệ để bảo đảm có thể tiếp tục. Ưu tiên nước thường không chết tại Cọc công khai; phương án dự phòng ưu tiên nước đi yên trước nước ăn chưa được đánh giá đổi quân. Nếu không có nước thường, dùng `FindLegalSkillAction` và xác nhận lại bằng `Simulate` với dữ liệu frozen.
+3. Giữ lại action và state sau mô phỏng hợp lệ này trước khi kiểm tra ngưỡng dừng phần đánh giá. Không dùng một nước chưa kiểm chứng hoặc một hành động pass giả để điền số lượng.
+4. Chia phần thời gian và node đánh giá còn lại theo số ply còn phải hoàn thành. Xét thêm ứng viên, chấm `Evaluate - ExchangeLoss`, giữ phương án tốt nhất của ply hiện tại. Không tính lại phương án dự phòng nếu đã có state/replies của nó.
+5. Khi hết phần thời gian hoặc node của ply, ngừng so sánh thêm; chọn phương án tốt nhất đã kiểm chứng và tiếp tục ply sau. Vòng ngoài không thoát chỉ vì hết ngân sách tối ưu.
+6. Ghi `side`, `action` và `boardAfter` của phương án đã chọn. Bước sau bắt đầu từ chính state này; dừng nếu nó đã terminal.
+
+`Simulate` đã xử lý skill với `reviewForecast=false`, nên một lần dùng Lam Sơn giả lập không mở review hoặc gọi forecast đệ quy. Giữ đường dùng skill và chuyển lượt chung này; không tính thao tác xác nhận UI thành một ply riêng.
+
+Không kết luận hết nước chỉ vì tập ứng viên chọn lọc rỗng. Phải kiểm tra nước thường và skill hợp lệ qua nguồn luật đầy đủ. Nếu helper xác nhận một action nhưng không mô phỏng được với snapshot tương ứng, xử lý như dữ liệu/trạng thái không hợp lệ thay vì trả chuỗi thiếu.
+
+### 8.3. Ngân sách đề xuất cho lần triển khai đầu
+
+| Thông số | Đề xuất | Ý nghĩa |
+|---|---|---|
+| Độ dài chuỗi | 5 ply | Mục tiêu hoàn thành, trừ terminal |
+| Thời gian đánh giá mềm | 250 ms cho toàn lần tính | Giới hạn so sánh thêm phương án; không phải cam kết HTTP trả trong 250 ms |
+| Ngân sách mô phỏng được đếm | 128 lần | Dành ít nhất một suất hoàn thành cho từng ply chưa dựng; phần còn lại phục vụ ứng viên và kiểm tra ăn lại |
+| Ứng viên được chấm | Tối đa 6/ply | Có cả phương án hợp lệ dự phòng; vẫn giữ đa dạng nước và skill |
+| Kiểm tra ăn lại | Tối đa 2/ứng viên | Giữ heuristic hiện có, chỉ chạy khi phần ngân sách đánh giá cho phép |
+| Ngưỡng bảo vệ toàn lần tính | 2.000 ms, cancellation hợp tác | Vượt ngưỡng thì trả lỗi có kiểm soát, không trả thành công với chuỗi bị cắt |
+
+Phần dự phòng dùng để nối chuỗi, không cho các ply đầu tiêu hết vào `ExchangeLoss`. Thời gian sinh nước, clone và xử lý một action có thể vượt một lát cắt; sau đó giảm hoặc bỏ phần đánh giá thêm của các ply còn lại. Khi đã dùng hết 250 ms mềm, chỉ tiếp tục phần cần thiết để hoàn thành chuỗi hợp lệ.
+
+128 là giới hạn bộ đếm mô phỏng của thuật toán, không phải 128 thao tác máy hoặc giới hạn toàn bộ công việc bên trong rules. Bộ sinh nước và helper tìm skill vẫn thực hiện các phép thử nội bộ. Với sáu ứng viên hợp lệ và hai phản ứng mỗi ứng viên, năm ply tương ứng khoảng 90 lần mô phỏng được đếm; ứng viên lỗi có thể dùng thêm ngân sách nên không cam kết chấm đủ sáu ở mọi ply.
+
+Ngưỡng 2.000 ms chỉ được thực thi ở các điểm kiểm tra cancellation. Không mô tả nó là deadline cứng nếu một thao tác rules chưa có điểm hủy bên trong. Không dùng `Task.Run` rồi bỏ chờ để trả sớm trong khi phép tính vẫn tiếp tục chiếm CPU.
+
+Các mốc này tập trung trong phần cấu hình nội bộ của forecast khi triển khai. Không đổi profile/budget của Easy, Medium, Hard; không thêm DB hoặc API quản trị chỉ để phục vụ lần nâng cấp này.
+
+### 8.4. API, bảo mật và tài nguyên
+
+- Giữ contract `version`, `prediction.initialBoard`, `prediction.variation`, `prediction.threats`. Không đổi ý nghĩa sequence của lần kích hoạt hoặc tạo endpoint mới.
+- `variation` có năm mục khi tiếp tục được, hoặc ít hơn do terminal. Mọi `boardAfter` phải là kết quả xử lý đầy đủ action và lifecycle, không phải hình minh họa tự dựng.
+- Giữ tối đa hai nguy cơ ở ply đầu, chống trùng trong danh sách đó; không lấy ngân sách dựng đủ chuỗi để cố điền thêm nguy cơ. Giữ nguyên việc danh sách nguy cơ có thể chứa nước đầu của chuỗi chính.
+- Giữ lọc bẫy địch trước tìm kiếm, projection theo người xem và snapshot frozen. GET không sửa bàn thật, CD, đồng hồ hoặc quyền đi. Review và deadline của trận thật giữ nguyên dù forecast lỗi hoặc tính lâu.
+- Giữ một suất tính/process, hàng chờ bốn, cache 128 mục trong hai phút, hợp nhất request trùng và các quota account/IP hiện có. Không tăng concurrency cùng lúc với ngân sách CPU.
+- Dùng cancellation request hiện có cùng kiểm tra thời gian từ `TimeProvider` ở các điểm tính forecast; không tạo tác vụ nền bị bỏ chờ. Hủy do client tiếp tục theo đường cancellation hiện có. Hết ngưỡng bảo vệ nội bộ trả `503 FORECAST_TIMEOUT`; không lưu cache kết quả tính dở, luôn giải phóng suất tính.
+- Dữ liệu lỗi tiếp tục dùng `422 INVALID_FORECAST_SNAPSHOT`. Không đổi lỗi dữ liệu thành một forecast rỗng thành công. Cache chỉ chứa chuỗi đã hoàn chỉnh hoặc kết thúc terminal hợp lệ.
+- Cache đang là bộ nhớ trong process; tạo lại process khi deploy sẽ bỏ các kết quả ngắn của thuật toán cũ. Không cần đổi khóa cache, schema snapshot hay chạy SQL cho đợt này.
+- Unity hiện đã duyệt mảng variation theo độ dài thực tế. Không sửa source Unity trong đợt BE này; tài liệu bàn giao ghi rõ trạng thái lỗi/retry và việc chuỗi ngắn hợp lệ phải có nguyên nhân terminal.
+
+### 8.5. File và tài liệu cần cập nhật khi code
+
+| File | Thay đổi |
+|---|---|
+| `HeroChess.Api/Services/BotEngine.cs` | Tách hoàn thành ply khỏi ngân sách so sánh; chia quota theo số ply còn lại; tái dùng state/replies đã mô phỏng |
+| `HeroChess.Api/Services/MatchReadService.cs` | Cancellation bảo vệ phần tính, phân biệt timeout nội bộ/client hủy, cache chỉ kết quả hợp lệ |
+| `HeroChess.Api/Services/BotTelemetry.cs` | Tái dùng search/queue histograms; thêm nhãn outcome hữu hạn cho timeout, không gắn player/match ID |
+| `tests/HeroChess.IntegrationTests/ForecastAlgorithmTests.cs` | Đủ năm, hết ngân sách mềm, terminal, skill-only, an toàn nước đi và bẫy ẩn |
+| `tests/HeroChess.IntegrationTests/ForecastApiTests.cs` | Timeout có kiểm soát, giải phóng limiter, không cache kết quả lỗi; giữ các test quyền/undo/cache |
+| `docs/api.md`, `docs/UNITY_LAM_SON_HANDOFF_PROMPT.md` | 250 ms/128 và quy ước đủ chuỗi, ngoại lệ terminal, lỗi timeout |
+| `docs/defense/05_Lam_Son_Quan_Luoc_VI.docx` | Thuật toán theo từng ply, ngân sách, độ phức tạp, giới hạn thời gian và điều kiện hoàn thành |
+| Hero & Skills EN/VI; Bot Algorithms EN/VI; Report 4 khi được cập nhật | Đồng bộ phần mô tả forecast đang ghi 50 ms/64; không đổi các budget bot chơi thật |
+
+Các DOCX và API hiện hành chỉ cập nhật sau khi thuật toán được triển khai và kiểm chứng; không ghi đề xuất này thành tính năng đã hoạt động.
+
+### 8.6. Tiêu chí nghiệm thu
+
+1. Thế cờ tiếp tục được sau mỗi bước: đúng năm action, đúng thứ tự bên đi cho cả người dùng skill là Đỏ lẫn Đen.
+2. Ngưỡng mềm đã hết: vẫn hoàn thành năm bước hợp lệ bằng phương án đã kiểm chứng; không còn test chấp nhận forecast rỗng chỉ vì hết budget mềm.
+3. Nhiều ứng viên không hợp lệ hoặc nhiều phản ứng ăn lại ở ply đầu: vẫn còn suất hoàn thành cho các ply cuối.
+4. Chiếu hết, bắt Tướng hoặc chạm action limit ở bước 1–4: trả đúng số bước đến terminal, không thêm nước giả. Kiểm tra riêng trạng thái đầu đã terminal.
+5. Chỉ còn skill hợp lệ: dùng skill để tiếp tục, kể cả Lam Sơn; không lặp cùng bên đi hoặc gọi forecast đệ quy.
+6. Tái mô phỏng từng entry từ `initialBoard`: action được chấp nhận, `boardAfter` khớp projection và toàn bộ state đầu vào không đổi.
+7. Giữ test tránh Pháo ăn Mã rồi mất Pháo, Khiên hết hạn, bẫy địch ẩn, Hero Trait và CD frozen; thay đổi forecast không làm đổi quyết định của ba profile bot.
+8. Hủy request và timeout bảo vệ: không cache kết quả dở, không giữ suất tính, request sau vẫn xử lý được. Quyền truy cập, Undo và cache hit không bị bỏ qua.
+9. Đo trên các thế đầu/trung/tàn cuộc: tỉ lệ đủ năm trong nhóm không terminal, số lần mô phỏng, search p50/p95/p99, queue wait và ảnh hưởng tới bot. Tách lượt ngắn do terminal khỏi lỗi thiếu chuỗi.
+10. Kiểm tra local và tải hỗn hợp trước, sau đó mới đo Azure 1 GB. 250 ms và 128 là cấu hình khởi đầu cần đo, không phải số liệu hiệu năng đã đạt.
+
+### 8.7. Trình tự triển khai
+
+1. Viết test cho hành vi đủ năm và ngoại lệ terminal; test fake clock phải phân biệt ngưỡng mềm với cancellation bảo vệ.
+2. Sửa riêng forecast và bảo vệ trong service; không viết lại `Choose` hoặc toàn bộ rules engine.
+3. Chạy nhóm forecast/bot, hồi quy Rules và API, rồi đo CPU/queue trên API local.
+4. Đồng bộ API, tài liệu Unity và phần thuật toán trong các tài liệu đã được yêu cầu cập nhật; giữ các nội dung khác.
+5. Chỉ commit/push/deploy khi có yêu cầu triển khai tương ứng. Mục 8 đã được triển khai local; chưa đổi code production.
+
+### 8.8. Kết quả kiểm chứng local ngày 28/11/2026
+
+- 235 integration test và 457 Rules test pass; gồm đủ năm bước khi hết ngân sách mềm, cả hai phe, chỉ còn skill, terminal ở bước 1–4, timeout/cancellation, cache và Undo. Test tái mô phỏng kiểm tra từng `boardAfter` và xác nhận state đầu vào không đổi.
+- Harness dùng đúng `BotEngine` hiện tại, Release, năm lần làm nóng và 30 lần đo cho mỗi thế cờ. Cả 90/90 lần có đủ năm bước; state đầu vào giữ nguyên.
+
+| Thế cờ local | p50 | p95 | Cao nhất | Đủ năm |
+|---|---:|---:|---:|---:|
+| Khai cuộc 32 quân | 114,45 ms | 163,21 ms | 225,31 ms | 30/30 |
+| Trung cuộc sau 16 hành động mô phỏng | 73,96 ms | 145,39 ms | 152,46 ms | 30/30 |
+| Thế chiến thuật 6 quân | 6,91 ms | 26,16 ms | 29,73 ms | 30/30 |
+
+Đây là thời gian gọi engine tuần tự trên máy local, có chiếu lọc/đóng gói JSON, không gồm HTTP/DB/hàng chờ. Chưa đo tải hỗn hợp hoặc VM Azure 1 GB; ba thế cờ và 30 mẫu mỗi nhóm chưa đủ kết luận p99 hoặc sức tải production. Kết quả đo không chứng minh chất lượng chiến thuật tối ưu.
+
+Đã cập nhật API, hướng dẫn Unity và năm DOCX được yêu cầu. Các DOCX đã cập nhật mục lục, xuất PDF kiểm tra bố cục; giữ nguyên hình và nội dung ngoài phần forecast. Không có thay đổi source Unity hoặc SQL trong đợt này.

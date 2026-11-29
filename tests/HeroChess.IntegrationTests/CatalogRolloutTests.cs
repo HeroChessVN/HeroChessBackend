@@ -12,6 +12,27 @@ namespace HeroChess.IntegrationTests;
 public sealed partial class UserMigrationTests
 {
     [Fact]
+    public async Task Starter_shop_patch_lists_legacy_starters_and_preserves_custom_prices()
+    {
+        await WithLegacyDatabase(async (connection, _) =>
+        {
+            await PrepareCatalogue(connection);
+            await SqlFile(connection, "20_hero_catalog_and_starters.sql");
+            await Execute(connection, """
+                UPDATE hero_chess.hero SET coin_price=0,is_in_shop=false WHERE is_starter;
+                UPDATE hero_chess.hero SET coin_price=250,is_enabled=false WHERE code='le-sat-horse';
+                UPDATE hero_chess.hero SET coin_price=555,is_in_shop=false WHERE code='le-loi-general';
+                """);
+            await SqlFile(connection, "25_starter_hero_shop.sql");
+            await SqlFile(connection, "25_starter_hero_shop.sql");
+            Assert.Equal(14L, await Scalar(connection, "SELECT count(*) FROM hero_chess.hero WHERE is_starter AND is_in_shop AND coin_price>0"));
+            Assert.Equal(13L, await Scalar(connection, "SELECT count(*) FROM hero_chess.hero WHERE is_starter AND coin_price=100"));
+            Assert.Equal(true, await Scalar(connection, "SELECT coin_price=250 AND NOT is_enabled FROM hero_chess.hero WHERE code='le-sat-horse'"));
+            Assert.Equal(true, await Scalar(connection, "SELECT coin_price=555 AND NOT is_in_shop AND NOT is_starter FROM hero_chess.hero WHERE code='le-loi-general'"));
+        });
+    }
+
+    [Fact]
     public async Task Fresh_installer_has_the_same_43_heroes_14_starters_and_four_piece_sets()
     {
         await WithLegacyDatabase(async (connection, _) =>
@@ -120,7 +141,8 @@ public sealed partial class UserMigrationTests
     {
         Assert.Equal(43L, await Scalar(connection, "SELECT count(*) FROM hero_chess.hero WHERE is_enabled"));
         Assert.Equal(14L, await Scalar(connection, "SELECT count(*) FROM hero_chess.hero WHERE is_enabled AND is_starter"));
-        Assert.Equal(29L, await Scalar(connection, "SELECT count(*) FROM hero_chess.hero WHERE is_enabled AND is_in_shop AND coin_price>0"));
+        Assert.Equal(43L, await Scalar(connection, "SELECT count(*) FROM hero_chess.hero WHERE is_enabled AND is_in_shop AND coin_price>0"));
+        Assert.Equal(14L, await Scalar(connection, "SELECT count(*) FROM hero_chess.hero WHERE is_starter AND is_in_shop AND coin_price=100"));
         Assert.Equal(true, await Scalar(connection, "SELECT NOT is_starter AND is_in_shop AND asset_key='nguyenvanloc' AND coin_price=100 AND setup_points=6 FROM hero_chess.hero WHERE code='nguyen-van-loc-cannon'"));
         Assert.Equal(true, await Scalar(connection, "SELECT bool_and(n=4) FROM (SELECT count(*) AS n FROM hero_chess.hero h JOIN hero_chess.hero_faction f ON f.hero_id=h.id WHERE h.is_starter AND h.class_code<>'SOLDIER' GROUP BY f.faction_id) counts"));
     }

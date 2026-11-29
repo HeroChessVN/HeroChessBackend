@@ -56,6 +56,10 @@ if (string.IsNullOrWhiteSpace(connectionString))
 builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
 builder.Services.Configure<DatabaseBootstrapOptions>(builder.Configuration.GetSection("DatabaseBootstrap"));
 builder.Services.Configure<OnboardingOptions>(builder.Configuration.GetSection("Onboarding"));
+builder.Services.AddOptions<AccountEmailOptions>().Bind(builder.Configuration.GetSection("AccountEmail"))
+    .Validate(o => o.IsValid(), "AccountEmail requires SMTP credentials, an HTTPS public origin and a confirmation rollout timestamp.")
+    .ValidateOnStart();
+builder.Services.AddSingleton<AccountEmailFilter>();
 builder.Services.AddHostedService<DatabaseBootstrapHostedService>();
 
 // Identity cung cấp register/login/refresh và bearer token; UserStore là adapter lưu trữ tùy chỉnh.
@@ -63,9 +67,13 @@ builder.Services.AddIdentityApiEndpoints<User>(options =>
 {
     options.User.RequireUniqueEmail = true;
     options.SignIn.RequireConfirmedEmail = false;
+    options.SignIn.RequireConfirmedAccount = builder.Configuration.GetValue<bool>("AccountEmail:Enabled");
     options.Password.RequiredLength = 8;
     options.Password.RequireNonAlphanumeric = false;
 }).AddDefaultTokenProviders();
+builder.Services.Configure<DataProtectionTokenProviderOptions>(o => o.TokenLifespan = TimeSpan.FromMinutes(30));
+builder.Services.AddScoped<IUserConfirmation<User>, AccountEmailConfirmation>();
+builder.Services.AddTransient<IEmailSender<User>, AccountEmailSender>();
 builder.Services.AddScoped<IUserStore<User>, UserStore>();
 builder.Services.AddScoped<IUserClaimsPrincipalFactory<User>, UserClaimsPrincipalFactory>();
 builder.Services.AddScoped<ICurrentUser, CurrentUser>();
@@ -187,7 +195,8 @@ app.MapGet("/health/ready", async (AppDbContext db, CancellationToken cancellati
     }
 });
 // Gắn endpoint Identity, controller và socket vào routing; app.Run bắt đầu phục vụ.
-app.MapGroup("/api/v1/auth").MapIdentityApi<User>();
+app.MapGroup("/api/v1/auth").AddEndpointFilter((context, next) =>
+    context.HttpContext.RequestServices.GetRequiredService<AccountEmailFilter>().InvokeAsync(context, next)).MapIdentityApi<User>();
 app.MapControllers();
 app.Map("/ws/v1", WebSocketEndpoint.HandleAsync);
 app.Run();

@@ -1,5 +1,7 @@
 # Kế hoạch chuẩn hóa Setup Point và bổ sung trait Sĩ
 
+> Cập nhật 22/11/2026: các số CD và quy ước tính lượt trong plan lịch sử này đã được thay bằng `PLAN_Skill_Timers_DB.md` và SQL 23. Không chạy lại SQL 19 sau SQL 23 để tránh khôi phục timer cũ. SP và luật mục tiêu của trait giữ nguyên.
+
 Ngày lập và cập nhật: 19/11/2026. Trạng thái: BE, patch SQL và docs đã triển khai; đã gộp commit `7fb83fb` từ master. Sau khi gộp, 422 test Rules, 158 test integration trên PostgreSQL tạm và 33 test frontend đều pass. Đã sửa trước đó ba description team skill trên Supabase theo yêu cầu. Người dùng đã yêu cầu commit/push lên master; workflow deploy chạy theo push. Patch SP/trait mới chưa áp lên production; Unity chưa sửa hoặc kiểm thử.
 
 Patch dữ liệu: `HeroChess.Api/Data/Bootstrap/19_hero_sp_and_advisor_traits.sql`, chạy thủ công sau khi deploy BE và tích hợp client tương ứng. File được copy vào output để kiểm thử/phát hành, không được đăng ký chạy tự động trong bootstrap. Hướng dẫn Unity: `docs/UNITY_ADVISOR_TRAITS_HANDOFF.md`. Hai bản Hero & Skills và hai bản Bot Algorithms đã cập nhật; 11 đoạn lịch sử có sẵn ở mỗi bản Hero & Skills giữ nguyên.
