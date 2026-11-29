@@ -12,6 +12,12 @@ namespace HeroChess.Api.Controllers;
 [Route("api/v1/admin/gift-codes")]
 public sealed class AdminGiftCodeController(AdminGiftCodeService giftCodes, ICurrentUser current) : ControllerBase
 {
+    [HttpGet("players")]
+    [Authorize(Policy = AccountPolicies.GiftCodeWrite)]
+    public async Task<ActionResult<GiftCodePlayerPageDto>> Players([FromQuery] string? query = null,
+        [FromQuery] string sort = "name", [FromQuery] string? cursor = null, [FromQuery] int limit = 20, CancellationToken ct = default) =>
+        Ok(await giftCodes.PlayersAsync(query, sort, cursor, limit, ct));
+
     // GiftCodes: Danh sách gift code kèm số lượt đã quy đổi.
     [HttpGet]
     [Authorize(Policy = AccountPolicies.GiftCodeRead)]

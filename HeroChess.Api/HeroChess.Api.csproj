@@ -47,6 +47,7 @@
     <Content Include="Data\Bootstrap\24_hero_biographies.sql" Link="Database\24_hero_biographies.sql" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\Bootstrap\25_starter_hero_shop.sql" Link="Database\25_starter_hero_shop.sql" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\Bootstrap\26_player_uid.sql" Link="Database\26_player_uid.sql" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Data\Bootstrap\27_gift_code_audience.sql" Link="Database\27_gift_code_audience.sql" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Data\Bootstrap\19_hero_sp_and_advisor_traits.sql" Link="Database\19_hero_sp_and_advisor_traits.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

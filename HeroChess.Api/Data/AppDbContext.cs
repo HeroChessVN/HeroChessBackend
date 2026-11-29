@@ -44,10 +44,27 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<AdminPermission> AdminPermissions => Set<AdminPermission>();
     public DbSet<GiftCode> GiftCodes => Set<GiftCode>();
     public DbSet<GiftCodeRedemption> GiftCodeRedemptions => Set<GiftCodeRedemption>();
+    public DbSet<GiftCodeRecipient> GiftCodeRecipients => Set<GiftCodeRecipient>();
+    public DbSet<GiftCodeRewardHero> GiftCodeRewardHeroes => Set<GiftCodeRewardHero>();
 
     // OnModelCreating: Khai báo bảng, khóa, quan hệ và cột jsonb; đây là mapping, không phải lệnh tạo/migrate DB.
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<GiftCodeRedemption>().Property(x => x.Rewards).HasColumnType("jsonb");
+        model.Entity<GiftCodeRewardHero>(e =>
+        {
+            e.ToTable("gift_code_reward_hero", "hero_chess");
+            e.HasKey(x => new { x.GiftCodeId, x.HeroId });
+            e.HasOne<GiftCode>().WithMany().HasForeignKey(x => x.GiftCodeId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<Hero>().WithMany().HasForeignKey(x => x.HeroId).OnDelete(DeleteBehavior.NoAction);
+        });
+        model.Entity<GiftCodeRecipient>(e =>
+        {
+            e.ToTable("gift_code_recipient", "hero_chess");
+            e.HasKey(x => new { x.GiftCodeId, x.PlayerId });
+            e.HasOne<GiftCode>().WithMany().HasForeignKey(x => x.GiftCodeId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<Player>().WithMany().HasForeignKey(x => x.PlayerId).OnDelete(DeleteBehavior.Cascade);
+        });
         // TPH: User/Player/Admin cùng bảng; truy vấn DbSet<Player> tự lọc role=player.
         model.Entity<User>(e =>
         {
