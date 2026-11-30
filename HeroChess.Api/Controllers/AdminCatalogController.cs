@@ -57,6 +57,17 @@ public sealed class AdminCatalogController(AdminCatalogService catalog, ICurrent
         Ok(await catalog.UpdateSkillAsync(current.UserId, id, request, ct));
 
     // ChessClasses: Danh sách lớp quân lấy từ DB; dùng cho dropdown lớp ở form tạo hero.
+    [HttpGet("skill-timings")]
+    [Authorize(Policy = AccountPolicies.HeroRead)]
+    public async Task<ActionResult<IReadOnlyList<AdminSkillTimingDto>>> SkillTimings(CancellationToken ct = default) =>
+        Ok(await catalog.ListSkillTimingsAsync(ct));
+
+    [HttpPatch("skill-timings/{kind}/{id:guid}")]
+    [Authorize(Policy = AccountPolicies.HeroWrite)]
+    public async Task<ActionResult<AdminSkillTimingDto>> UpdateSkillTiming(string kind, Guid id,
+        AdminSkillTimingUpdateRequest request, CancellationToken ct = default) =>
+        Ok(await catalog.UpdateSkillTimingAsync(current.UserId, kind, id, request, ct));
+
     [HttpGet("chess-classes")]
     [Authorize(Policy = AccountPolicies.HeroRead)]
     public async Task<ActionResult<IReadOnlyList<ChessClassDto>>> ChessClasses(CancellationToken ct = default) =>

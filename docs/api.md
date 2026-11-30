@@ -413,6 +413,8 @@ Trong `HeroChessApi.cs`, đặt `BaseUrl` thành origin Azure ở đầu tài li
 Nguồn chuẩn để đối chiếu khi backend thay đổi: [DTO](../HeroChess.Contracts/ApiContracts.cs), [controller](../HeroChess.Api/Controllers/MatchesController.cs), [pipeline command](../HeroChess.Api/Services/MatchCommandService.cs), [WebSocket](../HeroChess.Api/Services/WebSocketEndpoint.cs). Tài liệu này mô tả source, không xác nhận Render đã deploy đúng commit mới nhất; nếu behavior khác, kiểm tra commit đang chạy trên Render.
 # Admin statistics and analytics
 
+Skill cooldown/duration management: see [Admin Skill Timings](ADMIN_Skill_Timings.md) for the `GET/PATCH /admin/skill-timings` contract, supported timers, revision checks, audit and snapshot behavior. Requires `hero` permissions; no new SQL migration.
+
 Gift Code: see [Unity and AdminWeb gift-code contract](UNITY_Gift_Codes.md) for Coin/hero rewards, all/selected recipients, once-per-account/server policies, nullable total limits and migration `27_gift_code_audience.sql`.
 
 - `GET /api/v1/admin/stats`, `/admin/analytics/balance?mode=ranked|bot`, and `/admin/analytics/bot` accept optional UTC ISO-8601 `from` and `to`. Bounds are inclusive and filter matches by `created_at`; `from > to` returns `400 INVALID_DATE_RANGE`. Existing admin authorization policies still apply.

@@ -18,6 +18,37 @@ namespace HeroChess.IntegrationTests;
 
 public sealed class AccountEmailTests
 {
+    [Fact]
+    public async Task Login_errors_have_clear_messages_without_distinguishing_unknown_email_from_wrong_password()
+    {
+        await using var app = await Start(limitEmail: true);
+        using var client = app.GetTestClient();
+        const string email = "login-message@example.com", password = "Start1234";
+        (await client.PostAsJsonAsync("/api/v1/auth/register", new { email, password })).EnsureSuccessStatusCode();
+        var unverified = await client.PostAsJsonAsync("/api/v1/auth/login", new { email, password });
+        Assert.Equal(HttpStatusCode.Unauthorized, unverified.StatusCode);
+        var pending = await unverified.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("LOGIN_NOT_ALLOWED", pending.GetProperty("code").GetString());
+        Assert.Equal("NotAllowed", pending.GetProperty("detail").GetString());
+        Assert.Contains("xác minh email", pending.GetProperty("message").GetString());
+        var mail = app.Services.GetRequiredService<CapturedMail>();
+        (await client.GetAsync(new Uri(mail.Confirmation!).PathAndQuery)).EnsureSuccessStatusCode();
+        string? firstMessage = null;
+        foreach (var credentials in new[] { new { email, password = "Wrong1234" }, new { email = "unknown@example.com", password } })
+        {
+            var response = await client.PostAsJsonAsync("/api/v1/auth/login?useCookies=false", credentials);
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            var error = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            Assert.Equal("INVALID_CREDENTIALS", error.GetProperty("code").GetString());
+            Assert.Equal("Failed", error.GetProperty("detail").GetString());
+            Assert.Contains("Email hoặc mật khẩu không đúng", error.GetProperty("message").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(error.GetProperty("requestId").GetString()));
+            firstMessage ??= error.GetProperty("message").GetString();
+            Assert.Equal(firstMessage, error.GetProperty("message").GetString());
+        }
+        (await client.PostAsJsonAsync("/api/v1/auth/login", new { email, password })).EnsureSuccessStatusCode();
+    }
+
     [Theory]
     [InlineData("user@example.com", true)]
     [InlineData("khoa@fpt.edu.vn", true)]
