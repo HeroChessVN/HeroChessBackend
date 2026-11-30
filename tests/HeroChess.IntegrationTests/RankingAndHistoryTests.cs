@@ -32,6 +32,23 @@ public sealed class RankingAndHistoryTests : IClassFixture<HeroChessFactory>
         await db.SaveChangesAsync();
         var profile = (await observer.Client.GetFromJsonAsync<PublicPlayerProfileDto>(root, Json))!;
         Assert.Equal("Public description", profile.Description);
+        Assert.True(profile.OwnedHeroCount > 0);
+        var ownedHero = await (from ownership in db.PlayerHeroes join hero in db.Heroes on ownership.HeroId equals hero.Id
+            where ownership.PlayerId == player.PlayerId && hero.IsEnabled && !hero.Code.StartsWith("dev-") && !hero.Name.StartsWith("DEV")
+            select hero).FirstAsync();
+        var originalCode = ownedHero.Code;
+        ownedHero.Code = "dev-profile-count-test";
+        await db.SaveChangesAsync();
+        try
+        {
+            var filtered = (await observer.Client.GetFromJsonAsync<PublicPlayerProfileDto>(root, Json))!;
+            Assert.Equal(profile.OwnedHeroCount - 1, filtered.OwnedHeroCount);
+        }
+        finally
+        {
+            ownedHero.Code = originalCode;
+            await db.SaveChangesAsync();
+        }
         Assert.Matches("^[A-Z0-9]{12}$", profile.Player.Uid!);
         var me = (await player.Client.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!;
         var other = (await observer.Client.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!;

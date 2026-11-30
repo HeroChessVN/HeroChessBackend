@@ -18,8 +18,12 @@ public sealed class PlayersController(AppDbContext db, PlayerProfileService prof
     {
         await RequirePlayer(playerId, ct);
         var description = await db.Players.AsNoTracking().Where(x => x.Id == playerId).Select(x => x.Description).SingleAsync(ct);
+        var ownedHeroCount = await (from ownership in db.PlayerHeroes.AsNoTracking()
+            join hero in db.Heroes.AsNoTracking() on ownership.HeroId equals hero.Id
+            where ownership.PlayerId == playerId && hero.IsEnabled && !hero.Code.StartsWith("dev-") && !hero.Name.StartsWith("DEV")
+            select hero.Id).Distinct().CountAsync(ct);
         return Ok(new PublicPlayerProfileDto(await profiles.ProfileAsync(playerId, ct), description ?? "",
-            await ranking.MeAsync(playerId, ct)));
+            await ranking.MeAsync(playerId, ct), ownedHeroCount));
     }
 
     [HttpGet("matches")]

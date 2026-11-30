@@ -171,7 +171,7 @@ public sealed record RankingPageDto(IReadOnlyList<RankingEntryDto> Items, string
 public sealed record MyRankingDto(int? Rank, Guid PlayerId, string DisplayName, int Rating,
     int GamesPlayed, int Wins, int Draws, int Losses, int Total);
 
-public sealed record PublicPlayerProfileDto(PlayerProfileDto Player, string Description, MyRankingDto Ranking);
+public sealed record PublicPlayerProfileDto(PlayerProfileDto Player, string Description, MyRankingDto Ranking, int OwnedHeroCount = 0);
 public sealed record PublicMatchListItemDto(Guid MatchId, string Mode, string Status, string? Side,
     string? Result, string? EndReason, DateTimeOffset CreatedAt, DateTimeOffset? EndedAt,
     string? Outcome, int? EloBefore, int? EloAfter, int? EloDelta, double? DurationSeconds,
