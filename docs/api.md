@@ -430,10 +430,12 @@ Anonymous callers receive 401; disabled accounts and admin accounts receive 403.
 
 | Method | Route | Response |
 |---|---|---|
-| GET | `/api/v1/players/{playerId}` | `{ player: PlayerProfileDto, description, ranking: MyRankingDto }` |
+| GET | `/api/v1/players/{playerId}` | `{ player: PlayerProfileDto, description, ranking: MyRankingDto, ownedHeroCount: int }` |
 | GET | `/api/v1/players/{playerId}/matches` | `PublicMatchPageDto`: `{ items, nextCursor }` |
 | GET | `/api/v1/players/{playerId}/matches/{matchId}` | `PublicMatchDetailDto` with frozen lineups |
 | GET | `/api/v1/players/{playerId}/matches/{matchId}/replay` | Existing `ReplayPageDto` with spectator projection |
+
+`ownedHeroCount` counts distinct owned hero variants available in the enabled catalogue, excluding internal DEV entries. It is a count only; other players' ownership lists remain private. Unity's leaderboard profile popup reads this top-level field; show `0` for an empty collection and reserve `—` for older responses that omit it.
 
 History accepts `cursor`, `limit` (default 20, clamped 1–50), `mode`, and `outcome` (`win`, `loss`, `draw`, relative to the profile owner).
 Replay accepts `afterSequence` (default -1, minimum -1) and `limit` (default 50, clamped 1–100).
