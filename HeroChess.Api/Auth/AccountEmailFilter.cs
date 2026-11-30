@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading.RateLimiting;
 using HeroChess.Api.Services;
 using Microsoft.AspNetCore.Identity.Data;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Options;
 
 namespace HeroChess.Api.Auth;
@@ -34,7 +35,24 @@ public sealed class AccountEmailFilter(IOptions<AccountEmailOptions> options) : 
         var sendsEmail = context.Arguments.Any(a => a is RegisterRequest or ResendConfirmationEmailRequest or ForgotPasswordRequest);
         if (options.Value.Enabled && sendsEmail && email is not null)
             Check(email, context.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown");
-        return await next(context);
+        var result = await next(context);
+        var response = result;
+        while (response is INestedHttpResult nested) response = nested.Result;
+        if (context.Arguments.Any(a => a is LoginRequest) && response is ProblemHttpResult { StatusCode: 401 } problem)
+        {
+            var (code, message) = problem.ProblemDetails.Detail switch
+            {
+                "NotAllowed" => ("LOGIN_NOT_ALLOWED", "Không thể đăng nhập. Nếu chưa xác minh email, hãy mở liên kết trong thư hoặc chọn gửi lại email xác minh."),
+                "LockedOut" => ("ACCOUNT_LOCKED", "Tài khoản tạm thời bị khóa. Vui lòng thử lại sau."),
+                "RequiresTwoFactor" => ("TWO_FACTOR_REQUIRED", "Tài khoản yêu cầu xác thực hai bước."),
+                _ => ("INVALID_CREDENTIALS", "Email hoặc mật khẩu không đúng. Vui lòng kiểm tra lại.")
+            };
+            // Preserve Identity's HTTP status/detail while adding the normal client-facing error fields.
+            problem.ProblemDetails.Extensions["code"] = code;
+            problem.ProblemDetails.Extensions["message"] = message;
+            problem.ProblemDetails.Extensions["requestId"] = context.HttpContext.TraceIdentifier;
+        }
+        return result;
     }
 
     public static bool IsValidEmail(string email) => email.Length is > 0 and <= 254 && email == email.Trim() &&

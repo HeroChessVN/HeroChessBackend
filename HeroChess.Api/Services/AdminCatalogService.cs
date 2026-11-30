@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
-public sealed class AdminCatalogService(AppDbContext db, AdminAuditWriter audit)
+public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWriter audit)
 {
     // ListHeroesAsync: Danh sách hero cho admin, bao gồm cả hero đang tắt; lọc theo lớp/phe/trạng thái và tìm theo tên hoặc mã.
     public async Task<AdminHeroPageDto> ListHeroesAsync(string? query, string? classCode, string? factionCode, bool? enabled,

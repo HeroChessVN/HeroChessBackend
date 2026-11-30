@@ -77,6 +77,11 @@ public sealed record AdminSkillDto(Guid Id, string Code, string Name, Guid? Fact
 // AdminSkillUpdateRequest: Sửa metadata của skill; không cho sửa hiệu ứng khi chưa có luật thiết kế.
 public sealed record AdminSkillUpdateRequest(string? Name, string? Description, bool? IsEnabled, int? MaxUses, int? CooldownTurns, string? Reason);
 
+public sealed record AdminSkillTimerDto(string Key, string Label, int? Value, int Min, int Max);
+public sealed record AdminSkillTimingDto(Guid Id, string Kind, string Code, string Name, string? FactionCode,
+    IReadOnlyList<string> Heroes, IReadOnlyList<AdminSkillTimerDto> Timers, string Revision, string? Constraint);
+public sealed record AdminSkillTimingUpdateRequest(string Revision, IReadOnlyDictionary<string, int> Values, string Reason);
+
 // AdminFactionDto: Phe kèm số hero và số skill thuộc phe.
 public sealed record AdminFactionDto(Guid Id, string Code, string Name, string? Description, int HeroCount, int SkillCount);
 

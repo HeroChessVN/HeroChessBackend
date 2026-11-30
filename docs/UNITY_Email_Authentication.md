@@ -37,6 +37,8 @@ Identity chỉ gửi thư khôi phục khi email **đã xác minh**. Người ch
 
 ## Quy ước BE
 
+Lỗi đăng nhập giữ HTTP 401 và `detail` của Identity, đồng thời bổ sung `code`, `message` tiếng Việt và `requestId`. Hiển thị `message` ngay tại form đăng nhập; không gọi refresh-token để xử lý 401 của chính endpoint login. Sai mật khẩu và email chưa đăng ký đều trả `INVALID_CREDENTIALS` với cùng thông báo “Email hoặc mật khẩu không đúng. Vui lòng kiểm tra lại.” Không phân biệt hai trường hợp này trên UI. `LOGIN_NOT_ALLOWED` gợi ý xác minh email; `ACCOUNT_LOCKED` thông báo tài khoản tạm khóa; `TWO_FACTOR_REQUIRED` yêu cầu xác thực hai bước. Không biến mọi HTTP 401 của API khác thành lỗi sai mật khẩu.
+
 - Tài khoản từ mốc `AccountEmail:RequireConfirmedAfter` phải xác minh trước login. Tài khoản cũ hơn vẫn login, không tự đánh dấu email đã xác minh.
 - Link xác minh và reset có hạn 30 phút. Reset thành công làm reset token và refresh token cũ không còn hợp lệ.
 - Access token đã cấp có thể còn hiệu lực đến khi hết hạn. Không tuyên bố thu hồi tức thì toàn bộ phiên.
