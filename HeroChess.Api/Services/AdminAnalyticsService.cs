@@ -24,7 +24,7 @@ public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
         var matches = await query.GroupBy(x => 1).Select(g => new { Total = g.Count(), Completed = g.Count(x => x.Status == "completed"),
             Ranked = g.Count(x => x.Mode == "ranked"), Bot = g.Count(x => x.Mode == "bot"), Active = g.Count(x => x.Status == "active") }).SingleOrDefaultAsync(ct);
         var balance = await db.Wallets.SumAsync(x => (long?)x.Balance, ct) ?? 0;
-        var admins = await db.Admins.CountAsync(ct);
+        var admins = await db.Admins.CountAsync(x => x.AdminDeletedAt == null, ct);
         return new(totalPlayers, activePlayers, totalPlayers - activePlayers, heroes?.Total ?? 0, heroes?.Enabled ?? 0, heroes?.Shop ?? 0,
             matches?.Total ?? 0, matches?.Completed ?? 0, matches?.Ranked ?? 0, matches?.Bot ?? 0, matches?.Active ?? 0, balance, admins, clock.GetUtcNow());
     }

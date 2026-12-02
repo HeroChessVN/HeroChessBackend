@@ -4,6 +4,8 @@ using HeroChess.Api.Data;
 using HeroChess.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Options;
 
 namespace HeroChess.Api.Auth;
 
@@ -53,14 +55,16 @@ public static class AccountPolicies
 
 public sealed record AccountRequirement(string? Role, string? Permission = null, bool Write = false) : IAuthorizationRequirement;
 
-public sealed class AccountAuthorizationHandler(AppDbContext db) : AuthorizationHandler<AccountRequirement>
+public sealed class AccountAuthorizationHandler(AppDbContext db, IOptions<IdentityOptions> identity) : AuthorizationHandler<AccountRequirement>
 {
     // Cả role và status phải khớp DB; không chỉ tin claim đã phát hành từ trước.
     protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, AccountRequirement requirement)
     {
         if (!Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)) return;
+        var stamp = context.User.FindFirstValue(identity.Value.ClaimsIdentity.SecurityStampClaimType);
         if (!await db.Users.AsNoTracking().AnyAsync(x => x.Id == id && x.Status == "active" &&
-            (requirement.Role == null || x.Role == requirement.Role))) return;
+            (requirement.Role == null || x.Role == requirement.Role) &&
+            (x.Role != "admin" || x.SecurityStamp == stamp))) return;
         if (requirement.Permission is null) { context.Succeed(requirement); return; }
         if (!await HasPermissionAsync(id, requirement.Permission, requirement.Write)) return;
         context.Succeed(requirement);

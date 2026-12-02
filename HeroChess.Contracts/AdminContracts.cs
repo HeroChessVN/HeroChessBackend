@@ -292,3 +292,6 @@ public sealed record AdminCreateAccountRequest(string Email, string DisplayName,
 
 // AdminUpdatePermissionsRequest: Thay toàn bộ quyền của một admin.
 public sealed record AdminUpdatePermissionsRequest(IReadOnlyList<string> Permissions);
+
+public sealed record AdminUpdateAccountRequest(string Email, string DisplayName, string Status, string Reason);
+public sealed record AdminSetPasswordRequest(string NewPassword, string Reason);

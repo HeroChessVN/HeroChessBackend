@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="Data\Bootstrap\28_admin_accounts.sql" Link="Database\28_admin_accounts.sql" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="Data\hero-models.json" />
     <ProjectReference Include="..\HeroChess.Contracts\HeroChess.Contracts.csproj" />
     <ProjectReference Include="..\HeroChess.Rules\HeroChess.Rules.csproj" />

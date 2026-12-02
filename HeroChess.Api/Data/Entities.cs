@@ -36,7 +36,10 @@ public sealed class Player() : User("player")
 }
 
 // Admin: Loại User chỉ quản trị; không được cấp ví, Elo, hero hoặc quyền chơi.
-public sealed class Admin() : User("admin");
+public sealed class Admin() : User("admin")
+{
+    public DateTimeOffset? AdminDeletedAt { get; set; }
+}
 
 // AuthIdentity: Nối user với provider/subject đăng nhập; không lưu mật khẩu.
 public sealed class AuthIdentity

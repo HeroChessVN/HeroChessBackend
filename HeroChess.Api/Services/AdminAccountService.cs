@@ -13,7 +13,7 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
     // ListAsync: Danh sách tài khoản admin kèm quyền đang có.
     public async Task<AdminAccountPageDto> ListAsync(CancellationToken ct)
     {
-        var admins = await db.Admins.AsNoTracking().OrderBy(x => x.DisplayName).ToListAsync(ct);
+        var admins = await db.Admins.AsNoTracking().Where(x => x.AdminDeletedAt == null).OrderBy(x => x.DisplayName).ToListAsync(ct);
         var ids = admins.Select(x => x.Id).ToArray();
         var rows = await db.AdminPermissions.AsNoTracking().Where(x => ids.Contains(x.AdminUserId)).ToDictionaryAsync(x => x.AdminUserId, ct);
         var items = admins.Select(x => new AdminAccountDto(x.Id, x.DisplayName, x.Email, x.Status,
@@ -24,25 +24,105 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
     // CreateAsync: Tạo tài khoản admin mới bằng UserManager để mật khẩu được hash đúng chuẩn Identity.
     public async Task<AdminAccountDto> CreateAsync(Guid actorId, AdminCreateAccountRequest request, CancellationToken ct)
     {
-        var email = request.Email?.Trim();
-        if (string.IsNullOrWhiteSpace(email)) throw new ApiException(400, "EMAIL_REQUIRED", "An email is required.");
+        var email = RequireEmail(request.Email);
         var displayName = AdminValidation.RequireName(request.DisplayName, 80);
         var permissions = Normalize(request.Permissions);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var account = new Admin { DisplayName = displayName, Email = email, UserName = email };
         var result = await users.CreateAsync(account, request.Password);
         if (!result.Succeeded)
             throw new ApiException(422, "ACCOUNT_CREATE_FAILED",
                 string.Join(" ", result.Errors.Select(x => x.Description)));
-        await db.SaveChangesAsync(ct);
         await SetPermissionsAsync(actorId, account.Id, permissions, "admin.account.create", request.Email, ct);
-        return new(account.Id, account.DisplayName, account.Email, account.Status, permissions, account.CreatedAt);
+        await transaction.CommitAsync(ct);
+        return ToDto(await db.Admins.SingleAsync(x => x.Id == account.Id, ct), permissions);
     }
+
+    public async Task<AdminAccountDto> UpdateAsync(Guid actorId, Guid id, AdminUpdateAccountRequest request, CancellationToken ct)
+    {
+        var email = RequireEmail(request.Email);
+        var name = AdminValidation.RequireName(request.DisplayName, 80);
+        if (request.Status is not ("active" or "disabled"))
+            throw new ApiException(400, "INVALID_STATUS", "status must be 'active' or 'disabled'.");
+        var reason = AdminValidation.RequireReason(request.Reason);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var target = await LockAsync(id, ct);
+        var before = new { target.Email, target.DisplayName, target.Status };
+        if (!string.Equals(target.Email, email, StringComparison.OrdinalIgnoreCase) || target.Status != request.Status)
+            target.SecurityStamp = Guid.NewGuid().ToString("N");
+        if (!string.Equals(target.Email, email, StringComparison.OrdinalIgnoreCase)) target.EmailConfirmed = false;
+        target.Email = email; target.UserName = email; target.DisplayName = name; target.Status = request.Status;
+        target.UpdatedAt = clock.GetUtcNow();
+        Check(await users.UpdateAsync(target), "ACCOUNT_UPDATE_FAILED");
+        audit.Write(actorId, "admin.account.update", "admin", id.ToString("D"), before,
+            new { target.Email, target.DisplayName, target.Status }, reason);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        var permissions = await db.AdminPermissions.Where(x => x.AdminUserId == id).Select(x => x.Permissions).SingleOrDefaultAsync(ct);
+        return ToDto(target, permissions ?? [AdminPermissions.Wildcard]);
+    }
+
+    public async Task SetPasswordAsync(Guid actorId, Guid id, AdminSetPasswordRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(request.NewPassword)) throw new ApiException(400, "PASSWORD_REQUIRED", "A new password is required.");
+        var reason = AdminValidation.RequireReason(request.Reason);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var target = await LockAsync(id, ct);
+        var token = await users.GeneratePasswordResetTokenAsync(target);
+        Check(await users.ResetPasswordAsync(target, token, request.NewPassword), "PASSWORD_UPDATE_FAILED");
+        target.UpdatedAt = clock.GetUtcNow();
+        // Never include the password, hash, reset token or stamp in audit data.
+        audit.Write(actorId, "admin.password.update", "admin", id.ToString("D"), reason: reason);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    public async Task DeleteAsync(Guid actorId, Guid id, string reason, CancellationToken ct)
+    {
+        if (actorId == id) throw new ApiException(409, "CANNOT_DELETE_SELF", "You cannot delete your own administrator account.");
+        var text = AdminValidation.RequireReason(reason);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var target = await LockAsync(id, ct);
+        var before = new { target.Email, target.DisplayName, target.Status };
+        // Keep the user row because audit records and issued Gift Codes reference its author.
+        target.AdminDeletedAt = clock.GetUtcNow(); target.UpdatedAt = target.AdminDeletedAt.Value;
+        target.Status = "disabled"; target.PasswordHash = null; target.SecurityStamp = Guid.NewGuid().ToString("N");
+        target.Email = null; target.NormalizedEmail = null;
+        target.UserName = null; target.NormalizedUserName = null;
+        target.EmailConfirmed = false;
+        audit.Write(actorId, "admin.account.delete", "admin", id.ToString("D"), before, new { deleted = true }, text);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    private async Task<Admin> LockAsync(Guid id, CancellationToken ct)
+    {
+        var target = await db.Users.FromSqlInterpolated($"SELECT * FROM hero_chess.user_account WHERE id={id} FOR UPDATE")
+            .SingleOrDefaultAsync(ct);
+        return target is Admin { AdminDeletedAt: null } admin ? admin
+            : throw new ApiException(404, "ADMIN_NOT_FOUND", "The administrator account was not found.");
+    }
+
+    private static string RequireEmail(string? email)
+    {
+        var value = email?.Trim() ?? "";
+        if (!AccountEmailFilter.IsValidEmail(value)) throw new ApiException(400, "INVALID_EMAIL", "A valid email address is required.");
+        return value;
+    }
+
+    private static void Check(IdentityResult result, string code)
+    {
+        if (!result.Succeeded) throw new ApiException(422, code, string.Join(" ", result.Errors.Select(x => x.Description)));
+    }
+
+    private static AdminAccountDto ToDto(Admin target, string[] permissions) =>
+        new(target.Id, target.DisplayName, target.Email, target.Status, permissions, target.CreatedAt);
 
     // UpdatePermissionsAsync: Thay toàn bộ quyền của một admin; quyền rỗng = mất tất cả, admin phải giữ ít nhất một quyền.
     public async Task<AdminAccountDto> UpdatePermissionsAsync(Guid actorId, Guid targetAdminId, AdminUpdatePermissionsRequest request, CancellationToken ct)
     {
         var permissions = Normalize(request.Permissions);
-        var target = await db.Admins.AsNoTracking().SingleOrDefaultAsync(x => x.Id == targetAdminId, ct)
+        var target = await db.Admins.AsNoTracking().SingleOrDefaultAsync(x => x.Id == targetAdminId && x.AdminDeletedAt == null, ct)
             ?? throw new ApiException(404, "ADMIN_NOT_FOUND", "The administrator account was not found.");
         await SetPermissionsAsync(actorId, targetAdminId, permissions, "admin.permissions.update", target.Email, ct);
         return new(target.Id, target.DisplayName, target.Email, target.Status, permissions, target.CreatedAt);
@@ -51,7 +131,8 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
     // SetPermissionsAsync: Ghi hoặc xoá dòng quyền của admin trong cùng transaction với audit.
     private async Task SetPermissionsAsync(Guid actorId, Guid targetAdminId, string[] permissions, string action, string? entityRef, CancellationToken ct)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        await LockAsync(targetAdminId, ct);
         var existing = await db.AdminPermissions.FromSqlInterpolated($"SELECT * FROM hero_chess.admin_permission WHERE admin_user_id={targetAdminId} FOR UPDATE")
             .SingleOrDefaultAsync(ct);
         var before = existing?.Permissions ?? [AdminPermissions.Wildcard];
@@ -60,7 +141,7 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
         else { existing.Permissions = permissions; existing.UpdatedAt = clock.GetUtcNow(); existing.UpdatedBy = actorId; }
         audit.Write(actorId, action, "admin", targetAdminId.ToString("D"), before, permissions, entityRef);
         await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
     }
 
     // Normalize: Chuẩn hóa danh sách quyền; chỉ nhận key đã biết và giữ wildcard.

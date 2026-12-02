@@ -19,6 +19,8 @@ Mọi REST route bên dưới bắt đầu bằng `/api/v1`. Ví dụ `GET /me` 
 
 ## 2. Tài khoản và dữ liệu sảnh
 
+Admin account CRUD and password management: see [ADMIN_Accounts.md](ADMIN_Accounts.md). Includes self-deletion protection, session revocation, audit retention and migration `28_admin_accounts.sql`.
+
 Email xác minh và quên mật khẩu: xem [hướng dẫn Unity](UNITY_Email_Authentication.md) và [cấu hình Gmail/Azure](DEPLOY_Gmail_Authentication.md). Các route `/auth/resendConfirmationEmail`, `/auth/forgotPassword`, `/auth/resetPassword` và link `/auth/confirmEmail` không cần bearer. Khi bật gửi mail, tài khoản mới phải xác minh trước login; tài khoản cũ theo mốc rollout vẫn đăng nhập như trước.
 
 | Method | Route | Body / kết quả chính |

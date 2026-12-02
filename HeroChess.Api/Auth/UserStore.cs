@@ -12,7 +12,8 @@ public sealed class UserStore(AppDbContext db, IHostEnvironment environment, IOp
     // CreateAsync: Lưu đúng một subtype User. Chỉ Player được onboarding ví/rating/hero; tất cả trong một transaction.
     public async Task<IdentityResult> CreateAsync(User user, CancellationToken cancellationToken)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
         // Chọn subtype: Admin nếu caller đã truyền Admin (đường cấp admin qua UserManager) hoặc email nằm trong danh sách dev.
         // Public register không cho client tự chọn admin vì tầng HTTP luôn tạo Player.
         var now = DateTimeOffset.UtcNow;
@@ -54,12 +55,12 @@ public sealed class UserStore(AppDbContext db, IHostEnvironment environment, IOp
         try
         {
             await db.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            if (transaction is not null) await transaction.CommitAsync(cancellationToken);
             return IdentityResult.Success;
         }
         catch (DbUpdateException)
         {
-            await transaction.RollbackAsync(cancellationToken);
+            if (transaction is not null) await transaction.RollbackAsync(cancellationToken);
             return IdentityResult.Failed(new IdentityError { Code = "CREATE_FAILED", Description = "The account could not be created." });
         }
     }

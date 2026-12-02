@@ -1763,3 +1763,6 @@ $roles$;
 COMMIT;
 
 -- ===== END 27_gift_code_audience.sql =====
+
+-- ===== 28_admin_accounts.sql =====
+ALTER TABLE hero_chess.user_account ADD COLUMN IF NOT EXISTS admin_deleted_at timestamptz;
