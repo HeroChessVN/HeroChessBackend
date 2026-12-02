@@ -61,11 +61,15 @@ public sealed record AdminHeroDetailDto(AdminHeroDto Hero, IReadOnlyList<AdminCo
 
 // AdminHeroUpsertRequest: Tạo hero mới; các trường null/optional được kiểm tra server-side.
 public sealed record AdminHeroUpsertRequest(string? Code, string Name, string ClassCode, int SetupPoints, string? CoinPrice,
-    bool? IsEnabled, bool? IsInShop, bool? IsStarter, string? AssetKey, string? Description, Guid? TraitId, string? Reason);
+    bool? IsEnabled, bool? IsInShop, bool? IsStarter, string? AssetKey, string? Description, Guid? TraitId, string? Reason,
+    Guid? CharacterId = null);
 
 // AdminHeroUpdateRequest: Sửa hero; trường null nghĩa là giữ nguyên.
 public sealed record AdminHeroUpdateRequest(string? Name, int? SetupPoints, bool? IsEnabled, string? AssetKey, string? Description,
-    Guid? TraitId, string? Reason);
+    Guid? TraitId, string? Reason, bool? IsStarter = null, bool? IsInShop = null, Guid? CharacterId = null);
+
+public sealed record AdminHistoricalCharacterDto(Guid Id, string Code, string Name);
+public sealed record AdminHeroOptionsDto(IReadOnlyList<AdminHistoricalCharacterDto> Characters, IReadOnlyList<string> ModelKeys);
 
 // AdminHeroFactionRequest: Gán phe cho hero (thiết kế: tối đa một phe mỗi hero).
 public sealed record AdminHeroFactionRequest(Guid? FactionId, string? Reason);

@@ -7,8 +7,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
-public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWriter audit)
+public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWriter audit, HeroChess.Rules.Skills.CommandSkillRegistry skillRegistry)
 {
+    public async Task<AdminHeroOptionsDto> HeroOptionsAsync(CancellationToken ct) => new(
+        await db.HistoricalCharacters.AsNoTracking().OrderBy(c => c.Name).Select(c => new AdminHistoricalCharacterDto(c.Id, c.Code, c.Name)).ToArrayAsync(ct),
+        AdminHeroModels.Keys);
+
     // ListHeroesAsync: Danh sách hero cho admin, bao gồm cả hero đang tắt; lọc theo lớp/phe/trạng thái và tìm theo tên hoặc mã.
     public async Task<AdminHeroPageDto> ListHeroesAsync(string? query, string? classCode, string? factionCode, bool? enabled,
         bool? inShop, string? cursor, int limit, CancellationToken ct)
@@ -63,6 +67,7 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
     // CreateHeroAsync: Tạo hero mới; mã là duy nhất, giá và lớp được kiểm tra server-side.
     public async Task<AdminHeroDto> CreateHeroAsync(Guid actorId, AdminHeroUpsertRequest request, CancellationToken ct)
     {
+        var reason = AdminValidation.RequireReason(request.Reason);
         var name = AdminValidation.RequireName(request.Name);
         var code = request.Code is null ? Guid.NewGuid().ToString("N")[..12].ToUpperInvariant()
             : AdminValidation.RequireCode(request.Code);
@@ -74,18 +79,24 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
         if (await db.Heroes.AsNoTracking().AnyAsync(x => x.Code == code, ct))
             throw new ApiException(409, "HERO_CODE_EXISTS", "A hero with this code already exists.");
         var setupPoints = AdminValidation.RequireSetupPoints(classCode, request.SetupPoints);
+        if (classCode != "SOLDIER" && request.CharacterId is null)
+            throw new ApiException(400, "CHARACTER_REQUIRED", "Choose the historical character for this hero variant.");
+        if (request.CharacterId.HasValue && !await db.HistoricalCharacters.AnyAsync(c => c.Id == request.CharacterId, ct))
+            throw new ApiException(422, "CHARACTER_NOT_FOUND", "The historical character does not exist.");
         var hero = new Hero
         {
             Id = Guid.NewGuid(), Code = code, Name = name, ClassCode = classCode,
             SetupPoints = setupPoints,
-            CoinPrice = price, IsEnabled = request.IsEnabled ?? true, IsInShop = request.IsInShop ?? true,
+            CoinPrice = price, IsEnabled = request.IsEnabled ?? false, IsInShop = request.IsInShop ?? false,
             IsStarter = request.IsStarter ?? false, IsTestFixture = false,
-            AssetKey = request.AssetKey, Description = request.Description, TraitId = request.TraitId
+            AssetKey = EmptyToNull(request.AssetKey), Description = EmptyToNull(request.Description), TraitId = request.TraitId, CharacterId = request.CharacterId
         };
         if (hero.TraitId is not null && !await db.HeroTraits.AsNoTracking().AnyAsync(x => x.Id == hero.TraitId, ct))
             throw new ApiException(422, "TRAIT_NOT_FOUND", "The trait does not exist.");
+        RequireModel(hero);
         db.Heroes.Add(hero);
-        audit.Write(actorId, "hero.create", "hero", hero.Id.ToString("D"), null, new { hero.Code, hero.Name, hero.CoinPrice }, request.Reason);
+        audit.Write(actorId, "hero.create", "hero", hero.Id.ToString("D"), null,
+            new { hero.Code, hero.Name, hero.CoinPrice, hero.CharacterId, hero.SetupPoints, hero.IsEnabled, hero.IsStarter, hero.IsInShop, hero.AssetKey }, reason);
         await db.SaveChangesAsync(ct);
         return (await BuildHeroesAsync([hero], ct))[0];
     }
@@ -93,24 +104,35 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
     // UpdateHeroAsync: Sửa thông tin hero; chỉ trường được gửi mới thay đổi, giá nằm ở endpoint riêng.
     public async Task<AdminHeroDto> UpdateHeroAsync(Guid actorId, Guid heroId, AdminHeroUpdateRequest request, CancellationToken ct)
     {
+        var reason = AdminValidation.RequireReason(request.Reason);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var hero = await db.Heroes.FromSqlInterpolated($"SELECT * FROM hero_chess.hero WHERE id={heroId} FOR UPDATE")
             .SingleOrDefaultAsync(ct) ?? throw new ApiException(404, "HERO_NOT_FOUND", "The hero was not found.");
-        var before = new { hero.Name, hero.SetupPoints, hero.IsEnabled, hero.AssetKey, hero.Description, hero.TraitId };
+        var before = new { hero.Name, hero.SetupPoints, hero.IsEnabled, hero.AssetKey, hero.Description, hero.TraitId, hero.IsStarter, hero.IsInShop, hero.CharacterId };
         if (request.Name is not null) hero.Name = AdminValidation.RequireName(request.Name);
         if (request.SetupPoints.HasValue)
             hero.SetupPoints = AdminValidation.RequireSetupPoints(hero.ClassCode, request.SetupPoints.Value);
         if (request.IsEnabled.HasValue) hero.IsEnabled = request.IsEnabled.Value;
-        if (request.AssetKey is not null) hero.AssetKey = request.AssetKey;
-        if (request.Description is not null) hero.Description = request.Description;
+        if (request.AssetKey is not null) hero.AssetKey = EmptyToNull(request.AssetKey);
+        if (request.Description is not null) hero.Description = EmptyToNull(request.Description);
+        if (request.IsStarter.HasValue) hero.IsStarter = request.IsStarter.Value;
+        if (request.IsInShop.HasValue) hero.IsInShop = request.IsInShop.Value;
+        if (request.CharacterId.HasValue && request.CharacterId != hero.CharacterId)
+        {
+            if (hero.CharacterId.HasValue) throw new ApiException(400, "CHARACTER_IMMUTABLE", "An assigned historical identity cannot be replaced.");
+            if (!await db.HistoricalCharacters.AnyAsync(c => c.Id == request.CharacterId, ct))
+                throw new ApiException(422, "CHARACTER_NOT_FOUND", "The historical character does not exist.");
+            hero.CharacterId = request.CharacterId;
+        }
         if (request.TraitId.HasValue)
         {
             if (!await db.HeroTraits.AsNoTracking().AnyAsync(x => x.Id == request.TraitId, ct))
                 throw new ApiException(422, "TRAIT_NOT_FOUND", "The trait does not exist.");
             hero.TraitId = request.TraitId;
         }
-        var after = new { hero.Name, hero.SetupPoints, hero.IsEnabled, hero.AssetKey, hero.Description, hero.TraitId };
-        audit.Write(actorId, "hero.update", "hero", heroId.ToString("D"), before, after, request.Reason);
+        RequireModel(hero);
+        var after = new { hero.Name, hero.SetupPoints, hero.IsEnabled, hero.AssetKey, hero.Description, hero.TraitId, hero.IsStarter, hero.IsInShop, hero.CharacterId };
+        audit.Write(actorId, "hero.update", "hero", heroId.ToString("D"), before, after, reason);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return (await BuildHeroesAsync([hero], ct))[0];
@@ -264,13 +286,17 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
         if (skills.Count == 0) return [];
         var factionIds = skills.Where(x => x.FactionId is not null).Select(x => x.FactionId!.Value).Distinct().ToArray();
         var factionCodes = await db.Factions.AsNoTracking().Where(x => factionIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Code, ct);
-        var live = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "van_coc_tran_giang", "phan_ky_doat_the", "pha_tran_doat_phong", "binh_lam_thuy_hien", "thanh", "rao", "khien"
-        };
         return skills.Select(skill => new AdminSkillDto(skill.Id, skill.Code, skill.Name, skill.FactionId,
             skill.FactionId is not null ? factionCodes.GetValueOrDefault(skill.FactionId.Value) : null,
             skill.ImplementationKey, skill.IsEnabled, skill.MaxUses, skill.CooldownTurns, skill.Description,
-            skill.IsEnabled && live.Contains(skill.ImplementationKey) ? "LIVE" : "DRAFT")).ToArray();
+            skill.IsEnabled && skillRegistry.IsRegistered(skill.ImplementationKey) ? "LIVE" : "DRAFT")).ToArray();
+    }
+
+    private static string? EmptyToNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static void RequireModel(Hero hero)
+    {
+        if (hero.IsEnabled && !hero.IsTestFixture && !AdminHeroModels.HasModel(hero.Name, hero.AssetKey))
+            throw new ApiException(422, "HERO_MODEL_REQUIRED", "Choose a model included in the Unity model catalogue before enabling this hero.");
     }
 }
