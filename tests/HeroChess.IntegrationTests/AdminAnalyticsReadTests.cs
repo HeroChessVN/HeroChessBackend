@@ -83,7 +83,7 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
             Assert.Equal(8, bots.BotMatches); Assert.Equal(8, bots.PlayerWins);
             Assert.Equal("unknown", Assert.Single(bots.ByDifficulty).Difficulty);
         }
-        var catalog = new AdminCatalogService(db, new AdminAuditWriter(db, TimeProvider.System));
+        var catalog = new AdminCatalogService(db, new AdminAuditWriter(db, TimeProvider.System), new HeroChess.Rules.Skills.CommandSkillRegistry());
         Assert.Empty((await catalog.ListHeroesAsync("dev-", null, null, null, null, null, 200, default)).Items);
         var shop = new AdminShopService(db, new AdminAuditWriter(db, TimeProvider.System), catalog);
         Assert.Empty((await shop.ListAsync("dev-", null, null, 200, default)).Items);

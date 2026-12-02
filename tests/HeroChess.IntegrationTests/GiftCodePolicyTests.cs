@@ -67,12 +67,21 @@ public sealed partial class AdminModuleTests
             var wallet = await db.Wallets.SingleAsync(w => w.PlayerId == cm.PlayerId);
             wallet.Balance = long.MaxValue; await db.SaveChangesAsync();
         }
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Redeem(c, gift.Code)).StatusCode);
-        await using (var scope = _factory.Services.CreateAsyncScope())
+        try
         {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Redeem(c, gift.Code)).StatusCode);
+            await using var scope = _factory.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             Assert.False(await db.PlayerHeroes.AnyAsync(h => h.PlayerId == cm.PlayerId && heroIds.Contains(h.HeroId)));
             Assert.False(await db.GiftCodeRedemptions.AnyAsync(r => r.PlayerId == cm.PlayerId && r.GiftCodeId == gift.Id));
+        }
+        finally
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var wallet = await db.Wallets.SingleAsync(w => w.PlayerId == cm.PlayerId);
+            wallet.Balance = long.Parse(cm.CoinBalance!);
+            await db.SaveChangesAsync();
         }
     }
 

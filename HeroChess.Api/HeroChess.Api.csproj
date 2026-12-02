@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Data\hero-models.json" />
     <ProjectReference Include="..\HeroChess.Contracts\HeroChess.Contracts.csproj" />
     <ProjectReference Include="..\HeroChess.Rules\HeroChess.Rules.csproj" />
   </ItemGroup>

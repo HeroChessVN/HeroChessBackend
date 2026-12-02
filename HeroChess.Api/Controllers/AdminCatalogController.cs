@@ -12,6 +12,11 @@ namespace HeroChess.Api.Controllers;
 [Route("api/v1/admin")]
 public sealed class AdminCatalogController(AdminCatalogService catalog, ICurrentUser current) : ControllerBase
 {
+    [HttpGet("hero-options")]
+    [Authorize(Policy = AccountPolicies.HeroRead)]
+    public async Task<ActionResult<AdminHeroOptionsDto>> HeroOptions(CancellationToken ct = default) =>
+        Ok(await catalog.HeroOptionsAsync(ct));
+
     // Heroes: Danh sách hero cho admin, gồm cả hero đang tắt.
     [HttpGet("heroes")]
     [Authorize(Policy = AccountPolicies.HeroRead)]

@@ -45,8 +45,8 @@ public static class AdminValidation
     // Không validate ở đây thì Postgres ném lỗi check ra ngoài thành 500 INTERNAL_ERROR.
     public static short RequireSetupPoints(string classCode, int setupPoints)
     {
-        if (setupPoints < 0) throw new ApiException(400, "INVALID_SETUP_POINTS", "setupPoints must not be negative.");
-        var value = (short)Math.Clamp(setupPoints, 0, short.MaxValue);
+        if (setupPoints < 0 || setupPoints > short.MaxValue) throw new ApiException(400, "INVALID_SETUP_POINTS", "setupPoints must be between 0 and 32767.");
+        var value = (short)setupPoints;
         if (!classCode.Equals("GENERAL", StringComparison.Ordinal) && value < 1)
             throw new ApiException(400, "INVALID_SETUP_POINTS", "Only GENERAL heroes may have setupPoints = 0; other classes require at least 1.");
         return value;

@@ -300,14 +300,16 @@ public sealed partial class AdminModuleTests : IClassFixture<HeroChessFactory>
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
 
         var valid = await admin.PostAsJsonAsync("/api/v1/admin/heroes",
-            new AdminHeroUpsertRequest(null, "Regres Setup 1", "ADVISOR", 1, "0", true, false, false, null, null, null, "regression"), Json);
+            new AdminHeroUpsertRequest(null, "Regres Setup 1", "ADVISOR", 1, "0", false, false, false, null, null, null, "regression",
+                (await admin.GetFromJsonAsync<AdminHeroOptionsDto>("/api/v1/admin/hero-options", Json))!.Characters[0].Id), Json);
         Assert.Equal(HttpStatusCode.OK, valid.StatusCode);
         var created = await valid.Content.ReadFromJsonAsync<AdminHeroDto>(Json);
         Assert.Equal(1, created!.SetupPoints);
 
         // GENERAL được phép có 0 điểm setup.
         var general = await admin.PostAsJsonAsync("/api/v1/admin/heroes",
-            new AdminHeroUpsertRequest(null, "Regres General 0", "GENERAL", 0, "0", true, false, false, null, null, null, "regression"), Json);
+            new AdminHeroUpsertRequest(null, "Regres General 0", "GENERAL", 0, "0", false, false, false, null, null, null, "regression",
+                (await admin.GetFromJsonAsync<AdminHeroOptionsDto>("/api/v1/admin/hero-options", Json))!.Characters[0].Id), Json);
         Assert.Equal(HttpStatusCode.OK, general.StatusCode);
     }
 
