@@ -1050,7 +1050,7 @@ INSERT INTO team_skill(id,code,name,implementation_key,cooldown_turns,is_enabled
 ON CONFLICT (id) DO UPDATE SET implementation_key=EXCLUDED.implementation_key,
   name=EXCLUDED.name,is_enabled=EXCLUDED.is_enabled;
 
--- Step 6: Trần Hưng Đạo — Tượng Hero Skill (team_skill slot for the hero's own skill)
+-- Trần Hưng Đạo — Tượng uses a Hero Trait, not a team_skill slot.
 INSERT INTO hero_trait(id,code,name,kind,implementation_key,parameters,description) VALUES
  ('30000000-0000-4000-8000-000000000009','bach-dang-giang','Bạch Đằng Giang','active','tran_hung_dao_tuong.coc',
   '{"cooldownTurns":5,"durationTurns":3}',
@@ -1064,12 +1064,6 @@ INSERT INTO team_skill(id,code,name,implementation_key,cooldown_turns,is_enabled
   'Tạo 1 Khiên cho quân đồng minh bất kỳ trên bàn cờ; tồn tại 4 lượt chung. Quân có Khiên không thể bị ăn.')
 ON CONFLICT (id) DO UPDATE SET implementation_key=EXCLUDED.implementation_key,
   name=EXCLUDED.name,is_enabled=EXCLUDED.is_enabled;
-
-INSERT INTO team_skill(id,code,name,implementation_key,cooldown_turns,is_enabled,is_test_fixture,description) VALUES
- ('70000000-0000-4000-8000-000000000012','tran-hung-dao-tuong-coc','Trần Hưng Đạo — Tượng: Tạo Cọc','tran_hung_dao_tuong.coc',5,false,false,
-  'Skill này đã chuyển thành Hero Skill Bạch Đằng Giang; không thể chọn làm Command Skill.')
-ON CONFLICT (id) DO UPDATE SET implementation_key=EXCLUDED.implementation_key,
-  cooldown_turns=EXCLUDED.cooldown_turns,name=EXCLUDED.name,description=EXCLUDED.description,is_enabled=EXCLUDED.is_enabled;
 
 -- Lý Thường Kiệt Xe uses a movement trait to pass or break Thành/Rào.
 INSERT INTO hero_trait(id,code,name,kind,implementation_key,parameters,description) VALUES

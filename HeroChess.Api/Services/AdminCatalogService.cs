@@ -48,9 +48,6 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
         var hero = await db.Heroes.AsNoTracking().SingleOrDefaultAsync(x => x.Id == heroId, ct)
             ?? throw new ApiException(404, "HERO_NOT_FOUND", "The hero was not found.");
         var dtos = await BuildHeroesAsync([hero], ct);
-        var cosmetics = await db.Cosmetics.AsNoTracking().Where(x => x.HeroId == heroId).OrderBy(x => x.Code)
-            .Select(x => new AdminCosmeticDto(x.Id, x.Code, x.Name, x.HeroId, x.CoinPrice.ToString(), x.IsEnabled, x.AssetKey)).ToListAsync(ct);
-        var skills = await SkillDtosAsync(await db.TeamSkills.AsNoTracking().Where(x => x.IsEnabled).ToListAsync(ct), ct);
         var ownerCount = await db.PlayerHeroes.AsNoTracking().CountAsync(x => x.HeroId == heroId, ct);
         var revenue = await db.CoinTransactions.AsNoTracking().Where(x => x.HeroId == heroId)
             .SumAsync(x => (long?)(-x.Amount), ct) ?? 0;
@@ -59,7 +56,8 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
             .OrderByDescending(x => x.CreatedAt).Take(50).ToListAsync(ct);
         var history = auditRows.Select(x => new AdminPriceChangeDto(x.Id, x.ActorUserId,
             PriceOf(x.BeforeData) ?? "", PriceOf(x.AfterData) ?? "", x.Reason, x.CreatedAt)).ToArray();
-        return new(dtos[0], cosmetics, skills, ownerCount, revenue, history);
+        // Legacy response fields remain empty for compatibility; hero detail does not own team skills or skins.
+        return new(dtos[0], [], [], ownerCount, revenue, history);
     }
 
     // CreateHeroAsync: Tạo hero mới; mã là duy nhất, giá và lớp được kiểm tra server-side.
