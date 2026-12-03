@@ -13,6 +13,23 @@ dotnet test tests/HeroChess.IntegrationTests/HeroChess.IntegrationTests.csproj
 
 The API test project contains both pure policy/algorithm tests and API/database integration tests. Its project total is not an integration-only count. `BusinessPolicyUnitTests` covers Elo, rewards, the action-limit result and configurable faction eligibility without a database.
 
+### GitHub Actions CI
+
+`.github/workflows/backend-ci.yml` runs on pushes to `master`, pull requests targeting `master`, and manual **Actions → Backend CI → Run workflow** runs. It restores and builds the backend solution in Release, then runs both test projects above. The API/policy suite still runs if the Rules suite fails after a successful build; any failed test step makes the job fail.
+
+Each run creates its own PostgreSQL 18 service with test-only credentials. The fixture installs the schema and test data; migration tests may create additional disposable databases on that service. No production database, Azure credentials or SMTP credentials are used. The service is discarded after the job.
+
+Open the run's **Build and test backend** job for execution logs. Download **backend-tests-<commit>-<attempt>** under **Artifacts** for:
+
+- `rules/rules.trx` and `rules/rules.html`: individual Rules test results.
+- `api/api.trx` and `api/api.html`: individual API, policy and algorithm test results.
+- `run.md`: tested commit, workflow-run URL, attempt and UTC timestamp.
+- `dotnet-info.txt`: SDK/runtime and runner environment details.
+
+Reports are uploaded even when a test fails, provided the runner reaches the upload step. Artifacts are retained for 90 days subject to repository policy; download the submission evidence before it expires. For pull requests, the tested commit is normally GitHub's merge commit, recorded in `run.md`.
+
+Use the run URL and tested commit as evidence in the test workbook. Match automated runner cases to the workbook scenarios before reporting an automation percentage; parameterized instances and feature scenarios are different counts. This CI does not execute manual Unity/UI checks or collect statement/branch coverage. The Azure deployment workflow remains independent and has no CI test gate. Configure the CI job as a required check in GitHub branch protection/rulesets to block pull-request merges when tests fail; direct pushes and manual deployments need separate protection.
+
 For measured production-assembly coverage, use the installed Microsoft collector:
 
 ```powershell
