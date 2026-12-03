@@ -18,6 +18,32 @@ namespace HeroChess.IntegrationTests;
 public sealed partial class MatchFlowTests
 {
     [Fact]
+    public async Task Bot_history_read_is_bounded_and_follows_the_surviving_undo_branch()
+    {
+        var (id, _, _) = await ForecastFixture();
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        // Artificial history belongs to a finished fixture, never a live turn handled by background workers.
+        await db.Matches.Where(m => m.Id == id).ExecuteUpdateAsync(s => s.SetProperty(m => m.Status, "completed")
+            .SetProperty(m => m.Result, "draw").SetProperty(m => m.EndReason, "action_limit").SetProperty(m => m.EndedAt, DateTimeOffset.UtcNow));
+        await db.MatchStates.Where(m => m.MatchId == id).ExecuteUpdateAsync(s => s.SetProperty(m => m.TurnDeadlineAt, (DateTimeOffset?)null));
+        for (var n = 3; n <= 24; n++)
+            db.MatchActions.Add(new MatchAction { Id = Guid.NewGuid(), MatchId = id, SequenceNo = n, CommandId = Guid.NewGuid(),
+                Kind = n == 23 ? "undo" : "move", StateAfter = GameJson.Document(new GameState { Version = n }),
+                ResolvedEvents = GameJson.Document(n == 23 ? new object[] { new { type = "match.undone", targetSequence = 18 } } : []),
+                ReceivedAt = DateTimeOffset.UtcNow, CommittedAt = DateTimeOffset.UtcNow });
+        await db.SaveChangesAsync();
+        Assert.Equal(Enumerable.Range(15, 8), (await BotSearchHistory.LoadAsync(db, id, 22, default)).Select(s => s.Version));
+        Assert.Equal(Enumerable.Range(12, 7).Append(24), (await BotSearchHistory.LoadAsync(db, id, 24, default)).Select(s => s.Version));
+        db.MatchActions.Add(new MatchAction { Id = Guid.NewGuid(), MatchId = id, SequenceNo = 25, CommandId = Guid.NewGuid(), Kind = "undo",
+            StateAfter = GameJson.Document(new GameState { Version = 25 }),
+            ResolvedEvents = GameJson.Document(new[] { new { type = "match.undone", targetSequence = 2 } }),
+            ReceivedAt = DateTimeOffset.UtcNow, CommittedAt = DateTimeOffset.UtcNow });
+        await db.SaveChangesAsync();
+        Assert.Empty(await BotSearchHistory.LoadAsync(db, id, 25, default));
+    }
+
+    [Fact]
     public async Task Forecast_survives_later_moves_is_private_and_coalesces_retries_without_mutating_the_match()
     {
         var (id, red, black) = await ForecastFixture();

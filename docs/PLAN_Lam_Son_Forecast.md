@@ -1,6 +1,6 @@
 # Plan sửa Lam Sơn Quân Lược
 
-> Mục 8 đã triển khai và kiểm chứng local ngày 28/11/2026: đủ năm ply trừ terminal, 250 ms mềm/128 lần thử và bảo vệ hợp tác 2 giây. 235 integration và 457 Rules test pass. Chưa commit/push/deploy đợt nâng cấp này. Mục 1–7 giữ lại lịch sử thiết kế; thông số hiện hành lấy ở mục 8.
+> Cấu hình hiện hành ở mục 10: Lam Sơn dùng tám ứng viên gốc, bốn nhánh xét tiếp, hai phản ứng mỗi nhánh, 1.000 ms mềm và 256 lần thử so sánh cho năm bước. Bảo vệ hoàn thành vẫn là hai giây hợp tác. Các mục trước ghi lại thiết kế và kết quả ở những giai đoạn trước.
 
 Trạng thái: phần BE đã triển khai local theo kế hoạch này. Chưa sửa Unity, commit, push hoặc deploy. Không cần migration DB.
 
@@ -218,3 +218,65 @@ Các DOCX và API hiện hành chỉ cập nhật sau khi thuật toán được
 Đây là thời gian gọi engine tuần tự trên máy local, có chiếu lọc/đóng gói JSON, không gồm HTTP/DB/hàng chờ. Chưa đo tải hỗn hợp hoặc VM Azure 1 GB; ba thế cờ và 30 mẫu mỗi nhóm chưa đủ kết luận p99 hoặc sức tải production. Kết quả đo không chứng minh chất lượng chiến thuật tối ưu.
 
 Đã cập nhật API, hướng dẫn Unity và năm DOCX được yêu cầu. Các DOCX đã cập nhật mục lục, xuất PDF kiểm tra bố cục; giữ nguyên hình và nội dung ngoài phần forecast. Không có thay đổi source Unity hoặc SQL trong đợt này.
+
+## 9. Chính sách chọn nước có đánh giá vị trí
+
+Áp dụng cho Bot Hard mới qua `tactical-v4`; các trận đã chốt phiên bản cũ giữ nguyên. Lam Sơn dùng chung bộ chọn mới với ngân sách riêng. Không đổi luật, CD, SP, điều kiện hòa hoặc cấu trúc phản hồi Unity.
+
+- Điểm cơ sở vẫn dùng SP × 100, tiến Tốt và chiếu. Bổ sung phát triển, hướng trung tâm, cơ động, đường thoát Tướng và bất lợi khóa chân.
+- Dành chỗ cho nước không ăn của các quân khác nhau; lấy xen nước ăn và mục tiêu skill được ưu tiên. Khiên ưu tiên quân bị tấn công, Thành/Rào ưu tiên đường tấn công thẳng. Mô phỏng đầy đủ quyết định cách đặt có hợp lệ và có lợi hay không.
+- Chi phí dùng kỹ năng: team skill 18, hero active 8 điểm heuristic. Đây là chi phí đánh giá nước đi, không phải tài nguyên gameplay mới.
+- Phạt quay lại thế tương đương: 16 mỗi lần, tối đa 48 trong tám thế gần. Một truy vấn lấy tối đa mười sáu snapshot, đi theo nhánh Undo và dừng khi thiếu tổ tiên. Bẫy ẩn địch không tham gia phép so sánh. Nước lặp bắt buộc vẫn hợp lệ.
+- Hard: tối đa tám ứng viên gốc; xét tiếp nửa tốt hơn, tối đa bốn, với hai phản ứng hợp lệ mỗi nhánh. Lam Sơn: bốn ứng viên gốc, tối đa hai nhánh xét tiếp, một phản ứng hợp lệ mỗi nhánh. Các đòn ăn đáp trả được xét qua thăm dò trao đổi và ăn lại có giới hạn; không tính lại như một thiệt hại không thể đáp trả.
+- Vòng xét phản ứng chưa hoàn thành bị bỏ; dùng bảng xếp hạng nông đã hoàn tất. Giữ 200 ms mềm/256 lần thử cho Hard và 250 ms/128 lần thử so sánh cho Lam Sơn. Phần dự phòng có giới hạn vẫn kiểm chứng hành động khi hết phần so sánh. Bảo vệ hoàn thành Lam Sơn vẫn là hai giây hợp tác.
+- Dự báo nối năm quyết định chọn lọc liên tiếp, bổ sung lịch sử mô phỏng để giảm đi qua lại; không mô tả là minimax sâu năm tầng hoặc bảo đảm nước tối ưu.
+
+Kiểm chứng gồm khai cuộc yên tĩnh cho hai phe, tránh Khiên/Thành không cần thiết, dùng Khiên cứu quân bị khóa chân, Thành chặn đường chiếu, trao đổi Pháo bất lợi, hạn chế lặp nhưng giữ nước rút bắt buộc, lịch sử Undo, năm bước hợp lệ khi hết ngân sách mềm, terminal, cancellation và dữ liệu ẩn. Bằng chứng chạy và đo local được lưu riêng trong `artifacts/bot-positional-v4`; không suy diễn kết quả local thành sức tải Azure 1 GB.
+
+Tài liệu thiết kế đồng bộ: `03_Bot_Algorithms_EN.docx`, `03_Bot_Algorithms_VI.docx`, `05_Lam_Son_Quan_Luoc_VI.docx` và `docs/api.md`. Không tự thay đổi kết quả manual hoặc số test case người dùng đã xác nhận trong Report 5.
+
+### 9.1. Kiểm chứng local ngày 03/12/2026
+
+572 Rules test và 338 API test pass trên PostgreSQL test tách biệt. Nhóm hồi quy chạy sau thay đổi cuối có 53 test pass. Một fixture phân quyền cũ đã được bổ sung security stamp hợp lệ để tiếp tục kiểm tra role từ DB; không đổi cơ chế bảo mật production.
+
+Benchmark Release: năm lần làm nóng, ba mươi lần đo cho mỗi chế độ ở từng thế, dùng cùng engine và ba command skill Khiên/Thành/Rào. Tất cả 90 dự báo có đủ năm hành động, không thay đổi đầu vào; cả 90 quyết định Hard mới trong mẫu đo hoàn tất vòng hai ply chọn lọc.
+
+| Thế cờ | Hard cũ p50 | Hard mới p50 | Hard mới p95 | Lam Sơn p50 | Lam Sơn p95 |
+|---|---:|---:|---:|---:|---:|
+| Khai cuộc 32 quân | 130,79 ms | 59,81 ms | 89,26 ms | 108,58 ms | 201,06 ms |
+| Trung cuộc sau 16 hành động | 87,89 ms | 52,80 ms | 81,15 ms | 106,50 ms | 231,50 ms |
+| Thế chiến thuật 6 quân | 8,67 ms | 6,82 ms | 11,08 ms | 13,53 ms | 18,11 ms |
+
+Đo gọi engine tuần tự và kiểm chứng kết quả trên máy local; không gồm HTTP, DB hoặc hàng chờ. Mẫu ít, chưa đo tải hỗn hợp hoặc Azure 1 GB. Lượng cấp phát tích lũy trong `benchmark.json` là lưu lượng cấp phát cho GC, không phải RAM sống của mỗi lượt. Số liệu không chứng minh sức chơi tối ưu hoặc sức tải production. Chưa push/deploy; không cần SQL hoặc sửa Unity cho thay đổi này.
+
+## 10. Mở rộng tập ứng viên Lam Sơn và ngân sách một giây
+
+| Thông số | Trước | Hiện hành |
+|---|---:|---:|
+| Thời gian so sánh mềm cho cả chuỗi | 250 ms | 1.000 ms |
+| Ngân sách lần thử so sánh | 128 | 256 |
+| Ứng viên gốc hợp lệ mỗi bước | 4 | 8 |
+| Nhánh được xét phản ứng | 2 | 4 |
+| Phản ứng hợp lệ mỗi nhánh | 1 | 2 |
+| Độ dài kết quả khi chưa terminal | 5 | 5 |
+| Ngưỡng bảo vệ hoàn thành hợp tác | 2 giây | 2 giây |
+
+Từng bước vẫn là tìm kiếm hai ply chọn lọc; năm bước đầu ra không phải cây minimax năm tầng. Ngân sách chia cho các bước còn lại. Kết quả được trả ngay khi tìm xong, không chờ đủ một giây. Phần dự phòng có giới hạn tiếp tục kiểm chứng hành động khi hết ngân sách so sánh.
+
+Chỉ thay tham số gọi bộ chọn của forecast; không đổi bộ chọn chung hoặc cấu hình Bot Hard. Giữ một suất forecast, hàng chờ bốn, gộp yêu cầu trùng, cache riêng, kiểm tra Undo và lọc bẫy ẩn. Không có SQL, thay đổi luật hoặc cấu trúc API. Unity không cần sửa cho riêng ngân sách; phần giảm polling triển khai riêng theo `UNITY_STATE_SYNC_HANDOFF.md`.
+
+Test mới có hai phía đối xứng: một nước ăn an toàn ở sau vị trí dành cho skill. Beam cũ bỏ sót cơ hội; beam mới chọn được. Các test hết ngân sách mềm dùng đồng hồ giả 1.100 ms, vẫn yêu cầu đủ năm hành động hợp lệ; bảo vệ hai giây, terminal, cancellation và skill-only giữ nguyên yêu cầu. Kiểm chứng và đo local lưu tại `artifacts/lam-son-1s`.
+
+### 10.1. Kết quả kiểm chứng local
+
+340 API test pass trên PostgreSQL test riêng. Hai test chất lượng cho hai phe cũng pass khi đồng hồ giả đã ở 600 ms, vượt ngân sách cũ nhưng nằm trong ngân sách mới. Kiểm chứng đối chứng với beam cũ thất bại đúng ở hai tình huống bỏ sót nước ăn an toàn.
+
+Benchmark Release tuần tự, năm lần làm nóng và ba mươi lần đo cho mỗi thế:
+
+| Thế cờ | p50 | p95 | Cao nhất | Đủ năm bước |
+|---|---:|---:|---:|---:|
+| Khai cuộc 32 quân | 230,81 ms | 353,44 ms | 362,59 ms | 30/30 |
+| Trung cuộc sau 16 hành động | 249,24 ms | 334,80 ms | 365,78 ms | 30/30 |
+| Thế chiến thuật 6 quân | 23,28 ms | 27,81 ms | 29,53 ms | 30/30 |
+
+Đầu vào giữ nguyên trong mọi lần đo. Đây là gọi engine local, không gồm HTTP, DB hoặc hàng chờ; chưa đo tải Azure 1 GB. Ngân sách lớn hơn và tập ứng viên rộng hơn không bảo đảm mọi thế cờ đều chọn được nước tốt hơn hoặc luôn hoàn tất hai ply trước cutoff. Chưa commit/push/deploy.

@@ -63,9 +63,11 @@ public sealed class BotTurnScheduler(IServiceScopeFactory scopes, ILogger<BotTur
                     {
                         var allParticipants = await db.MatchParticipants.AsNoTracking().Where(x => x.MatchId == work.MatchId).ToListAsync(stoppingToken);
                         var lineups = allParticipants.ToDictionary(p => p.Side == "red" ? Side.Red : Side.Black, p => GameJson.Read<FrozenLineup>(p.LineupSnapshot));
+                        var history = config.StrategyVersion == BotConfiguration.PositionalStrategy
+                            ? await BotSearchHistory.LoadAsync(db, work.MatchId, state.Version, stoppingToken) : [];
                         var decision = new BotEngine(scope.ServiceProvider.GetRequiredService<CommandSkillDispatcher>()).Choose(work.MatchId,
                             state, config == BotConfiguration.Legacy ? BotConfiguration.ForRequest("bot", "medium") : config,
-                            GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot), lineups, stoppingToken);
+                            GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot), lineups, stoppingToken, history);
                         BotTelemetry.Search.Record(Stopwatch.GetElapsedTime(started).TotalSeconds);
                         outcome = decision.Action is null ? "no_action" : await Commit(scope.ServiceProvider, work, decision.Action.Value, stoppingToken);
                         logger.LogDebug("Bot decision match={MatchId} version={Version} difficulty={Difficulty} nodes={Nodes} depth={Depth} budgetExhausted={BudgetExhausted}",

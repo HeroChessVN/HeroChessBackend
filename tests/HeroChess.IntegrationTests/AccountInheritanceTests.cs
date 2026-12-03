@@ -7,8 +7,10 @@ using HeroChess.Api.Data;
 using HeroChess.Api.Services;
 using HeroChess.Contracts;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace HeroChess.IntegrationTests;
@@ -61,10 +63,11 @@ public sealed class AccountInheritanceTests(HeroChessFactory factory) : IClassFi
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/v1/admin/audit")).StatusCode);
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        Assert.IsType<Player>(await db.Users.SingleAsync(x => x.Id == profile.UserId));
+        var account = Assert.IsType<Player>(await db.Users.SingleAsync(x => x.Id == profile.UserId));
         var authorization = scope.ServiceProvider.GetRequiredService<IAuthorizationService>();
         var forgedRole = new ClaimsPrincipal(new ClaimsIdentity(new[] {
-            new Claim(ClaimTypes.NameIdentifier, profile.UserId.ToString()), new Claim(ClaimTypes.Role, "admin") }, "test"));
+            new Claim(ClaimTypes.NameIdentifier, profile.UserId.ToString()), new Claim(ClaimTypes.Role, "admin"),
+            new Claim(scope.ServiceProvider.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.SecurityStampClaimType, account.SecurityStamp!) }, "test"));
         Assert.False((await authorization.AuthorizeAsync(forgedRole, null, AccountPolicies.Admin)).Succeeded);
         Assert.True((await authorization.AuthorizeAsync(forgedRole, null, AccountPolicies.Player)).Succeeded);
         await db.Users.Where(x => x.Id == profile.UserId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, "disabled"));

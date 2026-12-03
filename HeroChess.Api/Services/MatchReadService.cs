@@ -70,8 +70,9 @@ public sealed class MatchReadService(AppDbContext db, TimeProvider clock, Player
                 if (state.ForecastReview is not null)
                     state = MatchTurnRules.AfterAction(MatchTurnRules.CompleteForecastReview(state), rules, dispatcher).State;
                 var searchAt = Stopwatch.GetTimestamp();
+                var history = await BotSearchHistory.LoadAsync(db, matchId, version, ct);
                 object prediction;
-                try { prediction = new BotEngine(dispatcher, clock).Forecast(state, rules, lineups, ct, side); }
+                try { prediction = new BotEngine(dispatcher, clock).Forecast(state, rules, lineups, ct, side, history); }
                 finally { BotTelemetry.ForecastSearch.Record(Stopwatch.GetElapsedTime(searchAt).TotalSeconds); }
                 result = GameJson.Element(new { version, prediction });
             }

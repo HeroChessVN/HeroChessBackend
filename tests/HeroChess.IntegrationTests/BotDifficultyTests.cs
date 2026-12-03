@@ -95,8 +95,8 @@ public sealed class BotDifficultyTests
     {
         Assert.Null(BotConfiguration.ForRequest("bot", null).Difficulty);
         var hard = BotConfiguration.ForRequest("bot", "hard");
-        Assert.Equal("tactical-v3", hard.StrategyVersion);
-        foreach (var version in new[] { "tactical-v1", "tactical-v2" })
+        Assert.Equal("tactical-v4", hard.StrategyVersion);
+        foreach (var version in new[] { "tactical-v1", "tactical-v2", "tactical-v3" })
         {
             var previousHard = hard with { StrategyVersion = version };
             Assert.Equal(previousHard, BotConfiguration.Read(GameJson.Document(previousHard)));

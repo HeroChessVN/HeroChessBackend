@@ -75,7 +75,7 @@ public sealed class ForecastAlgorithmTests
     public void Soft_cutoff_still_completes_five_valid_actions_and_cancellation_is_observed()
     {
         var state = Position();
-        var engine = BotDifficultyTests.Engine(new ElapsedClock(300));
+        var engine = BotDifficultyTests.Engine(new ElapsedClock(1100));
         var forecast = GameJson.Element(engine.Forecast(state, BotDifficultyTests.Rules(), BotDifficultyTests.Lineups(), default));
         AssertComplete(engine, state, forecast, BotDifficultyTests.Lineups());
         using var cancellation = new CancellationTokenSource();
@@ -111,7 +111,7 @@ public sealed class ForecastAlgorithmTests
         var lineups = BotDifficultyTests.Lineups();
         lineups[Side.Black] = lineups[Side.Black] with { Skills = [new(1, id, key, 1, 15)] };
         var engine = new BotEngine(new CommandSkillDispatcher(new CommandSkillRegistry([
-            new KhienHandler(), new FactionSkillHandler(FactionSkillHandler.Forecast)])), new ElapsedClock(300));
+            new KhienHandler(), new FactionSkillHandler(FactionSkillHandler.Forecast)])), new ElapsedClock(1100));
         var forecast = GameJson.Element(engine.Forecast(state, BotDifficultyTests.Rules(), lineups, default));
         Assert.Equal("team_skill", forecast.GetProperty("variation")[0].GetProperty("action").GetProperty("type").GetString());
         AssertComplete(engine, state, forecast, lineups);

@@ -2,6 +2,10 @@
 
 Đợt nâng cấp đủ năm bước ngày 28/11/2026 chỉ sửa BE và tài liệu; chưa sửa source Unity, chưa commit/push/deploy. Không cần SQL cho đợt này. SQL `22_forecast_review.sql` là điều kiện của cơ chế review đã triển khai trước đó, không phải migration mới.
 
+## Ngân sách phân tích hiện hành
+
+BE xét tối đa tám ứng viên gốc, bốn nhánh xét tiếp và hai phản ứng hợp lệ mỗi nhánh trong ngân sách chung cho năm bước. Không đổi cấu trúc API, CD, số bước hoặc đồng hồ review. Không cần sửa Unity cho riêng việc tăng ngân sách; giữ trạng thái đang tải và xử lý timeout hiện có. Thay đổi polling là công việc riêng, làm theo [Unity state sync](UNITY_STATE_SYNC_HANDOFF.md).
+
 ## Luồng Lam Sơn
 
 1. Gửi command `team_skill` như cũ. ACK bắt đầu cooldown và trừ lượt dùng nhưng giữ phe đi và deadline cũ. Với `state.skillTimingVersion=2`, CD mới giữ nguyên sau cast và sau xác nhận Đi/timeout (mặc định 15 sau SQL 23); timer cũ chỉ giảm một lần khi lượt thật sự kết thúc. Đọc CD frozen, không tự trừ một hoặc hardcode 15. Snapshot V1 giữ luật cũ.
@@ -13,7 +17,7 @@
 7. Đồng hồ lượt gốc tiếp tục chạy. Server tự chốt khi hết giờ, không phạt AFK cho thời gian xem skill. Client không tự đổi phe. Tải dự báo lỗi vẫn có nút Đi.
 8. Thu gọn cửa sổ không hoàn tác skill. Reconnect đọc lại forecastReview và mở đúng lần kích hoạt; mất mạng không khôi phục quyền đi thêm nước. Khi trận kết thúc hoặc server chốt lượt, đóng cửa sổ. Có thể xem lại dự báo bằng nút riêng.
 
-Lỗi `503 FORECAST_TIMEOUT`: cho retry GET có giãn nhịp hoặc bấm Đi; không gửi lại command dùng skill. Lỗi không cấp lại lượt hay reset đồng hồ. Ngân sách BE là 250 ms mềm/128 lần thử, ngưỡng bảo vệ 2 giây hợp tác; client không tự dùng các số này làm timer lượt.
+Lỗi `503 FORECAST_TIMEOUT`: cho retry GET có giãn nhịp hoặc bấm Đi; không gửi lại command dùng skill. Lỗi không cấp lại lượt hay reset đồng hồ. Ngân sách BE là 1.000 ms mềm/256 lần thử so sánh, ngưỡng bảo vệ 2 giây hợp tác; client không tự dùng các số này làm timer lượt.
 
 Giữ cơ chế retry commandId hiện có. Retry GET có giãn nhịp, không gửi lại lệnh dùng skill. Forecast là gợi ý chứ không bảo đảm nước tiếp theo. Bàn mô phỏng đã lọc dữ liệu bí mật. Không dùng nó làm snapshot trận thật.
 

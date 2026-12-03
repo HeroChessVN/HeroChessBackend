@@ -10,16 +10,16 @@ namespace HeroChess.Api.Services;
 
 public sealed record BotDecision(JsonElement? Action, int Nodes, int CompletedDepth, bool BudgetExhausted);
 
-public sealed class BotEngine(CommandSkillDispatcher dispatcher, TimeProvider? time = null)
+public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimeProvider? time = null)
 {
     private readonly TimeProvider _clock = time ?? TimeProvider.System;
     private readonly XiangqiRulesEngine _rules = new();
 
     public object Forecast(GameState state, RulesetSnapshot rules, IReadOnlyDictionary<Side, FrozenLineup> lineups,
-        CancellationToken ct, Side? viewer = null)
+        CancellationToken ct, Side? viewer = null, IReadOnlyList<GameState>? history = null)
     {
-        const int plies = 5, nodeLimit = 128;
-        const double searchMilliseconds = 250, timeoutMilliseconds = 2000;
+        const int plies = 5, nodeLimit = 256;
+        const double searchMilliseconds = 1000, timeoutMilliseconds = 2000;
         ct.ThrowIfCancellationRequested();
         var started = _clock.GetTimestamp();
         state = MatchTurnRules.Prepare(state.Clone());
@@ -28,67 +28,37 @@ public sealed class BotEngine(CommandSkillDispatcher dispatcher, TimeProvider? t
         state.RiverSnares.RemoveAll(trap => trap.Owner != observer);
         if (!Supports(state)) throw new InvalidDataException("Forecast cannot analyse legacy hidden states.");
         CheckCompletion();
-        var legal = MatchTurnRules.Finish(state, rules, dispatcher);
+        MatchTurnRules.Finish(state, rules, dispatcher);
         var initialBoard = Board(state);
         var nodes = 0;
         var variation = new List<object>(plies);
+        var recent = (history ?? []).TakeLast(8).ToList();
         object[] threats = [];
         for (var ply = 0; ply < plies && state.Result is null; ply++)
         {
             CheckCompletion();
-            var actor = state.SideToMove;
             var remaining = plies - ply;
             var elapsed = _clock.GetElapsedTime(started).TotalMilliseconds;
             var stepDeadline = elapsed + Math.Max(0, searchMilliseconds - elapsed) / remaining;
-            var stepNodeLimit = nodes + (nodeLimit - nodes) / remaining;
-            var ranked = new List<(JsonElement Action, GameState Next, int Score, bool Threat, IReadOnlyList<LegalMove> Replies)>();
-            var moves = OrderMoves(state, legal);
-            var fallbackMove = moves.FirstOrDefault(move => !move.InterceptedByStake && move.CapturedPieceId is null)
-                ?? moves.FirstOrDefault(move => !move.InterceptedByStake) ?? moves.FirstOrDefault();
-            var fallback = fallbackMove is not null ? Move(fallbackMove) : MatchCommandService.FindLegalSkillAction(state, _rules, dispatcher);
-            if (fallback is null) throw new InvalidDataException("The nonterminal forecast position has no legal continuation.");
-            nodes++; // Reserve one validated transition per remaining ply, even after the soft cutoff.
-            var baseline = Simulate(state, fallback.Value, rules, lineups, out var baselineReplies)
-                ?? throw new InvalidDataException("The forecast fallback does not match its frozen rules.");
-            Rank(fallback.Value, baseline, baselineReplies);
-            if (!StepExhausted())
-            {
-                var threatened = _rules.GenerateLegalActions(state, actor == Side.Red ? Side.Black : Side.Red)
-                    .Where(move => move.CapturedPieceId is not null).Select(move => move.CapturedPieceId!.Value).ToHashSet();
-                var quiet = moves.Where(move => move.CapturedPieceId is null && !move.InterceptedByStake)
-                    .OrderByDescending(move => threatened.Contains(move.PieceId)).DistinctBy(move => move.PieceId).Take(2).ToArray();
-                foreach (var action in Candidates(state, quiet.Concat(moves.Except(quiet)).ToArray(), 6))
-                {
-                    if (StepExhausted() || ranked.Count == 6) break;
-                    if (ranked.Any(option => JsonElement.DeepEquals(option.Action, action))) continue;
-                    nodes++;
-                    if (Simulate(state, action, rules, lineups, out var replies) is { } next) Rank(action, next, replies);
-                }
-            }
-            CheckCompletion();
-            var ordered = ranked.OrderByDescending(option => option.Score).ToArray();
-            if (ply == 0) threats = ordered.Where(option => option.Threat).Take(2).Select(option => Describe(option.Action, state, option.Next)).ToArray();
-            variation.Add(Describe(ordered[0].Action, state, ordered[0].Next));
-            state = ordered[0].Next;
-            legal = ordered[0].Replies;
-
-            bool StepExhausted()
+            var stepNodes = nodes + Math.Max(0, nodeLimit - nodes) / remaining;
+            bool Stop()
             {
                 CheckCompletion();
-                return nodes >= stepNodeLimit || _clock.GetElapsedTime(started).TotalMilliseconds >= stepDeadline;
+                return nodes >= stepNodes || _clock.GetElapsedTime(started).TotalMilliseconds >= stepDeadline;
             }
-
-            void Rank(JsonElement action, GameState next, IReadOnlyList<LegalMove> replies)
-            {
-                var score = Evaluate(next, actor);
-                var loss = StepExhausted() ? ImmediateCaptureLoss(next, replies) :
-                    ExchangeLoss(next, replies, score, actor, rules, lineups, StepExhausted, ref nodes, ct);
-                var threat = next.Result == (actor == Side.Red ? "red_win" : "black_win") ||
-                    _rules.IsInCheck(next, next.SideToMove) ||
-                    next.Pieces.Count(p => p.Side != actor && p.Status == PieceStatus.Alive) <
-                    state.Pieces.Count(p => p.Side != actor && p.Status == PieceStatus.Alive);
-                ranked.Add((action, next, score - loss, threat, replies));
-            }
+            var options = SearchPosition(state, rules, lineups, recent, 8, 2, observer, Stop, ref nodes, out _, ct);
+            if (options.Count == 0) throw new InvalidDataException("The nonterminal forecast position has no legal continuation.");
+            if (ply == 0)
+                threats = options.Where(option => option.Next.Result == (state.SideToMove == Side.Red ? "red_win" : "black_win") ||
+                    _rules.IsInCheck(option.Next, option.Next.SideToMove) ||
+                    option.Next.Pieces.Count(p => p.Side != state.SideToMove && p.Status == PieceStatus.Alive) <
+                    state.Pieces.Count(p => p.Side != state.SideToMove && p.Status == PieceStatus.Alive))
+                    .Take(2).Select(option => Describe(option.Action, state, option.Next)).ToArray();
+            CheckCompletion();
+            variation.Add(Describe(options[0].Action, state, options[0].Next));
+            recent.Add(state);
+            if (recent.Count > 8) recent.RemoveAt(0);
+            state = options[0].Next;
         }
         CheckCompletion();
         return new { initialBoard, variation, threats };
@@ -118,7 +88,7 @@ public sealed class BotEngine(CommandSkillDispatcher dispatcher, TimeProvider? t
         !state.Pieces.Any(p => p.MovementImplementationKey is not null || p.TraitImplementationKey is not null));
 
     public BotDecision Choose(Guid matchId, GameState original, BotConfiguration config, RulesetSnapshot rules,
-        IReadOnlyDictionary<Side, FrozenLineup> lineups, CancellationToken ct)
+        IReadOnlyDictionary<Side, FrozenLineup> lineups, CancellationToken ct, IReadOnlyList<GameState>? history = null)
     {
         ct.ThrowIfCancellationRequested();
         // Hidden legacy states cannot be searched using information the player cannot see.
@@ -126,6 +96,14 @@ public sealed class BotEngine(CommandSkillDispatcher dispatcher, TimeProvider? t
             throw new InvalidDataException("Tactical bot cannot search legacy hidden or trait states.");
         var state = MatchTurnRules.Prepare(original.Clone());
         state.RiverSnares.RemoveAll(trap => trap.Owner != state.SideToMove);
+        if (config.StrategyVersion == BotConfiguration.PositionalStrategy)
+        {
+            var budgetStart = _clock.GetTimestamp();
+            var visited = 0;
+            bool Stop() { ct.ThrowIfCancellationRequested(); return visited >= config.Limits.Nodes || _clock.GetElapsedTime(budgetStart).TotalMilliseconds >= config.Limits.Milliseconds; }
+            var options = SearchPosition(state, rules, lineups, history ?? [], config.Limits.Width, 2, state.SideToMove, Stop, ref visited, out var depth, ct);
+            return new(options.FirstOrDefault()?.Action, visited, depth, Stop());
+        }
         var limits = config.Limits;
         var scoreExchanges = config.StrategyVersion == BotConfiguration.ExchangeStrategy;
         var guardRecaptures = scoreExchanges || config.StrategyVersion == BotConfiguration.RecaptureStrategy;
