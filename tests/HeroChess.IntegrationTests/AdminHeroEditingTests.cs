@@ -25,31 +25,42 @@ public sealed partial class AdminModuleTests
         var createdResponse = await admin.PostAsJsonAsync("/api/v1/admin/heroes", request, Json);
         createdResponse.EnsureSuccessStatusCode();
         var hero = (await createdResponse.Content.ReadFromJsonAsync<AdminHeroDto>(Json))!;
-        Assert.False(hero.IsEnabled); Assert.Equal(characterId, hero.CharacterId);
-        var endpoint = $"/api/v1/admin/heroes/{hero.Id}";
-        var patch = new AdminHeroUpdateRequest(null, 3, true, "", "", null, "Enable known model and clear text", true, true);
-        var response = await admin.PatchAsJsonAsync(endpoint, patch, Json); response.EnsureSuccessStatusCode();
-        var saved = (await response.Content.ReadFromJsonAsync<AdminHeroDto>(Json))!;
-        Assert.Equal(3, saved.SetupPoints); Assert.True(saved.IsStarter); Assert.True(saved.IsInShop); Assert.True(saved.IsEnabled);
-        Assert.Null(saved.AssetKey); Assert.Null(saved.Description);
-        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync(endpoint, patch with { SetupPoints = 32768 }, Json)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync(endpoint, patch with { Reason = " " }, Json)).StatusCode);
-        response = await admin.PatchAsJsonAsync(endpoint, patch with { Name = "No packaged model whatsoever" }, Json);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
-        Assert.Contains("HERO_MODEL_REQUIRED", await response.Content.ReadAsStringAsync());
-        var secondResponse = await admin.PostAsJsonAsync("/api/v1/admin/heroes", request with { ClassCode = "ROOK", SetupPoints = 7, IsEnabled = true }, Json);
-        secondResponse.EnsureSuccessStatusCode();
-        var second = (await secondResponse.Content.ReadFromJsonAsync<AdminHeroDto>(Json))!;
-        Assert.Equal("ROOK", second.ClassCode);
-        // Both variants point to the same identity, so the existing lineup rule detects them together.
-        await using var scope = _factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var rule = await db.Rulesets.SingleAsync(r => r.IsActive);
-        var validation = await scope.ServiceProvider.GetRequiredService<LineupValidator>().ValidateAsync(Guid.NewGuid(),
-            new SaveLineupRequest("Duplicate identity", rule.Id, [new(1, hero.Id, null), new(2, second.Id, null)], []), default);
-        Assert.Contains(validation.Errors, e => e.Code == "DUPLICATE_CHARACTER");
-        var skills = (await admin.GetFromJsonAsync<AdminSkillDto[]>("/api/v1/admin/skills", Json))!;
-        Assert.All(skills.Where(s => s.IsEnabled && s.Code is "bach_dang_tran_phap" or "lam_son_quan_luoc" or "hich_xuat_quan"), s => Assert.Equal("LIVE", s.Status));
-        Assert.Equal(3, skills.Count(s => s.IsEnabled && s.Code is "bach_dang_tran_phap" or "lam_son_quan_luoc" or "hich_xuat_quan"));
+        try
+        {
+            Assert.False(hero.IsEnabled); Assert.Equal(characterId, hero.CharacterId);
+            var endpoint = $"/api/v1/admin/heroes/{hero.Id}";
+            var patch = new AdminHeroUpdateRequest(null, 3, true, "", "", null, "Enable known model and clear text", true, true);
+            var response = await admin.PatchAsJsonAsync(endpoint, patch, Json); response.EnsureSuccessStatusCode();
+            var saved = (await response.Content.ReadFromJsonAsync<AdminHeroDto>(Json))!;
+            Assert.Equal(3, saved.SetupPoints); Assert.True(saved.IsStarter); Assert.True(saved.IsInShop); Assert.True(saved.IsEnabled);
+            Assert.Null(saved.AssetKey); Assert.Null(saved.Description);
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync(endpoint, patch with { SetupPoints = 32768 }, Json)).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync(endpoint, patch with { Reason = " " }, Json)).StatusCode);
+            response = await admin.PatchAsJsonAsync(endpoint, patch with { Name = "No packaged model whatsoever" }, Json);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+            Assert.Contains("HERO_MODEL_REQUIRED", await response.Content.ReadAsStringAsync());
+            var secondResponse = await admin.PostAsJsonAsync("/api/v1/admin/heroes", request with { ClassCode = "ROOK", SetupPoints = 7, IsEnabled = true }, Json);
+            secondResponse.EnsureSuccessStatusCode();
+            var second = (await secondResponse.Content.ReadFromJsonAsync<AdminHeroDto>(Json))!;
+            Assert.Equal("ROOK", second.ClassCode);
+            // Both variants point to the same identity, so the existing lineup rule detects them together.
+            await using var scope = _factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var rule = await db.Rulesets.SingleAsync(r => r.IsActive);
+            var validation = await scope.ServiceProvider.GetRequiredService<LineupValidator>().ValidateAsync(Guid.NewGuid(),
+                new SaveLineupRequest("Duplicate identity", rule.Id, [new(1, hero.Id, null), new(2, second.Id, null)], []), default);
+            Assert.Contains(validation.Errors, e => e.Code == "DUPLICATE_CHARACTER");
+            var skills = (await admin.GetFromJsonAsync<AdminSkillDto[]>("/api/v1/admin/skills", Json))!;
+            Assert.All(skills.Where(s => s.IsEnabled && s.Code is "bach_dang_tran_phap" or "lam_son_quan_luoc" or "hich_xuat_quan"), s => Assert.Equal("LIVE", s.Status));
+            Assert.Equal(3, skills.Count(s => s.IsEnabled && s.Code is "bach_dang_tran_phap" or "lam_son_quan_luoc" or "hich_xuat_quan"));
+        }
+        finally
+        {
+            // A catalogue edit must not change the starter roster seen by later tests.
+            await using var cleanup = _factory.Services.CreateAsyncScope();
+            var db = cleanup.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.Heroes.Where(h => h.Id == hero.Id).ExecuteUpdateAsync(s => s
+                .SetProperty(h => h.IsStarter, false).SetProperty(h => h.IsEnabled, false));
+        }
     }
 }

@@ -38,9 +38,12 @@ public sealed partial class UserMigrationTests
             await SqlFile(connection, "13_admin_module.sql");
             await SqlFile(connection, "22_player_description.sql");
             await SqlFile(connection, "26_player_uid.sql");
+            await SqlFile(connection, "28_admin_accounts.sql");
+            await SqlFile(connection, "28_admin_accounts.sql");
             await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connectionString).Options);
             var migrated = Assert.IsType<Admin>(await db.Users.SingleAsync(x => x.Id == admin));
             Assert.Equal("admin-stamp", migrated.SecurityStamp); Assert.Equal(hash, migrated.PasswordHash);
+            Assert.Null(migrated.AdminDeletedAt);
             Assert.Equal(PasswordVerificationResult.Success, hasher.VerifyHashedPassword(migrated, migrated.PasswordHash!, "Example-password-123!"));
             Assert.IsType<Player>(await db.Users.SingleAsync(x => x.Id == player));
             Assert.False(await db.Players.AnyAsync(x => x.Id == admin));

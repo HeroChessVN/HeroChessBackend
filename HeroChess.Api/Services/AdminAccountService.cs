@@ -28,7 +28,7 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
         var displayName = AdminValidation.RequireName(request.DisplayName, 80);
         var permissions = Normalize(request.Permissions);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var account = new Admin { DisplayName = displayName, Email = email, UserName = email };
+        var account = new Admin { DisplayName = displayName, Email = email, UserName = email, EmailConfirmed = true };
         var result = await users.CreateAsync(account, request.Password);
         if (!result.Succeeded)
             throw new ApiException(422, "ACCOUNT_CREATE_FAILED",

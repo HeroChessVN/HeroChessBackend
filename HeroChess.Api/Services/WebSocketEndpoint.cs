@@ -22,7 +22,7 @@ public static class WebSocketEndpoint
         { context.Response.StatusCode = 403; return; }
         var token = context.Request.Query["ticket"].ToString();
         var tickets = context.RequestServices.GetRequiredService<WsTicketService>();
-        if (string.IsNullOrEmpty(token) || !tickets.TryConsume(token, out var playerId)) { context.Response.StatusCode = 401; return; }
+        if (string.IsNullOrEmpty(token) || !tickets.TryConsume(token, out var playerId, out var stamp)) { context.Response.StatusCode = 401; return; }
         var limits = context.RequestServices.GetRequiredService<TrafficLimits>();
         using var socketLease = limits.OpenSocket(playerId);
         WebSocket socket;
@@ -30,7 +30,7 @@ public static class WebSocketEndpoint
         {
             // Kiểm tra lại sau khi tiêu thụ vé; Admin/disabled không được nối socket dù có vé cũ.
             if (!await context.RequestServices.GetRequiredService<AppDbContext>().Players.AsNoTracking()
-                .AnyAsync(x => x.Id == playerId && x.Status == "active", context.RequestAborted))
+                .AnyAsync(x => x.Id == playerId && x.Status == "active" && x.SecurityStamp == stamp, context.RequestAborted))
             { context.Response.StatusCode = 403; return; }
             socket = await context.WebSockets.AcceptWebSocketAsync();
         }
@@ -69,9 +69,12 @@ public static class WebSocketEndpoint
                     if (type == "match.subscribe") limits.CheckAccount(playerId, "reads");
                     using var workLease = limits.EnterHttp();
                     await using var scope = scopes.CreateAsyncScope();
-                    if (!await scope.ServiceProvider.GetRequiredService<AppDbContext>().Players.AsNoTracking()
-                        .AnyAsync(x => x.Id == playerId && x.Status == "active", context.RequestAborted))
+                    var player = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Players.AsNoTracking()
+                        .Where(x => x.Id == playerId && x.Status == "active").Select(x => new { x.SecurityStamp }).SingleOrDefaultAsync(context.RequestAborted);
+                    if (player is null)
                         throw new ApiException(403, "PLAYER_REQUIRED", "An active player account is required.");
+                    if (player.SecurityStamp != stamp)
+                        throw new ApiException(401, "SESSION_REPLACED", "Tài khoản đã đăng nhập ở phiên khác. Mỗi tài khoản chỉ được chơi trên một thiết bị tại một thời điểm. Vui lòng đăng nhập lại.");
                     if (type == "match.subscribe")
                     {
                         var matchId = payload.GetProperty("matchId").GetGuid();

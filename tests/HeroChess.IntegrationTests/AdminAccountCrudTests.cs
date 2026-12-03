@@ -17,6 +17,9 @@ public sealed partial class AdminModuleTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var account = (await response.Content.ReadFromJsonAsync<AdminAccountDto>(Json))!;
         Assert.NotEqual(default, account.CreatedAt);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.True((await db.Admins.AsNoTracking().SingleAsync(x => x.Id == account.Id)).EmailConfirmed);
         return account;
     }
 

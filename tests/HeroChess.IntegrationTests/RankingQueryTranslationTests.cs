@@ -1,4 +1,4 @@
-// Vai trò file: Probe tạm: in SQL sinh ra cho Guid.CompareTo và ORDER BY để so ordering .NET với uuid của Postgres.
+// Query translation check only; no connection is opened.
 using HeroChess.Api.Data;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -16,7 +16,7 @@ public sealed class RankingQueryTranslationTests
     }
 
     [Fact]
-    public void Dump_sql()
+    public void Ranking_keyset_translates_uuid_comparison_and_stable_ordering()
     {
         using var db = Context();
         var id = Guid.NewGuid();
@@ -35,7 +35,11 @@ public sealed class RankingQueryTranslationTests
             select new { rating.PlayerId, player.DisplayName, rating.Elo, rating.GamesPlayed, rating.Wins, rating.Draws, rating.Losses }).Take(51).ToQueryString());
         lines.Add("== Rank count ==");
         lines.Add(db.Ratings.Where(x => x.Elo > 1000 || (x.Elo == 1000 && x.PlayerId.CompareTo(id) < 0)).ToQueryString());
-        File.WriteAllLines(Path.Combine(Path.GetTempPath(), "hero_probe_sql.txt"), lines);
-        Assert.True(File.Exists(Path.Combine(Path.GetTempPath(), "hero_probe_sql.txt")));
+        Assert.Contains("player_id <", lines[1]);
+        Assert.Contains("ORDER BY", lines[3]);
+        Assert.Contains("elo DESC", lines[5]);
+        Assert.Contains("player_id >", lines[7]);
+        Assert.Contains("LIMIT", lines[7]);
+        Assert.Contains("player_id <", lines[9]);
     }
 }

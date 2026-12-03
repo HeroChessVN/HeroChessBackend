@@ -10,6 +10,22 @@ Mọi REST route bên dưới bắt đầu bằng `/api/v1`. Ví dụ `GET /me` 
 
 ## 1. Quy ước chung
 
+### Trang kết quả xác nhận email
+
+Khi trình duyệt mở `GET /api/v1/auth/confirmEmail?...` với `Accept: text/html`, backend vẫn kiểm tra token bằng Identity rồi chuyển hướng tới `/account/confirm-email.html`. Trang hiển thị xác nhận thành công hoặc “Liên kết xác nhận đã hết hạn hoặc không hợp lệ”, kèm hướng dẫn quay lại game gửi email mới. Link cũ đã gửi trước khi deploy cũng sử dụng luồng này. Token và user ID không được đưa vào URL trang kết quả.
+
+Client gọi API không yêu cầu HTML vẫn nhận HTTP status và nội dung Identity như trước. Trang kết quả chỉ thông báo kết quả; mở trực tiếp URL trang không xác nhận tài khoản. Luật token 30 phút và điều kiện đăng nhập giữ nguyên. Không cần sửa Unity hoặc chạy SQL cho thay đổi này.
+
+### Một phiên chơi cho mỗi tài khoản
+
+- Đăng nhập Player thành công mới nhất thay thế phiên trước. Đăng nhập sai không thu hồi phiên đang dùng; refresh token không tạo phiên chơi mới.
+- REST của Player từ phiên cũ trả `401 SESSION_REPLACED`, message: “Tài khoản đã đăng nhập ở phiên khác. Mỗi tài khoản chỉ được chơi trên một thiết bị tại một thời điểm. Vui lòng đăng nhập lại.” Refresh token cũ cũng không còn hợp lệ.
+- Vé WebSocket gắn với phiên phát hành. Vé cũ không mở được kết nối sau khi đổi phiên; socket đã mở từ phiên cũ bị từ chối khi subscribe/gửi command với `SESSION_REPLACED`.
+- Unity cần nhận `SESSION_REPLACED` trên cả REST/WebSocket: dừng gửi lệnh và vòng reconnect/refresh, đóng socket, xóa token của máy hiện tại và hiện nút đăng nhập lại. Không tự đăng nhập lại bằng mật khẩu đã lưu vì có thể làm hai máy thay phiên thu hồi nhau.
+- Đăng nhập lại không tạo thêm lượt hoặc reset trận/đồng hồ. Phiên mới tiếp tục trận hiện có qua luồng reconnect; `PLAYER_BUSY` vẫn ngăn tạo phòng/ghép/trận thứ hai.
+- Backend nhận diện phiên bằng token, không dựa vào IP; chia sẻ cùng token cho hai thiết bị không tạo hai phiên riêng.
+- Admin tạo qua API quản trị được lưu `email_confirmed=true` ngay khi tạo. Quy tắc này không áp dụng cho đăng ký Player và không tự cập nhật các Admin đã có.
+
 - Body và response là JSON, tên field **camelCase**. Request có body đặt `Content-Type: application/json`.
 - Trừ đăng ký/đăng nhập và health check, gửi `Authorization: Bearer <accessToken>`. Token hết hạn thì gọi refresh; refresh thất bại thì đưa người dùng về màn hình đăng nhập.
 - ID là UUID dạng chuỗi. Tọa độ bàn cờ: `x = 0..8`, `y = 0..9`; phía đỏ xuất phát gần `y = 0`. Luôn lưu `pieceId` riêng của quân trong trận, không dùng `heroId` thay nó.

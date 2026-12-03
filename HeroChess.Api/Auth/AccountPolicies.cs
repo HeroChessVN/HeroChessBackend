@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
+using HeroChess.Api.Infrastructure;
 
 namespace HeroChess.Api.Auth;
 
@@ -62,9 +63,15 @@ public sealed class AccountAuthorizationHandler(AppDbContext db, IOptions<Identi
     {
         if (!Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)) return;
         var stamp = context.User.FindFirstValue(identity.Value.ClaimsIdentity.SecurityStampClaimType);
-        if (!await db.Users.AsNoTracking().AnyAsync(x => x.Id == id && x.Status == "active" &&
-            (requirement.Role == null || x.Role == requirement.Role) &&
-            (x.Role != "admin" || x.SecurityStamp == stamp))) return;
+        var account = await db.Users.AsNoTracking().Where(x => x.Id == id && x.Status == "active")
+            .Select(x => new { x.Role, x.SecurityStamp }).SingleOrDefaultAsync();
+        if (account is null || requirement.Role is not null && account.Role != requirement.Role) return;
+        if (account.SecurityStamp != stamp)
+        {
+            if (account.Role == "player") throw new ApiException(401, "SESSION_REPLACED",
+                "Tài khoản đã đăng nhập ở phiên khác. Mỗi tài khoản chỉ được chơi trên một thiết bị tại một thời điểm. Vui lòng đăng nhập lại.");
+            return;
+        }
         if (requirement.Permission is null) { context.Succeed(requirement); return; }
         if (!await HasPermissionAsync(id, requirement.Permission, requirement.Write)) return;
         context.Succeed(requirement);

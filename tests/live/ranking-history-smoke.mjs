@@ -1,5 +1,8 @@
+import { defaultLineup, lineupPayload } from '../../frontend/src/api.js';
 // Smoke test: chạy API thật, xác minh ranking / lịch sử / chi tiết / lineup / replay trả đúng.
 const base = process.env.SMOKE_BASE || 'http://127.0.0.1:5012/api/v1';
+if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(base).hostname))
+  throw new Error('This account-creating smoke check requires a disposable local API.');
 
 async function call(path, { token, method = 'GET', body } = {}) {
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
@@ -27,19 +30,8 @@ async function newPlayer() {
 
 async function makeLineup(player) {
   const catalog = await call('/catalog', { token: player.token });
-  // Mỗi slot cần một hero khác nhau: cùng nhân vật lịch sử không được lặp trong một đội hình.
-  const byClass = new Map();
-  for (const hero of catalog.data.heroes.filter(x => x.isOwned)) {
-    if (!byClass.has(hero.classCode)) byClass.set(hero.classCode, []);
-    byClass.get(hero.classCode).push(hero);
-  }
-  const entries = catalog.data.slots.slice().sort((a, b) => a.slotNo - b.slotNo).map(slot => {
-    const pool = byClass.get(slot.classCode) || [];
-    const hero = pool.shift();
-    return { slotNo: slot.slotNo, heroId: hero?.id, cosmeticId: null };
-  });
-  const skills = catalog.data.teamSkills.slice(0, 3).map((skill, index) => ({ slotNo: index + 1, skillId: skill.id }));
-  const created = await call('/lineups', { token: player.token, method: 'POST', body: { name: 'Smoke', rulesetId: catalog.data.ruleset.id, entries, skills } });
+  const picks = defaultLineup(catalog.data);
+  const created = await call('/lineups', { token: player.token, method: 'POST', body: lineupPayload(catalog.data, 'Smoke', picks.heroes, picks.skills) });
   if (created.status !== 200 && created.status !== 201) throw new Error(`POST /lineups failed: ${created.status} ${JSON.stringify(created.data)}`);
   return created.data;
 }

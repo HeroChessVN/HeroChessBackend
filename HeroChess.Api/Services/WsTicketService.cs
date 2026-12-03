@@ -7,12 +7,12 @@ namespace HeroChess.Api.Services;
 public sealed class WsTicketService(IOptions<MatchRuntimeOptions> options, TimeProvider clock, IOptions<TrafficLimitsOptions> traffic)
 {
     // Entry: Player và hạn dùng của một vé socket trong bộ nhớ.
-    private sealed record Entry(Guid PlayerId, DateTimeOffset ExpiresAt);
+    private sealed record Entry(Guid PlayerId, DateTimeOffset ExpiresAt, string Stamp);
     private readonly Dictionary<string, Entry> _tickets = new(StringComparer.Ordinal);
     private readonly object _gate = new();
 
     // Issue: Sinh 32 byte ngẫu nhiên, lưu player và hạn dùng; dọn vé đã hết hạn.
-    public (string Ticket, DateTimeOffset ExpiresAt) Issue(Guid playerId)
+    public (string Ticket, DateTimeOffset ExpiresAt) Issue(Guid playerId, string stamp = "")
     {
         lock (_gate)
         {
@@ -22,19 +22,23 @@ public sealed class WsTicketService(IOptions<MatchRuntimeOptions> options, TimeP
                 throw TrafficLimits.Rejected("TICKET_LIMIT", 5);
             var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
             var expires = now.AddSeconds(options.Value.WebSocketTicketSeconds);
-            _tickets[token] = new(playerId, expires);
+            _tickets[token] = new(playerId, expires, stamp);
             return (token, expires);
         }
     }
 
     // TryConsume: Lấy và xóa vé nguyên tử; vé đã dùng/hết hạn không được chấp nhận.
     public bool TryConsume(string token, out Guid playerId)
+        => TryConsume(token, out playerId, out _);
+
+    public bool TryConsume(string token, out Guid playerId, out string stamp)
     {
         lock (_gate)
         {
             playerId = default;
+            stamp = "";
             if (!_tickets.Remove(token, out var entry) || entry.ExpiresAt <= clock.GetUtcNow()) return false;
-            playerId = entry.PlayerId; return true;
+            playerId = entry.PlayerId; stamp = entry.Stamp; return true;
         }
     }
 }

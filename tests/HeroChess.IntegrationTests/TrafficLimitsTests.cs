@@ -91,6 +91,18 @@ public sealed class TrafficLimitsTests
     }
 
     [Fact]
+    public void Socket_ticket_preserves_issuing_session_and_cannot_be_reused()
+    {
+        var tickets = new WsTicketService(Options.Create(new MatchRuntimeOptions()), new TicketClock(), Options.Create(new TrafficLimitsOptions()));
+        var player = Guid.NewGuid();
+        var ticket = tickets.Issue(player, "session-a");
+        Assert.True(tickets.TryConsume(ticket.Ticket, out var owner, out var stamp));
+        Assert.Equal(player, owner);
+        Assert.Equal("session-a", stamp);
+        Assert.False(tickets.TryConsume(ticket.Ticket, out _, out _));
+    }
+
+    [Fact]
     public void Invalid_limits_cannot_start_with_disabled_replenishment_or_waiting_queues()
     {
         var config = new TrafficLimitsOptions(); Assert.True(config.IsValid());

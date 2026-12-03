@@ -2,7 +2,10 @@
 // Run only against a disposable Development database; creates three accounts and test matches.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { defaultLineup, lineupPayload } from '../../frontend/src/api.js';
 const base = process.env.HERO_CHESS_SMOKE_URL || 'http://127.0.0.1:5197';
+if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(base).hostname))
+  throw new Error('This account-creating smoke check requires a disposable local API.');
 const sockets = [];
 // api: Gọi HTTP và trả status/body.
 async function api(token, path, method = 'GET', body) {
@@ -21,11 +24,9 @@ async function player() {
   const credentials = { email: `fix-smoke-${randomUUID()}@hero.local`, password: 'Review!A1-' + randomUUID() };
   await ok(null, '/auth/register', 'POST', credentials);
   const { accessToken: token } = await ok(null, '/auth/login?useCookies=false', 'POST', credentials);
-  const catalog = await ok(token, '/catalog'), groups = {};
-  for (const hero of catalog.heroes.filter(x => x.isOwned).sort((a, b) => Number(!a.code.startsWith('dev-slot-')) - Number(!b.code.startsWith('dev-slot-')) || a.code.localeCompare(b.code))) (groups[hero.classCode] ??= []).push(hero);
-  const lineup = await ok(token, '/lineups', 'POST', { name: 'Review smoke', rulesetId: catalog.ruleset.id,
-    entries: catalog.slots.map(s => ({ slotNo: s.slotNo, heroId: groups[s.classCode].shift().id, cosmeticId: null })),
-    skills: catalog.teamSkills.slice(0, 3).map((x, i) => ({ slotNo: i + 1, skillId: x.id })) });
+  const catalog = await ok(token, '/catalog');
+  const picks = defaultLineup(catalog);
+  const lineup = await ok(token, '/lineups', 'POST', lineupPayload(catalog, 'Review smoke', picks.heroes, picks.skills));
   return { token, lineup };
 }
 // connect: Xin vé, mở socket thật và cung cấp helper gửi/nhận message.

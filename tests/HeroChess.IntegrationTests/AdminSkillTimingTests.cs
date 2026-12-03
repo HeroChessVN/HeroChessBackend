@@ -27,7 +27,8 @@ public sealed partial class AdminModuleTests
         Assert.Equal(2, thuDo.Timers.Count);
         Assert.Contains(list, s => s.Kind == "hero" && s.Timers.Count == 0);
         var endpoint = $"{path}/team/{trap.Id}";
-        var req = new AdminSkillTimingUpdateRequest(trap.Revision, new Dictionary<string, int> { ["durationTurns"] = 9 }, "timer integration");
+        var reason = $"timer integration {Guid.NewGuid():N}";
+        var req = new AdminSkillTimingUpdateRequest(trap.Revision, new Dictionary<string, int> { ["durationTurns"] = 9 }, reason);
         Assert.Equal(HttpStatusCode.Forbidden, (await player.PatchAsJsonAsync(endpoint, req, Json)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync(endpoint, req with { Values = new Dictionary<string, int> { ["forecastDepth"] = 5 } }, Json)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync(endpoint, req with { Values = new Dictionary<string, int> { ["durationTurns"] = 0 } }, Json)).StatusCode);
@@ -51,8 +52,8 @@ public sealed partial class AdminModuleTests
             Assert.Equal(originalCd, entity.CooldownTurns);
             foreach (var property in original.EnumerateObject().Where(p => p.Name != "durationTurns"))
                 Assert.Equal(property.Value.GetRawText(), entity.Parameters.RootElement.GetProperty(property.Name).GetRawText());
-            var log = await db.AdminAuditLogs.SingleAsync(a => a.EntityId == trap.Id.ToString("D") && a.Action == "skill.timing.update");
-            Assert.Equal("timer integration", log.Reason);
+            var log = await db.AdminAuditLogs.SingleAsync(a => a.EntityId == trap.Id.ToString("D") && a.Action == "skill.timing.update" && a.Reason == reason);
+            Assert.Equal(reason, log.Reason);
             Assert.Contains("durationTurns", log.AfterData!.RootElement.GetRawText());
             var heroEndpoint = $"{path}/hero/{thuDo.Id}";
             var invalid = new AdminSkillTimingUpdateRequest(thuDo.Revision, new Dictionary<string, int> { ["durationTurns"] = 7, ["cooldownTurns"] = 5 }, "invalid shield");

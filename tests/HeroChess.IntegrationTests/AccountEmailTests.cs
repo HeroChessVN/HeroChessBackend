@@ -19,6 +19,34 @@ namespace HeroChess.IntegrationTests;
 public sealed class AccountEmailTests
 {
     [Fact]
+    public async Task Successful_login_replaces_player_session_but_failure_and_refresh_do_not()
+    {
+        await using var app = await Start();
+        using var client = app.GetTestClient();
+        var credentials = new { email = "session@example.com", password = "Start1234" };
+        using (var scope = app.Services.CreateScope())
+        {
+            var manager = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            Assert.True((await manager.CreateAsync(new Player { Email = credentials.email,
+                UserName = credentials.email, EmailConfirmed = true }, credentials.password)).Succeeded);
+        }
+        async Task<string> Login()
+        {
+            var response = await client.PostAsJsonAsync("/api/v1/auth/login?useCookies=false", credentials);
+            response.EnsureSuccessStatusCode();
+            var json = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            return json.GetProperty("refreshToken").GetString()!;
+        }
+        var oldRefresh = await Login();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/api/v1/auth/login?useCookies=false",
+            new { credentials.email, password = "wrong" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = oldRefresh })).StatusCode);
+        var current = await Login();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = oldRefresh })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = current })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = current })).StatusCode);
+    }
+    [Fact]
     public async Task Login_errors_have_clear_messages_without_distinguishing_unknown_email_from_wrong_password()
     {
         await using var app = await Start(limitEmail: true);
@@ -166,6 +194,30 @@ public sealed class AccountEmailTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/api/v1/auth/login", credentials)).StatusCode);
     }
 
+    [Theory]
+    [InlineData(false, false, "success")]
+    [InlineData(true, false, "invalid")]
+    [InlineData(false, true, "invalid")]
+    public async Task Browser_confirmation_redirects_to_safe_result_page_without_exposing_token(bool expired, bool tampered, string outcome)
+    {
+        await using var app = await Start(limitEmail: true, expiredTokens: expired);
+        using var client = app.GetTestClient();
+        var credentials = new { email = "browser-confirm@example.com", password = "Start1234" };
+        (await client.PostAsJsonAsync("/api/v1/auth/register", credentials)).EnsureSuccessStatusCode();
+        var link = new Uri(app.Services.GetRequiredService<CapturedMail>().Confirmation!).PathAndQuery;
+        if (tampered) link = "/api/v1/auth/confirmEmail?userId=" + app.Services.GetRequiredService<MemoryStore>().Users.Keys.Single() + "&code=invalid";
+        using var request = new HttpRequestMessage(HttpMethod.Get, link);
+        request.Headers.Accept.ParseAdd("text/html");
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/account/confirm-email.html?status=" + outcome, response.Headers.Location!.OriginalString);
+        Assert.True(response.Headers.CacheControl!.NoStore);
+        Assert.Equal("no-referrer", response.Headers.GetValues("Referrer-Policy").Single());
+        Assert.Equal(outcome == "success", app.Services.GetRequiredService<MemoryStore>().Users.Values.Single().EmailConfirmed);
+        var login = await client.PostAsJsonAsync("/api/v1/auth/login?useCookies=false", credentials);
+        Assert.Equal(outcome == "success" ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, login.StatusCode);
+    }
+
     // Real Identity HTTP endpoints and token providers, isolated from PostgreSQL and live SMTP.
     private static async Task<WebApplication> Start(bool limitEmail = false, bool expiredTokens = false)
     {
@@ -176,6 +228,7 @@ public sealed class AccountEmailTests
         builder.Services.AddIdentityApiEndpoints<User>(o => { o.SignIn.RequireConfirmedAccount = true; o.Password.RequireNonAlphanumeric = false; })
             .AddDefaultTokenProviders();
         builder.Services.AddSingleton<MemoryStore>();
+        builder.Services.AddScoped<SignInManager<User>, SingleSessionSignInManager>();
         builder.Services.AddSingleton<IUserStore<User>>(sp => sp.GetRequiredService<MemoryStore>());
         builder.Services.AddScoped<IUserConfirmation<User>, AccountEmailConfirmation>();
         builder.Services.AddSingleton<CapturedMail>();

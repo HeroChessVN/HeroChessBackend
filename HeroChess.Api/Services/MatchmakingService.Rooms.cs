@@ -184,7 +184,7 @@ public sealed partial class MatchmakingService
             await db.MatchParticipants.AnyAsync(p => p.PlayerId == playerId &&
                 db.Matches.Any(m => m.Id == p.MatchId && (m.Status == "selecting" || m.Status == "active")), ct) ||
             !allowRoom && await db.CustomRoomMembers.AnyAsync(x => x.PlayerId == playerId, ct))
-            throw new ApiException(409, "PLAYER_BUSY", "The player already has a room, queued or active match.");
+            throw new ApiException(409, "PLAYER_BUSY", PlayerBusyMessage);
     }
 
     private async Task<GameMatch> AddRoomMatchAsync(AppDbContext db, CustomRoom room, Guid guestId, CancellationToken ct)

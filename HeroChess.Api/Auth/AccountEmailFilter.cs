@@ -38,6 +38,17 @@ public sealed class AccountEmailFilter(IOptions<AccountEmailOptions> options) : 
         var result = await next(context);
         var response = result;
         while (response is INestedHttpResult nested) response = nested.Result;
+        var request = context.HttpContext.Request;
+        if (HttpMethods.IsGet(request.Method) && request.Path.Equals(new PathString("/api/v1/auth/confirmEmail")) &&
+            request.GetTypedHeaders().Accept?.Any(a => a.MediaType.Value == "text/html" && (a.Quality ?? 1) > 0) == true)
+        {
+            // Keep Identity's validation and API responses; browsers get a token-free result page.
+            context.HttpContext.Response.Headers.CacheControl = "no-store";
+            context.HttpContext.Response.Headers["Referrer-Policy"] = "no-referrer";
+            var status = (response as IStatusCodeHttpResult)?.StatusCode ?? StatusCodes.Status200OK;
+            var outcome = status is >= 200 and < 300 ? "success" : status is >= 400 and < 500 ? "invalid" : "error";
+            return Results.Redirect("/account/confirm-email.html?status=" + outcome);
+        }
         if (context.Arguments.Any(a => a is LoginRequest) && response is ProblemHttpResult { StatusCode: 401 } problem)
         {
             var (code, message) = problem.ProblemDetails.Detail switch

@@ -11,6 +11,7 @@ namespace HeroChess.Api.Services;
 public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOptions<MatchmakingOptions> options,
     IOptions<MatchRuntimeOptions> runtime, CatalogVersionService catalogVersions, RatingPolicy ratings, RewardPolicy rewards)
 {
+    private const string PlayerBusyMessage = "Mỗi tài khoản chỉ được tham gia một phòng, lượt ghép hoặc trận đấu tại một thời điểm. Hãy quay lại phiên đang chơi hoặc kết thúc phòng/trận hiện tại trước khi ghép trận mới.";
     // Ticket: Ticket ghép trận mutable trong RAM; khác GameMatch đã lưu DB.
     private sealed record Ticket(Guid Id, Guid PlayerId, string Mode, int Elo, DateTimeOffset CreatedAt, BotConfiguration Bot)
     {
@@ -45,7 +46,7 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
         var busy = await db.MatchParticipants.AsNoTracking().AnyAsync(p => p.PlayerId == playerId &&
             db.Matches.Any(m => m.Id == p.MatchId && (m.Status == "selecting" || m.Status == "active")), cancellationToken);
         if (busy || _reservations.ContainsKey(playerId) || await db.CustomRoomMembers.AnyAsync(x => x.PlayerId == playerId, cancellationToken))
-            throw new ApiException(409, "PLAYER_BUSY", "The player already has a room, queued or active match.");
+            throw new ApiException(409, "PLAYER_BUSY", PlayerBusyMessage);
         var elo = await db.Ratings.AsNoTracking().Where(x => x.PlayerId == playerId).Select(x => x.Elo).SingleAsync(cancellationToken);
 
         Ticket ticket;
@@ -53,7 +54,7 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
         lock (_gate)
         {
             if (_playerTickets.ContainsKey(playerId) || !_reservations.TryAdd(playerId, Guid.Empty))
-                throw new ApiException(409, "PLAYER_BUSY", "The player already has a queued or active match.");
+                throw new ApiException(409, "PLAYER_BUSY", PlayerBusyMessage);
             ticket = new(Guid.NewGuid(), playerId, mode, elo, DateTimeOffset.UtcNow, botConfig);
             _tickets[ticket.Id] = ticket;
             _playerTickets[playerId] = ticket.Id;

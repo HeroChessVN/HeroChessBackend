@@ -4,12 +4,15 @@ using HeroChess.Api.Services;
 using HeroChess.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Options;
 
 namespace HeroChess.Api.Controllers;
 
 [ApiController, Authorize(Policy = AccountPolicies.Player), Route("api/v1/ws-ticket")]
-public sealed class WsTicketController(WsTicketService tickets, ICurrentUser current) : ControllerBase
+public sealed class WsTicketController(WsTicketService tickets, ICurrentUser current, IOptions<IdentityOptions> identity) : ControllerBase
 {
     // Issue: POST cấp vé một lần và thời gian hết hạn cho actor hiện tại.
-    [HttpPost] public ActionResult<WsTicketDto> Issue() { var issued = tickets.Issue(current.UserId); return Ok(new WsTicketDto(issued.Ticket, issued.ExpiresAt)); }
+    [HttpPost] public ActionResult<WsTicketDto> Issue() { var issued = tickets.Issue(current.UserId, User.FindFirstValue(identity.Value.ClaimsIdentity.SecurityStampClaimType) ?? ""); return Ok(new WsTicketDto(issued.Ticket, issued.ExpiresAt)); }
 }

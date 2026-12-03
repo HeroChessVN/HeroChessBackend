@@ -75,6 +75,7 @@ builder.Services.Configure<DataProtectionTokenProviderOptions>(o => o.TokenLifes
 builder.Services.AddScoped<IUserConfirmation<User>, AccountEmailConfirmation>();
 builder.Services.AddTransient<IEmailSender<User>, AccountEmailSender>();
 builder.Services.AddScoped<IUserStore<User>, UserStore>();
+builder.Services.AddScoped<SignInManager<User>, SingleSessionSignInManager>();
 builder.Services.AddScoped<IUserClaimsPrincipalFactory<User>, UserClaimsPrincipalFactory>();
 builder.Services.AddScoped<ICurrentUser, CurrentUser>();
 builder.Services.AddScoped<PlayerProfileService>();
