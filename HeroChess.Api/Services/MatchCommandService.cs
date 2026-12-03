@@ -77,22 +77,11 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
             // Phase 3.1 + 3.3: TurnLifecycle integration
             // Run lifecycle at the START of the authoritative player's turn (before they can act).
             // Exactly-once: use ProcessedTurns[(actorSide, state.TurnIndex)] as the key.
-            // Lifecycle processes cooldowns, effect durations, stake lifetimes, pending steals,
-            // and Creator Cancellation (internal Phản Kỳ resolution).
-            //
-            // REFACTORED: Apply() now executes core lifecycle (Steps 1-4) exactly once,
-            // then applies Step 5 (Creator Cancellation) if resolveCreatorCancellation is true.
-            // This eliminates the double-Apply pattern and ensures no double mutation.
+            // Advance shared timers once before processing this turn's action.
             var lifecycleEvents = new List<object>();
             if (type != "undo" && !TurnLifecycle.IsTurnProcessed(state, actorSide, state.TurnIndex))
             {
-                // Single Apply() call handles all 5 steps:
-                // 1. Cooldown decrement
-                // 2. Effect duration decrement
-                // 3. Stake lifetime decrement
-                // 4. Pending steal finalization
-                // 5. Creator Cancellation (resolveCreatorCancellation: true)
-                var lifecycle = TurnLifecycle.Apply(state, actorSide, resolveCreatorCancellation: true);
+                var lifecycle = TurnLifecycle.Apply(state, actorSide);
                 state = lifecycle.State;
                 TurnLifecycle.MarkTurnProcessed(state, actorSide, state.TurnIndex);
 
@@ -104,10 +93,6 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
                     lifecycleEvents.Add(new { type = "stake.removed", obstacleId = s.ObstacleId, position = new { x = s.Position.X, y = s.Position.Y } });
                 foreach (var c in lifecycle.DecrementedCooldowns)
                     lifecycleEvents.Add(new { type = "skill.cooldown_decremented", side = c.Side.ToString().ToLowerInvariant(), slotNo = c.SlotNo, newCooldown = c.NewCooldown });
-                foreach (var f in lifecycle.FinalizedSteals)
-                    lifecycleEvents.Add(new { type = "phan_ky.finalized", effectId = f.EffectId, newController = f.NewController.ToString().ToLowerInvariant() });
-                foreach (var r in lifecycle.RemovedEffects)
-                    lifecycleEvents.Add(new { type = "phan_ky.cancelled", effectId = r.EffectId, removedBy = r.RemovedBy.ToString().ToLowerInvariant() });
             }
 
             GameState next;
@@ -340,19 +325,10 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
                 // Phase 3.2 + 3.3: Run TurnLifecycle for the new authoritative player.
                 // This ensures cooldowns/effects/stakes are processed when a turn starts via timeout.
                 // Exactly-once: use ProcessedTurns[(nextSide, state.TurnIndex)] as the key.
-                //
-                // REFACTORED: Apply() now executes core lifecycle (Steps 1-4) exactly once,
-                // then applies Step 5 (Creator Cancellation) if resolveCreatorCancellation is true.
                 var lifecycleEvents = new List<object>();
                 if (!TurnLifecycle.IsTurnProcessed(state, nextSide, state.TurnIndex))
                 {
-                    // Single Apply() call handles all 5 steps:
-                    // 1. Cooldown decrement
-                    // 2. Effect duration decrement
-                    // 3. Stake lifetime decrement
-                    // 4. Pending steal finalization
-                    // 5. Creator Cancellation (resolveCreatorCancellation: true)
-                    var lifecycle = TurnLifecycle.Apply(state, nextSide, resolveCreatorCancellation: true);
+                    var lifecycle = TurnLifecycle.Apply(state, nextSide);
                     state = lifecycle.State;
                     TurnLifecycle.MarkTurnProcessed(state, nextSide, state.TurnIndex);
                     // Collect lifecycle events for broadcast
@@ -363,10 +339,6 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
                         lifecycleEvents.Add(new { type = "stake.removed", obstacleId = s.ObstacleId, position = new { x = s.Position.X, y = s.Position.Y } });
                     foreach (var c in lifecycle.DecrementedCooldowns)
                         lifecycleEvents.Add(new { type = "skill.cooldown_decremented", side = c.Side.ToString().ToLowerInvariant(), slotNo = c.SlotNo, newCooldown = c.NewCooldown });
-                    foreach (var f in lifecycle.FinalizedSteals)
-                        lifecycleEvents.Add(new { type = "phan_ky.finalized", effectId = f.EffectId, newController = f.NewController.ToString().ToLowerInvariant() });
-                    foreach (var r in lifecycle.RemovedEffects)
-                        lifecycleEvents.Add(new { type = "phan_ky.cancelled", effectId = r.EffectId, removedBy = r.RemovedBy.ToString().ToLowerInvariant() });
                 }
 
                 if (inCheck || streak >= 2)
@@ -467,11 +439,8 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
                     .Select(pos => (object)new { position = new { x = pos.X, y = pos.Y } }),
                 SkillKeys.Khien => state.Pieces.Where(p => p.Side == side && p.Status == PieceStatus.Alive)
                     .Select(p => (object)new { pieceId = p.PieceId }),
-                SkillKeys.VanCocTranGiang or SkillKeys.BinhLamThuyHien => new object[] { new { paths = new[] { 4, 5, 6 } } },
                 FactionSkillHandler.Trap => FactionSkillHandler.Targets(state),
                 FactionSkillHandler.Forecast or FactionSkillHandler.Rally => new object[] { new { } },
-                SkillKeys.PhanKyDoatThe or SkillKeys.PhaTranDoatPhong => state.EffectInstances
-                    .Select(e => (object)new { effectId = e.EffectId }),
                 _ => Array.Empty<object>()
             };
             foreach (var target in targets)

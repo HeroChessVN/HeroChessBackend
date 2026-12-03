@@ -23,7 +23,7 @@ public sealed class EffectInstance
     public Guid EffectId { get; init; }
 
     /// <summary>
-    /// Stable kind identifier, e.g. "van_coc_tran_giang", "binh_lam_thuy_hien".
+    /// Stable identifier for the effect kind.
     /// </summary>
     public string Code { get; init; } = string.Empty;
 
@@ -47,9 +47,7 @@ public sealed class EffectInstance
     public Dictionary<BoardPoint, Side> PositionControllers { get; set; } = new();
 
     /// <summary>
-    /// When a Phản Kỳ Đoạt Thế steal is initiated but not yet finalized.
-    /// The official controller remains the original until the steal is finalized.
-    /// Null = no pending steal.
+    /// Reserved snapshot field; no supported skill performs pending control transfers.
     /// </summary>
     public Side? PendingController { get; set; }
 
@@ -80,7 +78,7 @@ public sealed class EffectInstance
 
     /// <summary>
     /// All board positions this Effect covers.
-    /// U-GEO = A: populated via column-based IRiverPathDefinition.
+    /// Persisted as explicit board intersections.
     /// </summary>
     public IReadOnlyList<BoardPoint> TargetPositions { get; init; } = Array.Empty<BoardPoint>();
 

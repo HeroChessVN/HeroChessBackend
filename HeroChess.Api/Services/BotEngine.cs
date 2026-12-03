@@ -331,10 +331,8 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
                     .Where(pos => SkillPlacement.IsCellFree(state, pos, state.SideToMove))
                     .OrderBy(pos => Math.Abs(pos.Y - (state.SideToMove == Side.Red ? 2 : 7))).ThenBy(pos => Math.Abs(pos.X - 4))
                     .Select(pos => (object)new { position = new { x = pos.X, y = pos.Y } }),
-                SkillKeys.VanCocTranGiang or SkillKeys.BinhLamThuyHien => new object[] { new { paths = new[] { 4, 5, 6 } } },
                 FactionSkillHandler.Trap => FactionSkillHandler.Targets(state),
                 FactionSkillHandler.Rally => new object[] { new { } },
-                SkillKeys.PhanKyDoatThe or SkillKeys.PhaTranDoatPhong => state.EffectInstances.OrderBy(e => e.CreationOrder).Select(e => (object)new { effectId = e.EffectId }),
                 _ => []
             };
             foreach (var target in targets) yield return JsonSerializer.SerializeToElement(new { type = "team_skill", slot = skill.SlotNo, target }, GameJson.Options);

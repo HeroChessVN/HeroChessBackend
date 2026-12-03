@@ -15,7 +15,7 @@ public static class EffectFactory
     /// - EffectId, Creator, CreationOrder, Duration are immutable after creation.
     /// </summary>
     /// <param name="effectId">Unique identifier for this effect.</param>
-    /// <param name="code">Skill code, e.g. "van_coc_tran_giang".</param>
+    /// <param name="code">Identifier of the effect kind.</param>
     /// <param name="skillId">The skill that created this effect.</param>
     /// <param name="creator">The Side that created this effect. Immutable.</param>
     /// <param name="creationOrder">Monotonic counter from GameState.NextCreationOrder.</param>

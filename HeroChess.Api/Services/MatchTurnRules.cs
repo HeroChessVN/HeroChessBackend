@@ -11,7 +11,7 @@ public static class MatchTurnRules
     public static GameState Prepare(GameState state)
     {
         if (TurnLifecycle.IsTurnProcessed(state, state.SideToMove, state.TurnIndex)) return state;
-        var result = TurnLifecycle.Apply(state, state.SideToMove, resolveCreatorCancellation: true).State;
+        var result = TurnLifecycle.Apply(state, state.SideToMove).State;
         TurnLifecycle.MarkTurnProcessed(result, result.SideToMove, result.TurnIndex);
         return result;
     }
@@ -146,7 +146,7 @@ public static class MatchTurnRules
         var events = new List<object>();
         if (next.Result is null && !TurnLifecycle.IsTurnProcessed(next, next.SideToMove, next.TurnIndex))
         {
-            var started = TurnLifecycle.Apply(next, next.SideToMove, resolveCreatorCancellation: true);
+            var started = TurnLifecycle.Apply(next, next.SideToMove);
             next = started.State;
             TurnLifecycle.MarkTurnProcessed(next, next.SideToMove, next.TurnIndex);
             events.Add(new { type = "turn.started", side = next.SideToMove.ToString().ToLowerInvariant() });

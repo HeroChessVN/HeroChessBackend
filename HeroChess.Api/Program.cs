@@ -104,10 +104,6 @@ builder.Services.AddScoped<MatchReadService>();
 builder.Services.AddSingleton<HeroChess.Rules.Skills.CommandSkillRegistry>(sp =>
     new HeroChess.Rules.Skills.CommandSkillRegistry(new HeroChess.Rules.Skills.ICommandSkillHandler[]
     {
-        new HeroChess.Rules.Skills.VanCocTranGiangHandler(),
-        new HeroChess.Rules.Skills.PhanKyDoatTheHandler(),
-        new HeroChess.Rules.Skills.PhaTranDoatPhongHandler(),
-        new HeroChess.Rules.Skills.BinhLamThuyHienHandler(),
         new HeroChess.Rules.Skills.FactionSkillHandler(HeroChess.Rules.Skills.FactionSkillHandler.Trap),
         new HeroChess.Rules.Skills.FactionSkillHandler(HeroChess.Rules.Skills.FactionSkillHandler.Forecast),
         new HeroChess.Rules.Skills.FactionSkillHandler(HeroChess.Rules.Skills.FactionSkillHandler.Rally),
@@ -115,9 +111,6 @@ builder.Services.AddSingleton<HeroChess.Rules.Skills.CommandSkillRegistry>(sp =>
         new HeroChess.Rules.Skills.ThanhHandler(),
         new HeroChess.Rules.Skills.RaoHandler(),
         new HeroChess.Rules.Skills.KhienHandler(),
-        // NOTE: Stolen effect cancellation is NOT a Command Skill.
-        // It is an internal Phản Kỳ Đoạt Thế resolution mechanism handled by TurnLifecycle.
-        // See: TurnLifecycle.Apply(..., resolveCreatorCancellation: true)
     }));
 builder.Services.AddScoped<HeroChess.Rules.Skills.CommandSkillDispatcher>();
 builder.Services.AddScoped<MatchCommandService>();

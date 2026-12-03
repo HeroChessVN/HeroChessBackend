@@ -125,7 +125,7 @@ public sealed class GameState
         [Side.Red] = new List<int>(),
         [Side.Black] = new List<int>()
     };
-    // Metadata for physical stake obstacles (Vạn Cọc). Key = ObstacleId, Value = StakeMetadata.
+    // Persisted metadata for physical stake obstacles, keyed by ObstacleId.
     // Records the original owner; lifetime now advances on every shared board turn.
     // This is the selected architecture for A1 (stake lifetime storage).
     public Dictionary<Guid, StakeMetadata> StakeMetadata { get; set; } = new();

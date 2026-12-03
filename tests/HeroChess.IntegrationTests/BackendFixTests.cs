@@ -60,7 +60,7 @@ public sealed class BackendFixTests
         var position = new BoardPoint(4, 0);
         var assigned = Guid.NewGuid();
         var state = new GameState();
-        state.EffectInstances.Add(EffectFactory.Create(Guid.NewGuid(), SkillKeys.BinhLamThuyHien, Guid.NewGuid(),
+        state.EffectInstances.Add(EffectFactory.Create(Guid.NewGuid(), "test.area", Guid.NewGuid(),
             Side.Black, 1, 3, new[] { position }, new Dictionary<BoardPoint, Side> { [position] = Side.Red },
             new Dictionary<string, object?> { ["kind"] = "terrain", ["assignedPieceId"] = assigned }));
         using var stored = GameJson.Document(state);
@@ -70,22 +70,5 @@ public sealed class BackendFixTests
         Assert.Equal(assigned, restored.PayloadGuid("assignedPieceId"));
         var projected = MatchStateProjection.State(stored.RootElement, Side.Red);
         Assert.Equal("red", projected.GetProperty("effectInstances")[0].GetProperty("positionControllers").GetProperty("4,0").GetString());
-    }
-
-    [Theory]
-    [InlineData("{\"x\":\"4\",\"y\":0}")]
-    [InlineData("{\"x\":null,\"y\":0}")]
-    [InlineData("{\"x\":{},\"y\":0}")]
-    [InlineData("{\"x\":9,\"y\":0}")]
-    [InlineData("{\"x\":4,\"y\":\"0\"}")]
-    [InlineData("{\"x\":4,\"y\":10}")]
-    [InlineData("null")]
-    public void Invalid_phan_ky_position_never_targets_entire_effect(string position)
-    {
-        var id = Guid.NewGuid();
-        var invalid = JsonSerializer.Deserialize<JsonElement>($"{{\"effectId\":\"{id}\",\"position\":{position}}}");
-        Assert.Null(RiverGeometry.TryParseEffectIdAndPosition(invalid).effectId);
-        var omitted = JsonSerializer.SerializeToElement(new { effectId = id });
-        Assert.Equal(id, RiverGeometry.TryParseEffectIdAndPosition(omitted).effectId);
     }
 }

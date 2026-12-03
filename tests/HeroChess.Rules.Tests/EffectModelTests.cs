@@ -396,11 +396,11 @@ public sealed class EffectModelTests
     public void EffectQueries_EffectsByCode_filters_by_code()
     {
         var state = EmptyState();
-        var vanCoc = MakeEffect(Side.Red, EffectStateValue.Active, code: "van_coc_tran_giang");
-        var phanKy = MakeEffect(Side.Red, EffectStateValue.Active, code: "phan_ky_doat_the");
+        var vanCoc = MakeEffect(Side.Red, EffectStateValue.Active, code: "test.area_a");
+        var phanKy = MakeEffect(Side.Red, EffectStateValue.Active, code: "test.area_b");
         state.EffectInstances.AddRange(new[] { vanCoc, phanKy });
 
-        var result = state.EffectsByCode("van_coc_tran_giang").ToList();
+        var result = state.EffectsByCode("test.area_a").ToList();
 
         Assert.Single(result);
         Assert.Same(vanCoc, result[0]);

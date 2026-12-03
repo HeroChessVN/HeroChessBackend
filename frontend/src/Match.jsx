@@ -7,11 +7,10 @@ import { createMatchRefresh, mergeMatchSnapshot, syncDelay } from './matchSync.j
 
 const classes = { general: 'TƯỚNG', advisor: 'SĨ', elephant: 'TƯỢNG', rook: 'XE', cannon: 'PHÁO', horse: 'MÃ', soldier: 'TỐT' };
 const pointSkills = new Set(['thanh', 'rao']);
-const effectSkills = new Set(['phan_ky_doat_the', 'pha_tran_doat_phong']);
 const trapSkill = 'bach_dang_tran_phap';
 const forecastSkill = 'lam_son_quan_luoc';
 const untargetedSkills = new Set([forecastSkill, 'hich_xuat_quan']);
-const knownSkills = new Set([...pointSkills, ...effectSkills, ...untargetedSkills, trapSkill, 'khien', 'van_coc_tran_giang', 'binh_lam_thuy_hien']);
+const knownSkills = new Set([...pointSkills, ...untargetedSkills, trapSkill, 'khien']);
 
 function forecastLabel({ side, action, from, pieceClass, pieceName, skillName }) {
   const coordinate = point => `${String.fromCharCode(97 + point.x)}${point.y + 1}`;
@@ -34,7 +33,6 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog, l
   const [targetPoint, setTargetPoint] = useState(null);
   const [trapTargets, setTrapTargets] = useState([]);
   const [forecast, setForecast] = useState(null);
-  const [effectId, setEffectId] = useState('');
   const [pending, setPending] = useState(null);
   const [socketStatus, setSocketStatus] = useState('đang kết nối');
   const [timeLeft, setTimeLeft] = useState(null);
@@ -182,7 +180,7 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog, l
   }, [token, matchId, accept, refresh, snapshot?.status, showSkill]);
 
   useEffect(() => {
-    setSelectedPiece(null); setSkillSlot(null); setTargetPoint(null); setTrapTargets([]); setHeroTargetMode(null); setTargetPieceId(null); setEffectId('');
+    setSelectedPiece(null); setSkillSlot(null); setTargetPoint(null); setTrapTargets([]); setHeroTargetMode(null); setTargetPieceId(null);
     if (!snapshot || snapshot.status !== 'active' || replay) { setLegal([]); return; }
     let live = true;
     api(token, `/matches/${matchId}/legal-actions`).then(value => { if (live) setLegal(value); }).catch(onError);
@@ -327,7 +325,7 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog, l
   const selectingTrap = activeInfo?.implementationKey === trapSkill;
   const target = selectingTrap ? (trapTargets.length === 3 ? { positions: trapTargets } : null) :
     untargetedSkills.has(activeInfo?.implementationKey) ? {} :
-      activeInfo && skillTarget(activeInfo.implementationKey, targetPoint, effectId, targetPieceId);
+      activeInfo && skillTarget(activeInfo.implementationKey, targetPoint, targetPieceId);
   const ys = flipped ? Array.from({ length: 10 }, (_, y) => y) : Array.from({ length: 10 }, (_, y) => 9 - y);
   const xs = flipped ? Array.from({ length: 9 }, (_, x) => 8 - x) : Array.from({ length: 9 }, (_, x) => x);
   const moves = legal.filter(move => move.pieceId === selectedPiece);
@@ -412,10 +410,9 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog, l
         const turnAlreadyProcessed = view?.processedTurns?.[ownSide]?.includes(snapshot?.turnIndex);
         const shownCooldown = (snapshot?.state?.skillTimingVersion ?? 1) < 2 && ourTurn && !turnAlreadyProcessed ? Math.max(0, skill.cooldownRemaining - 1) : skill.cooldownRemaining;
         const allowed = ourTurn && status === 'active' && !pending && shownCooldown === 0 && skill.usesRemaining !== 0 && knownSkills.has(skill.implementationKey);
-        return <button key={skill.slotNo} className={`skill-button ${skillSlot === skill.slotNo ? 'active' : ''}`} disabled={!allowed} onClick={() => { setSkillSlot(skill.slotNo); setTargetPoint(null); setTargetPieceId(null); setEffectId(''); setHeroTargetMode(null); setSelectedPiece(null); setActionError(''); }}><strong>#{skill.slotNo} · {skill.name || info?.name || skill.implementationKey}</strong><small>{shownCooldown ? `Hồi chiêu: ${shownCooldown}` : `Lượt dùng: ${skill.usesRemaining ?? '∞'}`} · {skill.implementationKey}</small>{skill.cooldownTurns != null && <small>CD cấu hình: {skill.cooldownTurns} lượt chung tiếp theo</small>}{skill.parameters?.durationTurns != null && <small>Hiệu lực: {skill.parameters.durationTurns} lượt chung tiếp theo{skill.parameters.rootDurationTurns != null ? ` · Khóa chân: ${skill.parameters.rootDurationTurns}` : ''}</small>}</button>;
+        return <button key={skill.slotNo} className={`skill-button ${skillSlot === skill.slotNo ? 'active' : ''}`} disabled={!allowed} onClick={() => { setSkillSlot(skill.slotNo); setTargetPoint(null); setTargetPieceId(null); setHeroTargetMode(null); setSelectedPiece(null); setActionError(''); }}><strong>#{skill.slotNo} · {skill.name || info?.name || skill.implementationKey}</strong><small>{shownCooldown ? `Hồi chiêu: ${shownCooldown}` : `Lượt dùng: ${skill.usesRemaining ?? '∞'}`} · {skill.implementationKey}</small>{skill.cooldownTurns != null && <small>CD cấu hình: {skill.cooldownTurns} lượt chung tiếp theo</small>}{skill.parameters?.durationTurns != null && <small>Hiệu lực: {skill.parameters.durationTurns} lượt chung tiếp theo{skill.parameters.rootDurationTurns != null ? ` · Khóa chân: ${skill.parameters.rootDurationTurns}` : ''}</small>}</button>;
       })}
-      {activeInfo && <div className="target-panel"><strong>{activeInfo.name}</strong><p>{selectingTrap ? `Chọn 3 ô trống trên sông (${trapTargets.length}/3).` : untargetedSkills.has(activeInfo.implementationKey) ? 'Dùng kỹ năng sẽ kết thúc lượt.' : pointSkills.has(activeInfo.implementationKey) ? 'Chọn ô trống bên sông mình trên bàn cờ.' : activeInfo.implementationKey === 'khien' ? 'Chọn một quân đồng minh trên bàn cờ.' : effectSkills.has(activeInfo.implementationKey) ? 'Chọn hiệu ứng cần tác động.' : 'Tác động ba đường sông 4, 5, 6.'}</p>
-        {effectSkills.has(activeInfo.implementationKey) && <select value={effectId} onChange={event => setEffectId(event.target.value)}><option value="">Chọn hiệu ứng</option>{effects.map(effect => <option key={effect.effectId} value={effect.effectId}>{effect.code || effect.effectId} · {effect.creator} · {effect.remainingDuration} lượt</option>)}</select>}
+      {activeInfo && <div className="target-panel"><strong>{activeInfo.name}</strong><p>{selectingTrap ? `Chọn 3 ô trống trên sông (${trapTargets.length}/3).` : untargetedSkills.has(activeInfo.implementationKey) ? 'Dùng kỹ năng sẽ kết thúc lượt.' : pointSkills.has(activeInfo.implementationKey) ? 'Chọn ô trống bên sông mình trên bàn cờ.' : activeInfo.implementationKey === 'khien' ? 'Chọn một quân đồng minh trên bàn cờ.' : 'Kỹ năng không được hỗ trợ.'}</p>
         {targetPoint && <small>Ô: ({targetPoint.x}, {targetPoint.y})</small>}
         <button disabled={!target || pending || busy} onClick={() => command({ type: 'team_skill', slot: skillSlot, target })}>Dùng skill</button></div>}
       {reviewingForecast && !replay && <div className="target-panel"><strong>Đang xem Lam Sơn · còn {timeLeft ?? '—'} giây</strong>

@@ -261,7 +261,7 @@ public sealed class BotDifficultyTests
     }
 
     internal static BotEngine Engine(TimeProvider? clock = null) => new(new CommandSkillDispatcher(new CommandSkillRegistry(new ICommandSkillHandler[]
-        { new ThanhHandler(), new RaoHandler(), new KhienHandler(), new VanCocTranGiangHandler(), new BinhLamThuyHienHandler(), new PhanKyDoatTheHandler(), new PhaTranDoatPhongHandler() })), clock ?? new FrozenClock());
+        { new ThanhHandler(), new RaoHandler(), new KhienHandler() })), clock ?? new FrozenClock());
     internal static RulesetSnapshot Rules() => new("test", 100, 90, 150, JsonSerializer.SerializeToElement(new { }), "test", "test", 32, 0, 0);
     internal static Dictionary<Side, FrozenLineup> Lineups() => new()
     {

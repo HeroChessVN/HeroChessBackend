@@ -1,5 +1,7 @@
 # HERO CHESS SKILL/EFFECT RULES UNDERSTANDING AUDIT
 
+> Archived design for retired command skills. This document is historical and does not describe the supported gameplay.
+
 **Status**: Analysis-Only Audit (No Code Changes)  
 **Date**: Analysis performed based on Hero Chess gameplay requirements and existing codebase inspection  
 **Scope**: Command Skill and Effect system reconciliation  

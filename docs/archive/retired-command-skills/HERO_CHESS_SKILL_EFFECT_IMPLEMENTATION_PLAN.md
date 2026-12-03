@@ -1,5 +1,7 @@
 # Hero Chess — Command Skill & Effect System Implementation Plan
 
+> Archived design for retired command skills. This document is historical and does not describe the supported gameplay.
+
 > Phase 1 deliverable: **Analysis + Implementation Plan only.** No source code is modified
 > in this phase. The repository has been inspected end-to-end (Rules project, Api project,
 > Contracts project, SQL prototype, and tests). Every statement in this plan is grounded

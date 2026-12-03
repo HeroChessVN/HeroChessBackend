@@ -107,7 +107,7 @@ public sealed class CommandSkillContext
     /// <summary>The unique identifier of the skill (from FrozenSkill).</summary>
     public Guid SkillId { get; }
 
-    /// <summary>The implementation key that maps to a handler (e.g. "van_coc_tran_giang").</summary>
+    /// <summary>The implementation key that maps to a handler (e.g. "thanh").</summary>
     public string ImplementationKey { get; }
 
     /// <summary>The default cooldown turns from the skill catalog (from FrozenSkill).</summary>

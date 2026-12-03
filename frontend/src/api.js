@@ -83,8 +83,7 @@ export function defaultLineup(catalog) {
 
   // Ưu tiên skill đã có handler thật và không thuộc phe (skill phe cần đủ 5 hero cùng phe),
   // và không bao giờ chọn hai skill cùng phe vì server chỉ cho tối đa một.
-  const implemented = new Set(['thanh', 'rao', 'khien', 'van_coc_tran_giang', 'phan_ky_doat_the',
-    'pha_tran_doat_phong', 'binh_lam_thuy_hien']);
+  const implemented = new Set(['thanh', 'rao', 'khien']);
   const teamSkills = catalog?.teamSkills || [];
   const picked = [];
   const hasFaction = skill => teamSkills.some(other => other.factionId && other.factionId === skill.factionId && picked.includes(other));
@@ -117,12 +116,9 @@ export function defaultLineup(catalog) {
   return { heroes, skills: [1, 2, 3].map(slot => picked[slot - 1]?.id || ''), totalSp: spent, withinBudget: spent <= budget };
 }
 
-export function skillTarget(key, point, effectId, targetPieceId = null) {
+export function skillTarget(key, point, targetPieceId = null) {
   if (key === 'thanh' || key === 'rao') return point && { position: point };
   if (key === 'khien') return targetPieceId && { pieceId: targetPieceId };
-  if (key === 'van_coc_tran_giang' || key === 'binh_lam_thuy_hien') return { paths: [4, 5, 6] };
-  if (key === 'phan_ky_doat_the') return effectId && { effectId, ...(point ? { position: point } : {}) };
-  if (key === 'pha_tran_doat_phong') return effectId && { effectId };
   return null;
 }
 

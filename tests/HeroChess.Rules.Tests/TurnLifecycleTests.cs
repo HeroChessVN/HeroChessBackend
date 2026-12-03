@@ -12,6 +12,28 @@ namespace HeroChess.Rules.Tests;
 /// </summary>
 public sealed class TurnLifecycleTests
 {
+    [Fact]
+    public void Shared_lifecycle_advances_timers_without_transferring_or_cancelling_area_snapshots()
+    {
+        var state = EmptyState();
+        MakeEffect(state, Side.Red, EffectStateValue.Active, remainingDuration: 3);
+        MakeEffect(state, Side.Red, EffectStateValue.Active, remainingDuration: 3);
+        foreach (var effect in state.EffectInstances)
+            effect.PositionControllers[new BoardPoint(4, 0)] = Side.Black;
+        state.EffectInstances[0].PendingController = Side.Red;
+
+        var next = TurnLifecycle.Apply(state, Side.Red).State;
+
+        Assert.All(next.EffectInstances, effect =>
+        {
+            Assert.Equal(2, effect.RemainingDuration);
+            Assert.Equal(EffectStateValue.Active, effect.State);
+            Assert.Equal(Side.Black, effect.PositionControllers[new BoardPoint(4, 0)]);
+        });
+        Assert.Equal(Side.Red, next.EffectInstances[0].PendingController);
+        Assert.All(state.EffectInstances, effect => Assert.Equal(3, effect.RemainingDuration));
+    }
+
     #region Cooldown decrement
 
     [Fact]
@@ -402,7 +424,7 @@ public sealed class TurnLifecycleTests
     public void Apply_emits_ExpiredEffects_event()
     {
         var state = EmptyState();
-        var effect = MakeEffect(state, Side.Red, EffectStateValue.Active, remainingDuration: 1, code: "van_coc_tran_giang");
+        var effect = MakeEffect(state, Side.Red, EffectStateValue.Active, remainingDuration: 1, code: "test.area_a");
 
         var result = TurnLifecycle.Apply(state, Side.Red);
 
@@ -410,7 +432,7 @@ public sealed class TurnLifecycleTests
         Assert.Equal(effect.EffectId, result.ExpiredEffects[0].EffectId);
         Assert.Equal(effect.SkillId, result.ExpiredEffects[0].SkillId);
         Assert.Equal(Side.Red, result.ExpiredEffects[0].Creator);
-        Assert.Equal("van_coc_tran_giang", result.ExpiredEffects[0].Code);
+        Assert.Equal("test.area_a", result.ExpiredEffects[0].Code);
     }
 
     [Fact]
@@ -700,39 +722,9 @@ public sealed class TurnLifecycleTests
         Assert.Empty(state.Obstacles);
     }
 
-    [Fact]
-    public void ExecuteActorAsync_pattern_pending_steal_finalizes_at_creator_turn()
-    {
-        // Pattern: pending steal finalizes at Creator's turn
-        var state = EmptyState();
-        state.TurnIndex = 1;
-        // Create an effect with PendingController set (simulating Phản Kỳ use)
-        var effect = MakeEffect(state, Side.Red, EffectStateValue.Active, remainingDuration: 2);
-        effect.PendingController = Side.Black;
-
-        // Black's turn (after Red used Phản Kỳ)
-        if (!TurnLifecycle.IsTurnProcessed(state, Side.Red, state.TurnIndex))
-        {
-            var lifecycle = TurnLifecycle.Apply(state, Side.Red);
-            state = lifecycle.State;
-            TurnLifecycle.MarkTurnProcessed(state, Side.Red, state.TurnIndex);
-
-            // Pending steal should be finalized
-            Assert.Single(lifecycle.FinalizedSteals);
-            Assert.Equal(Side.Black, lifecycle.FinalizedSteals[0].NewController);
-            // PositionController should be updated
-            Assert.Equal(Side.Black, state.EffectInstances[0].PositionControllers[new BoardPoint(4, 0)]);
-            Assert.False(state.EffectInstances[0].PendingController.HasValue);
-        }
-    }
-
     #endregion
 
     #region Phase 3.2 — TimeoutAsync lifecycle integration tests
-
-    // These tests verify the TimeoutAsync lifecycle integration pattern.
-    // When timeout advances the game to the next player's turn, TurnLifecycle
-    // must execute exactly once for the new authoritative player.
 
     [Fact]
     public void TimeoutAsync_pattern_runs_lifecycle_for_new_side()
@@ -1124,259 +1116,6 @@ public sealed class TurnLifecycleTests
 
         Assert.Equal("black_win", state.Result);
         Assert.Equal("timeout_in_check", state.EndReason);
-    }
-
-    #endregion
-
-    #region Phase 3.3 — Creator Cancellation (exactly-once verified)
-
-    // These tests verify the Creator Cancellation behavior with the refactored architecture.
-    // The refactored Apply() executes core lifecycle (Steps 1-4) exactly once,
-    // then adds Step 5 (Creator Cancellation) if resolveCreatorCancellation is true.
-    // This ensures NO double mutation of cooldowns, effects, or stakes.
-
-    [Fact]
-    public void Single_Apply_with_resolveCreatorCancellation_handles_cancellation()
-    {
-        // Pattern: Single Apply() call with resolveCreatorCancellation: true
-        // handles all 5 steps without double mutation
-        var state = EmptyState();
-        state.TurnIndex = 1;
-        state.SideToMove = Side.Black;
-
-        // Black's effect is stolen by Red (PositionControllers set to Red)
-        MakeEffect(state, Side.Black, EffectStateValue.Active, remainingDuration: 5);
-        state.EffectInstances[0].PositionControllers[new BoardPoint(4, 0)] = Side.Red;
-
-        // Single Apply() call handles all steps
-        if (!TurnLifecycle.IsTurnProcessed(state, Side.Black, state.TurnIndex))
-        {
-            var lifecycle = TurnLifecycle.Apply(state, Side.Black, resolveCreatorCancellation: true);
-            state = lifecycle.State;
-            TurnLifecycle.MarkTurnProcessed(state, Side.Black, state.TurnIndex);
-
-            // Cancellation should have removed the effect
-            Assert.Single(lifecycle.RemovedEffects);
-            Assert.Equal(EffectStateValue.Ended, state.EffectInstances[0].State);
-        }
-    }
-
-    [Fact]
-    public void Apply_with_resolveCreatorCancellation_decrements_cooldown_once()
-    {
-        // Critical test: With resolveCreatorCancellation: true, cooldown decrements EXACTLY ONCE
-        var state = EmptyState();
-        state.TurnIndex = 1;
-        state.SideToMove = Side.Black;
-        AddSkill(state, Side.Black, slot: 1, cooldownRemaining: 3);
-
-        if (!TurnLifecycle.IsTurnProcessed(state, Side.Black, state.TurnIndex))
-        {
-            var lifecycle = TurnLifecycle.Apply(state, Side.Black, resolveCreatorCancellation: true);
-            state = lifecycle.State;
-            TurnLifecycle.MarkTurnProcessed(state, Side.Black, state.TurnIndex);
-
-            // Cooldown decremented exactly once: 3 -> 2
-            Assert.Equal(2, state.SkillStates[Side.Black][0].CooldownRemaining);
-            Assert.Single(lifecycle.DecrementedCooldowns);
-            Assert.Equal(2, lifecycle.DecrementedCooldowns[0].NewCooldown);
-        }
-    }
-
-    [Fact]
-    public void Apply_with_resolveCreatorCancellation_decrements_effect_duration_once()
-    {
-        // Critical test: With resolveCreatorCancellation: true, effect duration decrements EXACTLY ONCE
-        var state = EmptyState();
-        state.TurnIndex = 1;
-        state.SideToMove = Side.Black;
-
-        MakeEffect(state, Side.Black, EffectStateValue.Active, remainingDuration: 3);
-
-        if (!TurnLifecycle.IsTurnProcessed(state, Side.Black, state.TurnIndex))
-        {
-            var lifecycle = TurnLifecycle.Apply(state, Side.Black, resolveCreatorCancellation: true);
-            state = lifecycle.State;
-            TurnLifecycle.MarkTurnProcessed(state, Side.Black, state.TurnIndex);
-
-            // Effect duration decremented exactly once: 3 -> 2
-            Assert.Equal(2, state.EffectInstances[0].RemainingDuration);
-            Assert.Equal(EffectStateValue.Active, state.EffectInstances[0].State);
-            Assert.Empty(lifecycle.ExpiredEffects); // Not expired yet
-        }
-    }
-
-    [Fact]
-    public void Apply_with_resolveCreatorCancellation_decrements_stake_lifetime_once()
-    {
-        // Critical test: With resolveCreatorCancellation: true, stake lifetime decrements EXACTLY ONCE
-        var state = EmptyState();
-        state.TurnIndex = 1;
-        state.SideToMove = Side.Black;
-        AddStake(state, Side.Black, remainingLifetime: 3);
-
-        if (!TurnLifecycle.IsTurnProcessed(state, Side.Black, state.TurnIndex))
-        {
-            var lifecycle = TurnLifecycle.Apply(state, Side.Black, resolveCreatorCancellation: true);
-            state = lifecycle.State;
-            TurnLifecycle.MarkTurnProcessed(state, Side.Black, state.TurnIndex);
-
-            // Stake lifetime decremented exactly once: 3 -> 2
-            Assert.Single(state.Obstacles);
-            Assert.Equal(2, state.Obstacles[0].RemainingLifetime);
-            Assert.Empty(lifecycle.RemovedStakes); // Not removed yet
-        }
-    }
-
-    [Fact]
-    public void Apply_with_resolveCreatorCancellation_finalizes_pending_steal_once()
-    {
-        // Critical test: Pending steal finalizes EXACTLY ONCE
-        var state = EmptyState();
-        state.TurnIndex = 1;
-        state.SideToMove = Side.Black;
-
-        MakeEffect(state, Side.Black, EffectStateValue.Active, remainingDuration: 5);
-        state.EffectInstances[0].PendingController = Side.Red;
-
-        if (!TurnLifecycle.IsTurnProcessed(state, Side.Black, state.TurnIndex))
-        {
-            var lifecycle = TurnLifecycle.Apply(state, Side.Black, resolveCreatorCancellation: true);
-            state = lifecycle.State;
-            TurnLifecycle.MarkTurnProcessed(state, Side.Black, state.TurnIndex);
-
-            // Pending steal finalized exactly once
-            Assert.Single(lifecycle.FinalizedSteals);
-            Assert.Null(state.EffectInstances[0].PendingController);
-            Assert.Equal(Side.Red, state.EffectInstances[0].PositionControllers[new BoardPoint(4, 0)]);
-        }
-    }
-
-    [Fact]
-    public void Apply_resolveCreatorCancellation_false_does_not_cancel()
-    {
-        // When resolveCreatorCancellation is false, no cancellation occurs
-        var state = EmptyState();
-        state.TurnIndex = 1;
-        state.SideToMove = Side.Black;
-
-        MakeEffect(state, Side.Black, EffectStateValue.Active, remainingDuration: 5);
-        state.EffectInstances[0].PositionControllers[new BoardPoint(4, 0)] = Side.Red;
-
-        if (!TurnLifecycle.IsTurnProcessed(state, Side.Black, state.TurnIndex))
-        {
-            var lifecycle = TurnLifecycle.Apply(state, Side.Black, resolveCreatorCancellation: false);
-            state = lifecycle.State;
-            TurnLifecycle.MarkTurnProcessed(state, Side.Black, state.TurnIndex);
-
-            // Effect remains Active (not cancelled)
-            Assert.Equal(EffectStateValue.Active, state.EffectInstances[0].State);
-            Assert.Empty(lifecycle.RemovedEffects);
-        }
-    }
-
-    [Fact]
-    public void Apply_resolveCreatorCancellation_true_cancels_stolen_effect()
-    {
-        // When resolveCreatorCancellation is true, stolen effects are cancelled
-        var state = EmptyState();
-        state.TurnIndex = 1;
-        state.SideToMove = Side.Black;
-
-        MakeEffect(state, Side.Black, EffectStateValue.Active, remainingDuration: 5);
-        state.EffectInstances[0].PositionControllers[new BoardPoint(4, 0)] = Side.Red;
-
-        if (!TurnLifecycle.IsTurnProcessed(state, Side.Black, state.TurnIndex))
-        {
-            var lifecycle = TurnLifecycle.Apply(state, Side.Black, resolveCreatorCancellation: true);
-            state = lifecycle.State;
-            TurnLifecycle.MarkTurnProcessed(state, Side.Black, state.TurnIndex);
-
-            // Effect is cancelled (Ended)
-            Assert.Equal(EffectStateValue.Ended, state.EffectInstances[0].State);
-            Assert.Single(lifecycle.RemovedEffects);
-        }
-    }
-
-    [Fact]
-    public void Apply_with_resolveCreatorCancellation_preserves_invariants()
-    {
-        // All invariants preserved with the refactored single-Apply architecture
-        var state = EmptyState();
-        state.TurnIndex = 1;
-        state.SideToMove = Side.Black;
-
-        var originalEffectId = Guid.NewGuid();
-        MakeEffect(state, Side.Black, EffectStateValue.Active, remainingDuration: 5, effectId: originalEffectId, creationOrder: 42);
-        state.EffectInstances[0].PositionControllers[new BoardPoint(4, 0)] = Side.Red;
-
-        if (!TurnLifecycle.IsTurnProcessed(state, Side.Black, state.TurnIndex))
-        {
-            var lifecycle = TurnLifecycle.Apply(state, Side.Black, resolveCreatorCancellation: true);
-            state = lifecycle.State;
-            TurnLifecycle.MarkTurnProcessed(state, Side.Black, state.TurnIndex);
-
-            // All invariants preserved
-            Assert.Equal(originalEffectId, state.EffectInstances[0].EffectId);
-            Assert.Equal(42, state.EffectInstances[0].CreationOrder);
-            Assert.Equal(Side.Black, state.EffectInstances[0].Creator);
-            Assert.Equal(5, state.EffectInstances[0].Duration); // Duration unchanged
-        }
-    }
-
-    [Fact]
-    public void Apply_only_affects_stolen_effects_for_cancellation()
-    {
-        // Cancellation only affects stolen effects, not own effects
-        var state = EmptyState();
-        state.TurnIndex = 1;
-        state.SideToMove = Side.Black;
-
-        // Black has two effects: one stolen by Red, one owned
-        MakeEffect(state, Side.Black, EffectStateValue.Active, remainingDuration: 5);
-        var stolenEffect = state.EffectInstances[0];
-        stolenEffect.PositionControllers[new BoardPoint(4, 0)] = Side.Red;
-
-        // Add an un-stolen Black effect
-        MakeEffect(state, Side.Black, EffectStateValue.Active, remainingDuration: 3);
-        state.EffectInstances[1].PositionControllers[new BoardPoint(5, 0)] = Side.Black;
-
-        if (!TurnLifecycle.IsTurnProcessed(state, Side.Black, state.TurnIndex))
-        {
-            var lifecycle = TurnLifecycle.Apply(state, Side.Black, resolveCreatorCancellation: true);
-            state = lifecycle.State;
-            TurnLifecycle.MarkTurnProcessed(state, Side.Black, state.TurnIndex);
-
-            // Only the stolen effect is cancelled
-            Assert.Single(lifecycle.RemovedEffects);
-            Assert.Equal(stolenEffect.EffectId, lifecycle.RemovedEffects[0].EffectId);
-            // Own effect still Active
-            Assert.Equal(EffectStateValue.Active, state.EffectInstances[1].State);
-        }
-    }
-
-    [Fact]
-    public void Non_creator_cannot_cancel()
-    {
-        // Non-Creator (Red) cannot cancel Black's stolen effect
-        var state = EmptyState();
-        state.TurnIndex = 1;
-        state.SideToMove = Side.Red;
-
-        // Black's effect is stolen by Red
-        MakeEffect(state, Side.Black, EffectStateValue.Active, remainingDuration: 5);
-        state.EffectInstances[0].PositionControllers[new BoardPoint(4, 0)] = Side.Red;
-
-        if (!TurnLifecycle.IsTurnProcessed(state, Side.Red, state.TurnIndex))
-        {
-            var lifecycle = TurnLifecycle.Apply(state, Side.Red, resolveCreatorCancellation: true);
-            state = lifecycle.State;
-            TurnLifecycle.MarkTurnProcessed(state, Side.Red, state.TurnIndex);
-
-            // Red cannot cancel Black's effect - it remains Active
-            Assert.Equal(EffectStateValue.Active, state.EffectInstances[0].State);
-            Assert.Empty(lifecycle.RemovedEffects);
-        }
     }
 
     #endregion

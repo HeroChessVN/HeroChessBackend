@@ -8,170 +8,20 @@ public sealed class XiangqiRulesEngine
 {
     private static readonly (int dx, int dy)[] Orthogonal = { (1, 0), (-1, 0), (0, 1), (0, -1) };
     private static readonly (int dx, int dy)[] Diagonal = { (1, 1), (1, -1), (-1, 1), (-1, -1) };
-    private static readonly int[] RiverColumns = { 4, 5, 6 };
     private readonly MovementHandlerRegistry _handlers;
 
     // XiangqiRulesEngine: Nhận registry tùy biến hoặc dùng registry mặc định.
     public XiangqiRulesEngine(MovementHandlerRegistry? handlers = null) => _handlers = handlers ?? new();
 
-    // ============================================================
-    // Phase 3.5: Effect-aware movement validation
-    // ============================================================
-    // River boundary: Red home side y <= 4, Black home side y >= 5.
-    // A river crossing occurs when from and to straddle this boundary.
-    // Red crosses INTO y >= 5; Black crosses INTO y <= 4.
-    //
-    // River-blocking effects (Vạn Cọc, Binh Lâm):
-    // - Only Active effects block.
-    // - Only the OPPONENT's crossing is blocked.
-    // - The EFFECT OWNER (creator) can cross freely through their own effect.
-    // - Moving within the same side (not crossing) is NEVER blocked.
-    //
-    // Terrain effects with PositionControllers:
-    // - A piece may only occupy a position controlled by an effect if the
-    //   PositionControllers[position] == piece.Side (or no effect covers it).
-    // - PendingController is NOT authoritative — use PositionControllers only.
-
-    /// <summary>
-    /// Returns true when moving from → to crosses the river boundary.
-    /// Red crosses into y >= 5; Black crosses into y <= 4.
-    /// Returns false when moving entirely within one side of the river.
-    /// </summary>
-    private static bool IsRiverCrossing(BoardPoint from, BoardPoint to)
-    {
-        // Red: home side y <= 4; crosses into y >= 5
-        if (from.Y <= 4 && to.Y >= 5) return true;
-        // Black: home side y >= 5; crosses into y <= 4
-        if (from.Y >= 5 && to.Y <= 4) return true;
-        return false;
-    }
-
-    /// <summary>
-    /// Returns true when the given destination column is a river-crossing column (4, 5, 6).
-    /// </summary>
-    private static bool IsRiverColumn(int columnX) =>
-        columnX == 4 || columnX == 5 || columnX == 6;
-
-    /// <summary>
-    /// Checks whether a river-crossing move is blocked by an Active river-blocking effect
-    /// created by the opponent of the given piece.
-    ///
-    /// Blocking rules:
-    /// - Only Active effects block (Disabled/Ended do not).
-    /// - Moving within the same side (not crossing) is NEVER blocked by river effects.
-    /// - Physical stake obstacles are handled separately by RulesGeometry.IsBlocked().
-    ///
-    /// Ownership resolution for river-blocking effects:
-    /// - For "terrain" kind effects (e.g., Binh Lâm, stolen terrain via Phản Kỳ):
-    ///   Check PositionControllers for the crossing column. The controller controls the column.
-    ///   (Phản Kỳ transfer updates PositionControllers.)
-    /// - For "river_blocking" kind effects (e.g., Vạn Cọc): Creator controls the column.
-    ///
-    /// River-crossing column detection:
-    /// - For straight-line moves (Rook, Cannon — dx=0 or dy=0):
-    ///   Scan every column along the path. The first affected column blocks.
-    ///   This correctly handles vertical moves where the crossing column != destination.
-    ///   e.g., Rook from (4,3) to (4,6): crosses at column 4 (intermediate position).
-    /// - For jump moves (Horse, Soldier, Advisor):
-    ///   Check the DESTINATION position's column (and for Horse, the intermediate leg).
-    /// </summary>
-    private static bool IsRiverCrossingBlockedByEffect(GameState state, PieceState piece, BoardPoint from, BoardPoint to)
-    {
-        if (!IsRiverCrossing(from, to)) return false;
-
-        // For straight-line moves (rook, cannon — same column or same row):
-        // scan every column/row along the path to find the first crossing column.
-        // For jump moves (horse, soldier): check destination (and intermediate for horse).
-        bool isStraightLine = from.X == to.X || from.Y == to.Y;
-
-        IEnumerable<int> columnsToCheck;
-        if (isStraightLine && from.X == to.X)
-        {
-            // Vertical straight-line: the crossing column is the source column (where the piece stands).
-            columnsToCheck = new[] { from.X };
-        }
-        else if (isStraightLine && from.Y == to.Y)
-        {
-            // Horizontal straight-line: the crossing column is the destination column
-            // (the piece enters this column at the final step of the move).
-            columnsToCheck = new[] { to.X };
-        }
-        else
-        {
-            // Jump move (horse, soldier, advisor, elephant): check destination column.
-            columnsToCheck = new[] { to.X };
-        }
-
-        foreach (var crossingColumn in columnsToCheck)
-        {
-            if (!IsRiverColumn(crossingColumn)) continue;
-
-            foreach (var effect in state.EffectInstances)
-            {
-                if (effect.State != EffectStateValue.Active) continue;
-
-                // Is this a river-blocking skill?
-                if (!string.Equals(effect.Code, SkillKeys.VanCocTranGiang, StringComparison.Ordinal) &&
-                    !string.Equals(effect.Code, SkillKeys.BinhLamThuyHien, StringComparison.Ordinal))
-                    continue;
-
-                // Does this effect cover the crossing column?
-                var isInEffect = effect.TargetPositions.Any(p => p.X == crossingColumn);
-                if (!isInEffect) continue;
-
-                // Determine whether this piece can cross.
-                // For "terrain" kind: use PositionControllers for the crossing column.
-                // For "river_blocking" kind: only the creator can cross.
-                bool canCross;
-                Side? controllerInColumn = null;
-                if (string.Equals(effect.PayloadString("kind"), "terrain", StringComparison.Ordinal))
-                {
-                    foreach (var kvp in effect.PositionControllers)
-                    {
-                        if (kvp.Key.X == crossingColumn)
-                        { controllerInColumn = kvp.Value; break; }
-                    }
-                    canCross = controllerInColumn.HasValue
-                        ? piece.Side == controllerInColumn.Value
-                        : piece.Side == effect.Creator;
-                }
-                else
-                {
-                    canCross = piece.Side == effect.Creator;
-                }
-
-                if (!canCross) return true; // Blocked by this effect.
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Checks whether a destination is controlled by an Active terrain effect that does
-    /// not belong to the moving piece's side.
-    ///
-    /// A piece may only occupy a position covered by a terrain effect if:
-    /// - PositionControllers[position] == piece.Side, OR
-    /// - No Active effect covers that position.
-    ///
-    /// NOTE: This only applies to "terrain" kind effects (e.g., Binh Lâm).
-    /// "river_blocking" kind effects (e.g., Vạn Cọc) are handled separately by
-    /// IsRiverCrossingBlockedByEffect — they do NOT restrict same-side movement
-    /// via PositionControllers. Vạn Cọc's PositionControllers are for cannon-screen
-    /// purposes only.
-    ///
-    /// PendingController is NOT authoritative — use PositionControllers only.
-    /// </summary>
+    // Active area effects use the controller recorded for each destination.
     private static bool IsBlockedByTerrainEffect(GameState state, PieceState piece, BoardPoint destination)
     {
         // Short-circuit: if no Active effect covers this position, it's always free.
         // Only "terrain" kind effects restrict movement via PositionControllers.
-        // "river_blocking" effects (Vạn Cọc) are handled by IsRiverCrossingBlockedByEffect.
         IEnumerable<EffectInstance> activeEffectsAtPos = state.EffectInstances
             .Where(e => e.State == EffectStateValue.Active && e.TargetPositions.Contains(destination));
 
-        // Filter to only "terrain" kind effects (skip river_blocking)
+        // Filter to area effects that control board positions.
         var terrainEffects = new List<EffectInstance>();
         foreach (var e in activeEffectsAtPos)
         {
@@ -229,7 +79,7 @@ public sealed class XiangqiRulesEngine
     {
         var piece = state.Pieces.FirstOrDefault(p => p.PieceId == pieceId && p.Side == state.SideToMove && IsAlive(p) &&
             IsQuangTrung(p));
-        if (state.Result is not null || piece is null || IsRooted(piece) ||
+        if (state.Result is not null || piece is null || piece.Position is not { } from || IsRooted(piece) ||
             piece.TraitState.GetValueOrDefault(SkillKeys.QuangTrungCooldownKey) != 1 ||
             piece.TraitState.GetValueOrDefault(SkillKeys.QuangTrungCooldownRemainingKey) is > 0 ||
             !_handlers.TryGet(SkillKeys.QuangTrungSpecialMove, out var handler)) return Array.Empty<LegalMove>();
@@ -240,12 +90,12 @@ public sealed class XiangqiRulesEngine
             if (target?.Side == piece.Side || target?.Class == PieceClass.General ||
                 target?.Effects.Any(e => e.Code == SkillKeys.ShieldEffect && e.RemainingTurns > 0) == true ||
                 state.Obstacles.Any(o => o.Position == to && RulesGeometry.IsBlockingObstacle(o)) ||
-                IsBlockedByActiveEffect(state, piece, piece.Position!.Value, to, attacksOnly: false)) continue;
+                IsBlockedByTerrainEffect(state, piece, to)) continue;
             var candidate = MoveUnchecked(state, pieceId, to, runHandler: false);
             if (IsSafeAfterPublicExpiry(candidate, piece.Side))
             {
                 var intercepted = FindPublicStake(state, piece, to) is not null;
-                result.Add(new LegalMove(pieceId, piece.Position.Value, to,
+                result.Add(new LegalMove(pieceId, from, to,
                     intercepted ? null : target?.PieceId, intercepted));
             }
         }
@@ -370,7 +220,7 @@ public sealed class XiangqiRulesEngine
         if (!expires) return true;
         var preview = state.Clone();
         preview.TurnIndex = turn;
-        return !IsInCheck(TurnLifecycle.Apply(preview, Opposite(actor), resolveCreatorCancellation: true).State, actor);
+        return !IsInCheck(TurnLifecycle.Apply(preview, Opposite(actor)).State, actor);
     }
 
     // IsInCheck: Xét Tướng thiếu, lộ mặt hai Tướng và các quân địch đang khống chế ô Tướng.
@@ -392,7 +242,7 @@ public sealed class XiangqiRulesEngine
                  x.TraitState.GetValueOrDefault(SkillKeys.QuangTrungCooldownRemainingKey) is not > 0 &&
                  _handlers.TryGet(SkillKeys.QuangTrungSpecialMove, out var special) &&
                  special.GenerateDestinations(state, x).Contains(generalPosition) &&
-                 !IsBlockedByActiveEffect(state, x, x.Position!.Value, generalPosition, attacksOnly: true))) &&
+                 !IsBlockedByTerrainEffect(state, x, generalPosition))) &&
                 FindPublicStake(state, x, generalPosition) is null);
     }
 
@@ -409,7 +259,7 @@ public sealed class XiangqiRulesEngine
             if (_handlers.TryGet(effectiveKey, out var custom))
             {
                 foreach (var point in custom.GenerateDestinations(state, piece))
-                    if (!IsBlockedByActiveEffect(state, piece, from, point, attacksOnly))
+                    if (!IsBlockedByTerrainEffect(state, piece, point))
                         yield return point;
             }
             yield break;
@@ -421,7 +271,7 @@ public sealed class XiangqiRulesEngine
                 foreach (var (dx, dy) in Orthogonal)
                 {
                     var to = new BoardPoint(from.X + dx, from.Y + dy);
-                    if (InPalace(piece.Side, to) && !IsBlockedByActiveEffect(state, piece, from, to, attacksOnly))
+                    if (InPalace(piece.Side, to) && !IsBlockedByTerrainEffect(state, piece, to))
                         yield return to;
                 }
                 break;
@@ -429,7 +279,7 @@ public sealed class XiangqiRulesEngine
                 foreach (var (dx, dy) in Diagonal)
                 {
                     var to = new BoardPoint(from.X + dx, from.Y + dy);
-                    if (InPalace(piece.Side, to) && !IsBlockedByActiveEffect(state, piece, from, to, attacksOnly))
+                    if (InPalace(piece.Side, to) && !IsBlockedByTerrainEffect(state, piece, to))
                         yield return to;
                 }
                 break;
@@ -439,18 +289,18 @@ public sealed class XiangqiRulesEngine
                     var eye = new BoardPoint(from.X + dx, from.Y + dy);
                     var to = new BoardPoint(from.X + 2 * dx, from.Y + 2 * dy);
                     if (to.IsOnBoard && RulesGeometry.IsHomeSide(piece.Side, to.Y) && !RulesGeometry.IsBlocked(state, eye)
-                        && !IsBlockedByActiveEffect(state, piece, from, to, attacksOnly))
+                        && !IsBlockedByTerrainEffect(state, piece, to))
                         yield return to;
                 }
                 break;
             case PieceClass.Rook:
                 foreach (var point in RayMoves(state, piece, cannon: false))
-                    if (!IsBlockedByActiveEffect(state, piece, from, point, attacksOnly))
+                    if (!IsBlockedByTerrainEffect(state, piece, point))
                         yield return point;
                 break;
             case PieceClass.Cannon:
                 foreach (var point in RayMoves(state, piece, cannon: true))
-                    if (!IsBlockedByActiveEffect(state, piece, from, point, attacksOnly))
+                    if (!IsBlockedByTerrainEffect(state, piece, point))
                         yield return point;
                 break;
             case PieceClass.Horse:
@@ -461,14 +311,14 @@ public sealed class XiangqiRulesEngine
                         : new BoardPoint(from.X, from.Y + Math.Sign(dy));
                     var to = new BoardPoint(from.X + dx, from.Y + dy);
                     if (to.IsOnBoard && !RulesGeometry.IsBlocked(state, leg)
-                        && !IsBlockedByActiveEffect(state, piece, from, to, attacksOnly))
+                        && !IsBlockedByTerrainEffect(state, piece, to))
                         yield return to;
                 }
                 break;
             case PieceClass.Soldier:
                 var direction = piece.Side == Side.Red ? 1 : -1;
                 var forward = new BoardPoint(from.X, from.Y + direction);
-                if (forward.IsOnBoard && !IsBlockedByActiveEffect(state, piece, from, forward, attacksOnly))
+                if (forward.IsOnBoard && !IsBlockedByTerrainEffect(state, piece, forward))
                     yield return forward;
                 var crossed = piece.Side == Side.Red ? from.Y >= 5 : from.Y <= 4;
                 if (piece.Effects.Any(e => e.Code == FactionSkillHandler.Rally && e.RemainingTurns > 0))
@@ -479,8 +329,8 @@ public sealed class XiangqiRulesEngine
                         var middle = new BoardPoint(from.X + dx, from.Y + dy);
                         var end = new BoardPoint(from.X + 2 * dx, from.Y + 2 * dy);
                         if (end.IsOnBoard && PieceAt(state, middle) is null && !state.Obstacles.Any(o => o.Position == middle) &&
-                            !IsBlockedByActiveEffect(state, piece, from, middle, attacksOnly) &&
-                            !IsBlockedByActiveEffect(state, piece, from, end, attacksOnly)) yield return end;
+                            !IsBlockedByTerrainEffect(state, piece, middle) &&
+                            !IsBlockedByTerrainEffect(state, piece, end)) yield return end;
                     }
                 }
                 if (crossed)
@@ -488,50 +338,18 @@ public sealed class XiangqiRulesEngine
                     if (from.X > 0)
                     {
                         var left = new BoardPoint(from.X - 1, from.Y);
-                        if (!IsBlockedByActiveEffect(state, piece, from, left, attacksOnly))
+                        if (!IsBlockedByTerrainEffect(state, piece, left))
                             yield return left;
                     }
                     if (from.X < 8)
                     {
                         var right = new BoardPoint(from.X + 1, from.Y);
-                        if (!IsBlockedByActiveEffect(state, piece, from, right, attacksOnly))
+                        if (!IsBlockedByTerrainEffect(state, piece, right))
                             yield return right;
                     }
                 }
                 break;
         }
-    }
-
-    /// <summary>
-    /// Phase 3.5: Unified effect-aware destination filter.
-    ///
-    /// Checks all active EffectInstances for restrictions on the given move.
-    /// Returns true if the destination is BLOCKED by an active effect.
-    /// Returns false if the destination is LEGAL (no active effect blocks it).
-    ///
-    /// Checks in order:
-    /// 1. River-crossing block (Vạn Cọc / Binh Lâm): opponent crossing river through an affected column.
-    /// 2. Terrain control block (Phản Kỳ): destination controlled by opponent via PositionControllers.
-    ///
-    /// Does NOT check:
-    /// - Physical stake Obstacles (handled by RulesGeometry.IsBlocked / RayMoves)
-    /// - Disabled or Ended effects (only Active effects block)
-    /// - Effect duration (handled by TurnLifecycle — enforcement is by Effect.State)
-    /// </summary>
-    private static bool IsBlockedByActiveEffect(GameState state, PieceState piece, BoardPoint from, BoardPoint to, bool attacksOnly)
-    {
-        // 1. River-crossing block: opponent crossing through Vạn Cọc / Binh Lâm columns.
-        // Only blocks when actually crossing the river (from != to side).
-        if (IsRiverCrossingBlockedByEffect(state, piece, from, to))
-            return true;
-
-        // 2. Terrain control: destination occupied by a terrain effect owned by opponent.
-        // This is checked regardless of river crossing — any destination covered by
-        // an Active terrain effect whose PositionControllers denies access.
-        if (IsBlockedByTerrainEffect(state, piece, to))
-            return true;
-
-        return false;
     }
 
     // RayMoves: Duyệt từng tia cho Xe/Pháo; Pháo cần một vật cản làm ngòi trước khi ăn.

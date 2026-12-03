@@ -13,6 +13,8 @@ dotnet test tests/HeroChess.IntegrationTests/HeroChess.IntegrationTests.csproj
 
 The API test project contains both pure policy/algorithm tests and API/database integration tests. Its project total is not an integration-only count. `BusinessPolicyUnitTests` covers Elo, rewards, the action-limit result and configurable faction eligibility without a database.
 
+`SupportedSkillRegistryTests` checks the application's actual registry: Thành, Rào, Khiên, Bạch Đằng Trận Pháp, Lam Sơn Quân Lược and Hịch Xuất Quân. Retired skill keys must be rejected without changing state or starting cooldown. Generic snapshot tests use synthetic `test.area` codes to verify serialization and lifecycle infrastructure; these are not catalog skills. Earlier design proposals are retained under `docs/archive/retired-command-skills/`.
+
 ### GitHub Actions CI
 
 `.github/workflows/backend-ci.yml` runs on pushes to `master`, pull requests targeting `master`, and manual **Actions → Backend CI → Run workflow** runs. It restores and builds the backend solution in Release, then runs both test projects above. The API/policy suite still runs if the Rules suite fails after a successful build; any failed test step makes the job fail.
@@ -36,7 +38,7 @@ For measured production-assembly coverage, use the installed Microsoft collector
 dotnet test tests/HeroChess.Rules.Tests/HeroChess.Rules.Tests.csproj --settings tests/coverage.runsettings --collect 'Code Coverage' --results-directory artifacts/coverage/rules
 ```
 
-Use the same settings for the API project with a disposable database. The filter includes Rules, API and Contracts assemblies and excludes test assemblies. Report each assembly's line and branch rates separately from test pass rates. Coverage of an individual skill handler is not whole-system coverage. Retired handler compatibility tests do not make those skills current product features.
+Use the same settings for the API project with a disposable database. The filter includes Rules, API and Contracts assemblies and excludes test assemblies. Report each assembly's line and branch rates separately from test pass rates. Coverage of an individual skill handler is not whole-system coverage.
 
 For a small repeatability check on the same disposable database:
 

@@ -1,5 +1,7 @@
 # Hero Chess — Phase 3 Implementation Plan (Corrected)
 
+> Archived design for retired command skills. This document is historical and does not describe the supported gameplay.
+
 > Phase 3 deliverable: **Analysis + Implementation Plan only.** No source code is modified
 > in this phase.
 

@@ -3,24 +3,11 @@
 namespace HeroChess.Rules.Skills;
 
 /// <summary>
-/// Canonical implementation key strings for the four Command Skills.
+/// Implementation and state keys for the supported skills.
 /// These values must match the team_skill.implementation_key values in the database.
 /// </summary>
 public static class SkillKeys
 {
-    // ---- Command Skills ----
-    /// <summary>Vạn Cọc Trấn Giang.</summary>
-    public const string VanCocTranGiang = "van_coc_tran_giang";
-
-    /// <summary>Phản Kỳ Đoạt Thế.</summary>
-    public const string PhanKyDoatThe = "phan_ky_doat_the";
-
-    /// <summary>Phá Trận Đoạt Phong.</summary>
-    public const string PhaTranDoatPhong = "pha_tran_doat_phong";
-
-    /// <summary>Binh Lâm Thủy Hiểm.</summary>
-    public const string BinhLamThuyHien = "binh_lam_thuy_hien";
-
     // ---- Hero Skills ----
     // Quang Trung cooldown-ready special movement.
     public const string QuangTrungSpecialMove = "quang_trung.special_move";
