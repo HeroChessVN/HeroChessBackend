@@ -11,6 +11,7 @@ public sealed partial class MatchmakingService
 {
     private const string RoomAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private const int RoomCodeLength = 8;
+    private static readonly TimeSpan RoomPresenceWindow = TimeSpan.FromSeconds(90);
     private readonly PartitionedRateLimiter<Guid> _roomJoins = PartitionedRateLimiter.Create<Guid, Guid>(playerId =>
         RateLimitPartition.GetFixedWindowLimiter(playerId, _ => new FixedWindowRateLimiterOptions
         {
@@ -127,6 +128,34 @@ public sealed partial class MatchmakingService
         if (updated == 0) throw RoomNotFound();
     }
 
+    public Task<int> CloseExpiredRoomsAsync(DateTimeOffset now, CancellationToken ct) => MutateRoomAsync(async db =>
+    {
+        // ponytail: Sweep open rooms in bounded batches. Index the expiry lookup if room volume grows.
+        // Lock both rows so a concurrent heartbeat or room start wins before expiry is evaluated.
+        var rooms = await db.CustomRooms.FromSqlInterpolated($"""
+            SELECT room.* FROM hero_chess.custom_room room
+            JOIN hero_chess.custom_room_member host ON host.room_id = room.id AND host.player_id = room.owner_id
+            WHERE room.closed_at IS NULL AND host.last_seen_at < {now - RoomPresenceWindow}
+              AND NOT EXISTS (SELECT 1 FROM hero_chess.game_match game
+                WHERE game.id = room.current_match_id AND game.status IN ('selecting', 'active'))
+            ORDER BY host.last_seen_at, room.id
+            LIMIT 32 FOR UPDATE OF room, host SKIP LOCKED
+            """).ToListAsync(ct);
+        var closed = new List<Guid>(rooms.Count);
+        foreach (var room in rooms)
+        {
+            if (await HasOpenMatchAsync(db, room, ct)) continue;
+            room.ClosedAt = now;
+            closed.Add(room.Id);
+        }
+        if (closed.Count != 0)
+        {
+            await db.CustomRoomMembers.Where(x => closed.Contains(x.RoomId)).ExecuteDeleteAsync(ct);
+            await db.SaveChangesAsync(ct);
+        }
+        return closed.Count;
+    }, ct);
+
     public Task LeaveRoomAsync(Guid playerId, Guid roomId, string? reason, CancellationToken ct) =>
         MutateRoomAsync(async db =>
         {
@@ -239,6 +268,6 @@ public sealed partial class MatchmakingService
         var playing = matchStatus is "selecting" or "active";
         var owner = room.Members.Single(x => x.PlayerId == room.OwnerId);
         return new(room.Id, room.Code, room.Members.Count, 2, playing ? matchStatus! : room.Members.Count == 2 ? "ready" : "waiting",
-            room.OwnerId == playerId, playing ? last : null, last, owner.LastSeenAt >= DateTimeOffset.UtcNow.AddSeconds(-90), members);
+            room.OwnerId == playerId, playing ? last : null, last, owner.LastSeenAt >= DateTimeOffset.UtcNow - RoomPresenceWindow, members);
     }
 }

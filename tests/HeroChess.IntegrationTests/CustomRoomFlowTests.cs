@@ -1,13 +1,52 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using HeroChess.Api.Data;
+using HeroChess.Api.Services;
 using HeroChess.Contracts;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace HeroChess.IntegrationTests;
 
 public sealed partial class MatchFlowTests
 {
+    [Fact]
+    public async Task Expired_room_releases_both_members_after_selection_and_respects_a_fresh_heartbeat()
+    {
+        const string rooms = "/api/v1/matchmaking/rooms";
+        var owner = await CreatePlayerWithLineup();
+        var guest = await CreatePlayerWithLineup();
+        var room = await Post<CustomRoomDto>(owner.Client, rooms, new { });
+        var path = $"{rooms}/{room.RoomId}";
+        await Post<CustomRoomDto>(guest.Client, rooms + "/join", new JoinCustomRoomRequest(room.Code));
+        var selection = await Post<CustomRoomDto>(owner.Client, path + "/start", new { });
+
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var matchmaking = scope.ServiceProvider.GetRequiredService<MatchmakingService>();
+        var host = db.CustomRoomMembers.Where(x => x.RoomId == room.RoomId && x.Seat == 1);
+        var now = DateTimeOffset.UtcNow;
+        await host.ExecuteUpdateAsync(set => set.SetProperty(x => x.LastSeenAt, now.AddSeconds(-91)));
+        await matchmaking.CloseExpiredRoomsAsync(now, CancellationToken.None);
+        Assert.Equal(selection.MatchId, (await guest.Client.GetFromJsonAsync<CustomRoomDto>(path, Json))!.MatchId);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.Client.PostAsync(path + "/presence", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await guest.Client.DeleteAsync($"/api/v1/matches/{selection.MatchId}/selection")).StatusCode);
+        await matchmaking.CloseExpiredRoomsAsync(now, CancellationToken.None);
+        Assert.True((await guest.Client.GetFromJsonAsync<CustomRoomDto>(path, Json))!.OwnerOnline);
+
+        await host.ExecuteUpdateAsync(set => set.SetProperty(x => x.LastSeenAt, now.AddSeconds(-91)));
+        await matchmaking.CloseExpiredRoomsAsync(now, CancellationToken.None);
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.Client.GetAsync(rooms + "/current")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await guest.Client.GetAsync(rooms + "/current")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.Client.PostAsJsonAsync(rooms + "/join", new JoinCustomRoomRequest(room.Code), Json)).StatusCode);
+        var ticket = await Post<MatchmakingTicketDto>(guest.Client, "/api/v1/matchmaking/tickets", new CreateMatchmakingTicketRequest("ranked"));
+        Assert.Equal("waiting", ticket.Status);
+        await guest.Client.DeleteAsync($"/api/v1/matchmaking/tickets/{ticket.TicketId}");
+    }
+
     [Fact]
     public async Task Custom_room_exposes_current_public_profiles_to_both_members()
     {

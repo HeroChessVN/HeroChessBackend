@@ -7,15 +7,24 @@ namespace HeroChess.Api.Services;
 
 // Committed database state is the durable source of pending work; a lost request/queue signal is recoverable.
 public sealed class MatchMaintenanceHostedService(IServiceScopeFactory scopes, TimeProvider clock,
-    IOptions<MatchRuntimeOptions> options, BotTurnScheduler bots, ILogger<MatchMaintenanceHostedService> logger) : BackgroundService
+    IOptions<MatchRuntimeOptions> options, BotTurnScheduler bots, MatchmakingService matchmaking,
+    ILogger<MatchMaintenanceHostedService> logger) : BackgroundService
 {
     // ExecuteAsync: Mỗi giây gọi sweep, tôn trọng shutdown token và log lỗi.
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1), clock);
+        var nextRoomSweep = clock.GetUtcNow();
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
-            try { await SweepAsync(stoppingToken); }
+            try
+            {
+                await SweepAsync(stoppingToken);
+                var now = clock.GetUtcNow();
+                if (now < nextRoomSweep) continue;
+                nextRoomSweep = now.AddSeconds(15);
+                await matchmaking.CloseExpiredRoomsAsync(now, stoppingToken);
+            }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception error) { logger.LogError(error, "Match maintenance sweep failed."); }
         }
