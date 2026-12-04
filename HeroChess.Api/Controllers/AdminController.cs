@@ -23,6 +23,11 @@ public sealed class AdminController(AdminService admin, ICurrentUser current) : 
     [Authorize(Policy = AccountPolicies.ShopWrite)]
     public Task<AdminPriceDto> BoardPrice(Guid id, UpdatePriceRequest request, CancellationToken ct) =>
         admin.UpdateBoardPriceAsync(current.UserId, id, request, ct);
+
+    [HttpPatch("piece-cosmetics/{id:guid}/price")]
+    [Authorize(Policy = AccountPolicies.ShopWrite)]
+    public Task<AdminPriceDto> PiecePrice(Guid id, UpdatePriceRequest request, CancellationToken ct) =>
+        admin.UpdatePiecePriceAsync(current.UserId, id, request, ct);
     // Audit: GET lịch sử thao tác admin theo cursor.
     [HttpGet("audit")]
     [Authorize(Policy = AccountPolicies.AuditRead)]

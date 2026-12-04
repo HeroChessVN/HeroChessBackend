@@ -8,6 +8,14 @@ namespace HeroChess.Api.Services;
 
 public sealed class AdminShopService(AppDbContext db, AdminAuditWriter audit, AdminCatalogService catalog)
 {
+    public async Task<IReadOnlyList<AdminShopCosmeticDto>> ListCosmeticsAsync(CancellationToken ct)
+    {
+        var boards = await db.BoardCosmetics.AsNoTracking().OrderBy(x => x.Code).ToListAsync(ct);
+        var pieces = await db.PieceCosmetics.AsNoTracking().OrderBy(x => x.Code).ToListAsync(ct);
+        return boards.Select(x => new AdminShopCosmeticDto(x.Id, "board", x.Code, x.Name, x.CoinPrice.ToString(), x.IsEnabled))
+            .Concat(pieces.Select(x => new AdminShopCosmeticDto(x.Id, "piece", x.Code, x.Name, x.CoinPrice.ToString(), x.IsEnabled))).ToArray();
+    }
+
     // ListAsync: Danh sách hero trong cửa hàng kèm cờ mua được và số lượt đã mua.
     public async Task<AdminShopHeroPageDto> ListAsync(string? query, bool? inShop, string? cursor, int limit, CancellationToken ct)
     {

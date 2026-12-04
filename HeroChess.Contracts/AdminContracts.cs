@@ -107,6 +107,8 @@ public sealed record AdminShopHeroDto(AdminHeroDto Hero, bool Purchasable, long 
 // AdminShopHeroPageDto: Trang danh sách cửa hàng.
 public sealed record AdminShopHeroPageDto(IReadOnlyList<AdminShopHeroDto> Items, string? NextCursor, int Total);
 
+public sealed record AdminShopCosmeticDto(Guid Id, string Kind, string Code, string Name, string CoinPrice, bool IsEnabled);
+
 // AdminShopUpdateRequest: Sửa giá và khả dụng trong cửa hàng.
 public sealed record AdminShopUpdateRequest(string? CoinPrice, bool? IsInShop, string? Reason);
 

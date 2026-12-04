@@ -17,12 +17,16 @@ public sealed class AdminService(AppDbContext db, TimeProvider clock)
         UpdatePrice(actorId, id, "cosmetic", request, ct);
     public Task<AdminPriceDto> UpdateBoardPriceAsync(Guid actorId, Guid id, UpdatePriceRequest request, CancellationToken ct) =>
         UpdatePrice(actorId, id, "board_cosmetic", request, ct);
+    public Task<AdminPriceDto> UpdatePiecePriceAsync(Guid actorId, Guid id, UpdatePriceRequest request, CancellationToken ct) =>
+        UpdatePrice(actorId, id, "piece_cosmetic", request, ct);
 
     // UpdatePrice: Parse coinPrice, lock nội dung, lưu giá trước/sau và lý do vào audit cùng transaction.
     private async Task<AdminPriceDto> UpdatePrice(Guid actorId, Guid id, string entityType, UpdatePriceRequest request, CancellationToken ct)
     {
         if (!long.TryParse(request.CoinPrice, NumberStyles.None, CultureInfo.InvariantCulture, out var price) || price < 0)
             throw new ApiException(400, "INVALID_COIN_PRICE", "coinPrice must be a non-negative integer string.");
+        var reason = entityType is "board_cosmetic" or "piece_cosmetic"
+            ? AdminValidation.RequireReason(request.Reason) : request.Reason?.Trim();
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         long before;
         if (entityType == "hero")
@@ -39,6 +43,14 @@ public sealed class AdminService(AppDbContext db, TimeProvider clock)
                 throw new ApiException(422, "DEFAULT_BOARD_FREE", "The default board is always free.");
             before = entity.CoinPrice; entity.CoinPrice = price;
         }
+        else if (entityType == "piece_cosmetic")
+        {
+            var entity = await db.PieceCosmetics.FromSqlInterpolated($"SELECT * FROM hero_chess.piece_cosmetic WHERE id={id} FOR UPDATE").SingleOrDefaultAsync(ct)
+                ?? throw new ApiException(404, "PIECE_NOT_FOUND", "The piece set was not found.");
+            if (entity.Code == PieceCosmeticService.DefaultCode && price != 0)
+                throw new ApiException(422, "DEFAULT_PIECE_FREE", "The default piece set is always free.");
+            before = entity.CoinPrice; entity.CoinPrice = price;
+        }
         else
         {
             var entity = await db.Cosmetics.FromSqlInterpolated($"SELECT * FROM hero_chess.cosmetic WHERE id={id} FOR UPDATE").SingleOrDefaultAsync(ct)
@@ -48,7 +60,7 @@ public sealed class AdminService(AppDbContext db, TimeProvider clock)
         var now = clock.GetUtcNow();
         db.AdminAuditLogs.Add(new AdminAuditLog { Id = Guid.NewGuid(), ActorUserId = actorId, Action = "price.update", EntityType = entityType,
             EntityId = id.ToString("D"), BeforeData = GameJson.Document(new { coinPrice = before.ToString() }),
-            AfterData = GameJson.Document(new { coinPrice = price.ToString() }), Reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim(), CreatedAt = now });
+            AfterData = GameJson.Document(new { coinPrice = price.ToString() }), Reason = string.IsNullOrWhiteSpace(reason) ? null : reason, CreatedAt = now });
         await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
         return new(id, entityType, price.ToString(), now);
     }

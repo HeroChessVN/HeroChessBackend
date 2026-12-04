@@ -12,6 +12,10 @@ namespace HeroChess.Api.Controllers;
 [Route("api/v1/admin/shop")]
 public sealed class AdminShopController(AdminShopService shop, ICurrentUser current) : ControllerBase
 {
+    [HttpGet("cosmetics")]
+    [Authorize(Policy = AccountPolicies.ShopRead)]
+    public Task<IReadOnlyList<AdminShopCosmeticDto>> Cosmetics(CancellationToken ct) => shop.ListCosmeticsAsync(ct);
+
     // Heroes: Danh sách hero trong cửa hàng kèm cờ mua được và số lượt đã mua.
     [HttpGet("heroes")]
     [Authorize(Policy = AccountPolicies.ShopRead)]
