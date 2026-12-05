@@ -52,6 +52,7 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
             db.Matches.Any(m => m.Id == p.MatchId && (m.Status == "selecting" || m.Status == "active")), cancellationToken);
         if (busy || _reservations.ContainsKey(playerId) || await db.CustomRoomMembers.AnyAsync(x => x.PlayerId == playerId, cancellationToken))
             throw new ApiException(409, "PLAYER_BUSY", PlayerBusyMessage);
+        await RequireValidLineupAsync(db, playerId, cancellationToken);
         var elo = await db.Ratings.AsNoTracking().Where(x => x.PlayerId == playerId).Select(x => x.Elo).SingleAsync(cancellationToken);
 
         Ticket ticket;
@@ -157,7 +158,8 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
             // Điểm cao hơn nghĩa là vừa cầm đỏ nhiều hơn. Người đó nhận đen; hòa thì người đã chờ vẫn là đỏ.
             if (waitingScore > joiningScore) { red = joining; black = waiting; }
         }
-        var match = await NewMatchAsync(db, joining is null ? "bot" : "ranked", ct);
+        var humans = black is null ? new[] { red.PlayerId } : new[] { red.PlayerId, black.PlayerId };
+        var match = await NewMatchAsync(db, joining is null ? "bot" : "ranked", ct, humans);
         var redElo = red.Elo;
         match.Participants.Add(new MatchParticipant { MatchId = match.Id, Side = "red", PlayerId = red.PlayerId, ParticipantType = "human", EloBefore = redElo });
         if (black is null)
@@ -172,9 +174,32 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
         return match.Id;
     }
 
-    // NewMatchAsync: Tạo selecting match với ruleset, nội dung và policy thưởng/Elo frozen; dùng chung cho ranked, bot và phòng riêng.
-    private async Task<GameMatch> NewMatchAsync(AppDbContext db, string mode, CancellationToken ct)
+    /// <summary>
+    /// Yêu cầu player có ít nhất một đội hình hợp lệ theo catalog/quyền sở hữu hiện tại trước khi giữ ticket hoặc tạo trận.
+    /// </summary>
+    private async Task RequireValidLineupAsync(AppDbContext db, Guid playerId, CancellationToken ct)
     {
+        var lineups = await db.Lineups.AsNoTracking().Include(x => x.Entries).Include(x => x.Skills)
+            .Where(x => x.PlayerId == playerId && db.Rulesets.Any(r => r.Id == x.RulesetId && r.IsActive))
+            .OrderByDescending(x => x.UpdatedAt).ThenBy(x => x.Id).ToListAsync(ct);
+        var validator = new LineupValidator(db, runtime);
+        // ponytail: Kiểm lần lượt và dừng ở đội hợp lệ đầu tiên; gom truy vấn catalog nếu đo tải thấy admission chậm.
+        foreach (var lineup in lineups)
+        {
+            var input = new SaveLineupRequest(lineup.Name, lineup.RulesetId,
+                lineup.Entries.Select(x => new LineupEntryInput(x.SlotNo, x.HeroId, x.CosmeticId)).ToArray(),
+                lineup.Skills.Select(x => new LineupSkillInput(x.SlotNo, x.TeamSkillId)).ToArray(), lineup.Revision);
+            if ((await validator.ValidateAsync(playerId, input, ct)).Errors.Count == 0) return;
+        }
+        throw new ApiException(422, "VALID_LINEUP_REQUIRED",
+            "Người chơi cần có ít nhất một đội hình hợp lệ trước khi tạo trận. Hãy tạo hoặc sửa đội hình rồi thử lại.",
+            new { playerId });
+    }
+
+    // NewMatchAsync: Kiểm lại đội hình của mọi người chơi rồi tạo selecting match với rule/policy frozen; dùng chung cho Ranked/Bot/Custom/rematch.
+    private async Task<GameMatch> NewMatchAsync(AppDbContext db, string mode, CancellationToken ct, IReadOnlyList<Guid> playerIds)
+    {
+        foreach (var playerId in playerIds) await RequireValidLineupAsync(db, playerId, ct);
         var ruleset = await db.Rulesets.AsNoTracking().SingleAsync(x => x.IsActive, ct);
         var contentVersion = await catalogVersions.ComputeAsync(db, ct, runtime.Value.HeroTraitsEnabled);
         return new GameMatch

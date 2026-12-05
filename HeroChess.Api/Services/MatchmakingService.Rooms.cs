@@ -232,7 +232,7 @@ public sealed partial class MatchmakingService
     // AddRoomMatchAsync: Tạo match custom và hai human participant từ thành viên phòng, liên kết currentMatchId để hai client cùng vào selection.
     private async Task<GameMatch> AddRoomMatchAsync(AppDbContext db, CustomRoom room, Guid guestId, CancellationToken ct)
     {
-        var match = await NewMatchAsync(db, "custom", ct);
+        var match = await NewMatchAsync(db, "custom", ct, [room.OwnerId, guestId]);
         match.Participants.Add(new MatchParticipant { MatchId = match.Id, Side = "red", PlayerId = room.OwnerId, ParticipantType = "human" });
         match.Participants.Add(new MatchParticipant { MatchId = match.Id, Side = "black", PlayerId = guestId, ParticipantType = "human" });
         db.Matches.Add(match);

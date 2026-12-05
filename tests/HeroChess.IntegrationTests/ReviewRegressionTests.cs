@@ -75,6 +75,11 @@ public sealed partial class MatchFlowTests
         Assert.Equal(HttpStatusCode.NotFound, (await outsider.Client.DeleteAsync($"/api/v1/matches/{id}/selection")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await red.Client.DeleteAsync($"/api/v1/matches/{id}/selection")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await red.Client.DeleteAsync($"/api/v1/matches/{id}/selection")).StatusCode);
+        // Hủy selection giải phóng trạng thái bận, nhưng phải tạo lại đội đã xóa trước khi được mở trận mới.
+        var redId = (await red.Client.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!.UserId;
+        await AssertLineupRequired(red.Client, "/api/v1/matchmaking/tickets", new CreateMatchmakingTicketRequest("bot"), redId);
+        red = (red.Client, await Post<LineupDto>(red.Client, "/api/v1/lineups",
+            new SaveLineupRequest(red.Lineup.Name, red.Lineup.RulesetId, red.Lineup.Entries, red.Lineup.Skills)));
         foreach (var player in new[] { red, black })
         {
             var ticket = await Post<MatchmakingTicketDto>(player.Client, "/api/v1/matchmaking/tickets", new CreateMatchmakingTicketRequest("bot"));

@@ -104,6 +104,22 @@ public sealed partial class MatchFlowTests
         var owner = await CreatePlayerWithLineup();
         var guest = await CreatePlayerWithLineup();
         var outsider = await CreatePlayerWithLineup();
+        var ownerId = (await owner.Client.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!.UserId;
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.Client.DeleteAsync(
+            $"/api/v1/lineups/{owner.Lineup.Id}?expectedRevision={owner.Lineup.Revision}")).StatusCode);
+        foreach (var mode in new[] { "ranked", "bot" })
+            await AssertLineupRequired(owner.Client, "/api/v1/matchmaking/tickets", new CreateMatchmakingTicketRequest(mode), ownerId);
+
+        // Người chờ ghép có thể xóa đội hình sau khi vào hàng; tạo trận phải kiểm lại cả hai bên.
+        var queued = await Post<MatchmakingTicketDto>(guest.Client, "/api/v1/matchmaking/tickets", new CreateMatchmakingTicketRequest("ranked"));
+        Assert.Equal(HttpStatusCode.NoContent, (await guest.Client.DeleteAsync(
+            $"/api/v1/lineups/{guest.Lineup.Id}?expectedRevision={guest.Lineup.Revision}")).StatusCode);
+        var guestId = (await guest.Client.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!.UserId;
+        await AssertLineupRequired(outsider.Client, "/api/v1/matchmaking/tickets", new CreateMatchmakingTicketRequest("ranked"), guestId);
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.Client.GetAsync($"/api/v1/matchmaking/tickets/{queued.TicketId}")).StatusCode);
+        guest = (guest.Client, await Post<LineupDto>(guest.Client, "/api/v1/lineups",
+            new SaveLineupRequest(guest.Lineup.Name, guest.Lineup.RulesetId, guest.Lineup.Entries, guest.Lineup.Skills)));
+
         Assert.Equal(HttpStatusCode.OK, (await owner.Client.GetAsync("/health/ready")).StatusCode);
         var room = await Post<CustomRoomDto>(owner.Client, rooms, new { });
         var path = $"{rooms}/{room.RoomId}";
@@ -122,6 +138,26 @@ public sealed partial class MatchFlowTests
         Assert.Equal(("ready", 2), (joined.Status, joined.MemberCount));
         Assert.Null(joined.MatchId);
         Assert.Equal(HttpStatusCode.Forbidden, (await winner.Client.PostAsync($"{path}/start", null)).StatusCode);
+        await AssertLineupRequired(owner.Client, $"{path}/start", new { }, ownerId);
+        Assert.Null((await owner.Client.GetFromJsonAsync<CustomRoomDto>(path, Json))!.MatchId);
+        var restored = await Post<LineupDto>(owner.Client, "/api/v1/lineups",
+            new SaveLineupRequest(owner.Lineup.Name, owner.Lineup.RulesetId, owner.Lineup.Entries, owner.Lineup.Skills));
+        owner = (owner.Client, restored);
+
+        var opponent = winner.Client == guest.Client ? guest : outsider;
+        var opponentId = (await opponent.Client.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!.UserId;
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.LineupEntries.Where(x => x.LineupId == opponent.Lineup.Id && x.SlotNo == 1).ExecuteDeleteAsync();
+            await db.Lineups.Where(x => x.Id == opponent.Lineup.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.UpdatedAt, DateTimeOffset.UtcNow.AddMinutes(1)));
+        }
+        await AssertLineupRequired(owner.Client, $"{path}/start", new { }, opponentId);
+        Assert.Null((await owner.Client.GetFromJsonAsync<CustomRoomDto>(path, Json))!.MatchId);
+        // Một đội hỏng mới hơn không được che mất đội hợp lệ khác của cùng player.
+        await Post<LineupDto>(opponent.Client, "/api/v1/lineups",
+            new SaveLineupRequest("Replacement", opponent.Lineup.RulesetId, opponent.Lineup.Entries, opponent.Lineup.Skills));
         var started = await Post<CustomRoomDto>(owner.Client, $"{path}/start", new { });
         Assert.Equal("selecting", started.Status);
         Assert.NotNull(started.MatchId);
@@ -176,9 +212,29 @@ public sealed partial class MatchFlowTests
 
         var request = new RematchCustomRoomRequest(matchId, Guid.NewGuid());
         var path = $"{rooms}/{room.RoomId}/rematch";
+        Assert.Equal(HttpStatusCode.NoContent, (await host.Client.DeleteAsync(
+            $"/api/v1/lineups/{host.Lineup.Id}?expectedRevision={host.Lineup.Revision}")).StatusCode);
+        await AssertLineupRequired(host.Client, path, request, hostBefore.UserId);
+        Assert.Null((await host.Client.GetFromJsonAsync<CustomRoomDto>($"{rooms}/{room.RoomId}", Json))!.MatchId);
+        var restored = await Post<LineupDto>(host.Client, "/api/v1/lineups",
+            new SaveLineupRequest(host.Lineup.Name, host.Lineup.RulesetId, host.Lineup.Entries, host.Lineup.Skills));
+        host = (host.Client, restored);
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var heroId = guest.Lineup.Entries[0].HeroId;
+            var ownership = await db.PlayerHeroes.AsNoTracking().SingleAsync(x => x.PlayerId == guestBefore.UserId && x.HeroId == heroId);
+            await db.PlayerHeroes.Where(x => x.PlayerId == guestBefore.UserId && x.HeroId == heroId).ExecuteDeleteAsync();
+            await AssertLineupRequired(host.Client, path, request, guestBefore.UserId);
+            db.PlayerHeroes.Add(ownership);
+            await db.SaveChangesAsync();
+        }
         var rematch = await Post<CustomRoomDto>(host.Client, path, request);
         Assert.NotEqual(matchId, rematch.MatchId);
         Assert.Equal(room.Code, rematch.Code);
+        Assert.Equal(HttpStatusCode.NoContent, (await host.Client.DeleteAsync(
+            $"/api/v1/lineups/{host.Lineup.Id}?expectedRevision={host.Lineup.Revision}")).StatusCode);
+        // Retry trả trận đã tạo, kể cả khi đội hình nguồn vừa bị xóa; confirm vẫn kiểm lại dữ liệu như trước.
         Assert.Equal(rematch.MatchId, (await Post<CustomRoomDto>(host.Client, path, request)).MatchId);
         Assert.True((await guest.Client.DeleteAsync($"/api/v1/matches/{rematch.MatchId}/selection")).IsSuccessStatusCode);
         var delayedRetry = await Post<CustomRoomDto>(host.Client, path, request);
@@ -189,5 +245,15 @@ public sealed partial class MatchFlowTests
         Assert.Equal(HttpStatusCode.NoContent, (await guest.Client.GetAsync($"{rooms}/current")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await guest.Client.PostAsJsonAsync($"{rooms}/join",
             new JoinCustomRoomRequest(room.Code), Json)).StatusCode);
+    }
+
+    // AssertLineupRequired: Kiểm lỗi admission có đúng HTTP/code/player bị chặn; không chỉ dựa vào thông báo hiển thị.
+    private static async Task AssertLineupRequired(HttpClient client, string path, object body, Guid playerId)
+    {
+        using var rejected = await client.PostAsJsonAsync(path, body, Json);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, rejected.StatusCode);
+        var error = (await rejected.Content.ReadFromJsonAsync<ApiError>(Json))!;
+        Assert.Equal("VALID_LINEUP_REQUIRED", error.Code);
+        Assert.Equal(playerId, Assert.IsType<JsonElement>(error.Details).GetProperty("playerId").GetGuid());
     }
 }
