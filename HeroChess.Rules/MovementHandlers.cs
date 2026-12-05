@@ -5,9 +5,9 @@ using HeroChess.Rules.Skills;
 // IMovementHandler: Hợp đồng strategy: sinh đích và cập nhật state sau nước đi.
 public interface IMovementHandler
 {
-    // GenerateDestinations: Sinh đích đặc biệt, chưa tự lọc self-check; HomeDiagonal đi 1–2, WildElephant đi 1–4 và tránh độ dài trước.
+    // GenerateDestinations: Hợp đồng sinh đích theo cơ chế của handler; XiangqiRulesEngine lọc tiếp quân mình và an toàn Tướng.
     IEnumerable<BoardPoint> GenerateDestinations(GameState state, PieceState piece);
-    // AfterMove: Hook sau nước thật: Dã Tượng lưu lastMoveDistance; HomeDiagonal không có trạng thái riêng.
+    // AfterMove: Hook cập nhật trạng thái riêng của quân sau nước đi thật; không dùng để chấp nhận nước chưa qua kiểm luật.
     void AfterMove(PieceState piece, BoardPoint from, BoardPoint to);
 
     /// <summary>
@@ -21,7 +21,7 @@ public sealed class MovementHandlerRegistry
 {
     private readonly IReadOnlyDictionary<string, IMovementHandler> _handlers;
 
-    // MovementHandlerRegistry: Đăng ký bốn key mặc định và cho phép bổ sung/ghi đè handler qua constructor.
+    // MovementHandlerRegistry: Đăng ký các key di chuyển đang hỗ trợ và cho phép bổ sung/ghi đè handler qua constructor.
     public MovementHandlerRegistry(IEnumerable<KeyValuePair<string, IMovementHandler>>? additional = null)
     {
         var handlers = new Dictionary<string, IMovementHandler>(StringComparer.Ordinal)
@@ -65,7 +65,7 @@ internal sealed class HomeDiagonalHandler : IMovementHandler
     // HomeDiagonalHandler: Nhận khoảng cách chéo tối đa; registry mặc định truyền 2.
     public HomeDiagonalHandler(int maxDistance) => _maxDistance = maxDistance;
 
-    // GenerateDestinations: Sinh đích đặc biệt, chưa tự lọc self-check; HomeDiagonal đi 1–2, WildElephant đi 1–4 và tránh độ dài trước.
+    // GenerateDestinations: Sinh đích chéo trong nửa sân nhà đến _maxDistance, dừng khi gặp quân/vật cản; engine lọc an toàn Tướng.
     public IEnumerable<BoardPoint> GenerateDestinations(GameState state, PieceState piece)
     {
         if (piece.Position is not { } from) yield break;
@@ -82,8 +82,9 @@ internal sealed class HomeDiagonalHandler : IMovementHandler
         }
     }
 
-    // AfterMove: Hook sau nước thật: Dã Tượng lưu lastMoveDistance; HomeDiagonal không có trạng thái riêng.
+    // AfterMove: Tượng chéo sân nhà không có dữ liệu riêng cần cập nhật sau nước đi.
     public void AfterMove(PieceState piece, BoardPoint from, BoardPoint to) { }
+    // DidUsePassThrough: Báo handler này không tiêu cơ chế xuyên đồng minh của Hoành Sóc; engine dùng kết quả để cập nhật trait sau nước đi.
     public bool DidUsePassThrough(GameState state, PieceState piece, BoardPoint from, BoardPoint to) => false;
     // Diagonals: Trả bốn hướng chéo để duyệt đích Tượng.
     private static IEnumerable<(int dx, int dy)> Diagonals() => new[] { (1, 1), (1, -1), (-1, 1), (-1, -1) };
@@ -92,7 +93,7 @@ internal sealed class HomeDiagonalHandler : IMovementHandler
 // WildElephantHandler: Dã Tượng đi chéo 1–4 ô, không lặp độ dài nước trước.
 internal sealed class WildElephantHandler : IMovementHandler
 {
-    // GenerateDestinations: Sinh đích đặc biệt, chưa tự lọc self-check; HomeDiagonal đi 1–2, WildElephant đi 1–4 và tránh độ dài trước.
+    // GenerateDestinations: Sinh đích Dã Tượng chéo 1–4 ô, loại độ dài đã đi lần trước và dừng khi gặp quân/vật cản.
     public IEnumerable<BoardPoint> GenerateDestinations(GameState state, PieceState piece)
     {
         if (piece.Position is not { } from) yield break;
@@ -110,9 +111,10 @@ internal sealed class WildElephantHandler : IMovementHandler
         }
     }
 
-    // AfterMove: Hook sau nước thật: Dã Tượng lưu lastMoveDistance; HomeDiagonal không có trạng thái riêng.
+    // AfterMove: Lưu độ dài chéo vừa đi của Dã Tượng để lần sinh nước sau không lặp lại độ dài đó.
     public void AfterMove(PieceState piece, BoardPoint from, BoardPoint to) =>
         piece.TraitState["lastMoveDistance"] = Math.Abs(to.X - from.X);
+    // DidUsePassThrough: Báo handler này không tiêu cơ chế xuyên đồng minh của Hoành Sóc; engine dùng kết quả để cập nhật trait sau nước đi.
     public bool DidUsePassThrough(GameState state, PieceState piece, BoardPoint from, BoardPoint to) => false;
 }
 
@@ -154,8 +156,10 @@ internal sealed class RiverCrossingDiagonalHandler : IMovementHandler
 
     // AfterMove: Không có trạng thái riêng.
     public void AfterMove(PieceState piece, BoardPoint from, BoardPoint to) { }
+    // DidUsePassThrough: Báo handler này không tiêu cơ chế xuyên đồng minh của Hoành Sóc; engine dùng kết quả để cập nhật trait sau nước đi.
     public bool DidUsePassThrough(GameState state, PieceState piece, BoardPoint from, BoardPoint to) => false;
 
+    // Diagonals: Cung cấp bốn hướng chéo cho Tượng có trait qua sông; hàm sinh đích kiểm tiếp tầm đi và đường cản.
     private static IEnumerable<(int dx, int dy)> Diagonals() => new[] { (1, 1), (1, -1), (-1, 1), (-1, -1) };
 }
 
@@ -180,6 +184,7 @@ internal sealed class RiverCrossingDiagonalHandler : IMovementHandler
 
         // AfterMove: Không có trạng thái riêng.
         public void AfterMove(PieceState piece, BoardPoint from, BoardPoint to) { }
+        // DidUsePassThrough: Báo handler này không tiêu cơ chế xuyên đồng minh của Hoành Sóc; engine dùng kết quả để cập nhật trait sau nước đi.
         public bool DidUsePassThrough(GameState state, PieceState piece, BoardPoint from, BoardPoint to) => false;
 
         // InPalace: Red cung y=0–2, x=3–5; Black cung y=7–9, x=3–5.
@@ -196,6 +201,9 @@ internal sealed class RiverCrossingDiagonalHandler : IMovementHandler
     {
         private readonly int _maxDistance;
 
+        /// <summary>
+        /// Nhận khoảng cách tối đa để handler sinh các ô ngang/dọc; engine tiếp tục kiểm quân cản và an toàn Tướng.
+        /// </summary>
         public OrthogonalRangeHandler(int maxDistance) => _maxDistance = maxDistance;
 
         // GenerateDestinations: Sinh đích thẳng 1–maxDistance, bị chặn như Xe, không qua sông.
@@ -220,8 +228,10 @@ internal sealed class RiverCrossingDiagonalHandler : IMovementHandler
 
         // AfterMove: Không có trạng thái riêng.
         public void AfterMove(PieceState piece, BoardPoint from, BoardPoint to) { }
+        // DidUsePassThrough: Báo handler này không tiêu cơ chế xuyên đồng minh của Hoành Sóc; engine dùng kết quả để cập nhật trait sau nước đi.
         public bool DidUsePassThrough(GameState state, PieceState piece, BoardPoint from, BoardPoint to) => false;
 
+        // Orthogonal: Cung cấp bốn hướng ngang/dọc cho phép duyệt đường đi của handler; không tự kiểm an toàn Tướng.
         private static (int dx, int dy)[] Orthogonal() => new[] { (1, 0), (-1, 0), (0, 1), (0, -1) };
 
         // IsRiverCrossing: Red home side y<=4 crosses INTO y>=5; Black home side y>=5 crosses INTO y<=4.
@@ -253,6 +263,7 @@ internal sealed class RiverCrossingDiagonalHandler : IMovementHandler
 
         // AfterMove: Không có trạng thái riêng.
         public void AfterMove(PieceState piece, BoardPoint from, BoardPoint to) { }
+        // DidUsePassThrough: Báo handler này không tiêu cơ chế xuyên đồng minh của Hoành Sóc; engine dùng kết quả để cập nhật trait sau nước đi.
         public bool DidUsePassThrough(GameState state, PieceState piece, BoardPoint from, BoardPoint to) => false;
 
         // IsRiverCrossing: Red home side y<=4 crosses INTO y>=5; Black home side y>=5 crosses INTO y<=4.
@@ -267,6 +278,7 @@ internal sealed class RiverCrossingDiagonalHandler : IMovementHandler
 // Generates standard Rook destinations, plus pass-through destinations when hoanhSocCharged == 1.
 internal sealed class HoanhSocHandler : IMovementHandler
 {
+    // GenerateDestinations: Sinh nước Xe thường và nước xuyên một đồng minh khi trait Hoành Sóc đã sẵn sàng; engine lọc legal sau đó.
     public IEnumerable<BoardPoint> GenerateDestinations(GameState state, PieceState piece)
     {
         if (piece.Position is not { } from) yield break;
@@ -300,6 +312,7 @@ internal sealed class HoanhSocHandler : IMovementHandler
         return IsPassThroughDestination(state, from, to, piece.Side);
     }
 
+    // StandardRookDestinations: Duyệt đường Xe cơ bản đến điểm cản đầu tiên để giữ nước thường khi chưa có quyền xuyên.
     private static IEnumerable<BoardPoint> StandardRookDestinations(GameState state, PieceState piece, BoardPoint from)
     {
         foreach (var (dx, dy) in Orthogonal())
@@ -317,6 +330,7 @@ internal sealed class HoanhSocHandler : IMovementHandler
         }
     }
 
+    // PassThroughDestinations: Duyệt đường cho phép vượt tối đa một quân đồng minh, không cho dừng trên đồng minh và vẫn chặn theo vật cản.
     private static IEnumerable<BoardPoint> PassThroughDestinations(GameState state, PieceState piece, BoardPoint from)
     {
         foreach (var (dx, dy) in Orthogonal())
@@ -377,6 +391,7 @@ internal sealed class HoanhSocHandler : IMovementHandler
         return allyCount == 1;
     }
 
+    // Orthogonal: Cung cấp bốn hướng ngang/dọc cho phép duyệt đường đi của handler; không tự kiểm an toàn Tướng.
     private static (int dx, int dy)[] Orthogonal() => new[] { (1, 0), (-1, 0), (0, 1), (0, -1) };
 }
 
@@ -390,6 +405,7 @@ internal sealed class HoanhSocHandler : IMovementHandler
 // Normal Xiangqi pieces and Rook movement rules are otherwise unchanged.
 internal sealed class LyThuongKietXeHandler : IMovementHandler
 {
+    // GenerateDestinations: Sinh đường Xe Lý Thường Kiệt xuyên Thành/Rào nhưng vẫn bị quân chặn; engine kiểm tự chiếu sau khi sinh đích.
     public IEnumerable<BoardPoint> GenerateDestinations(GameState state, PieceState piece)
     {
         if (piece.Position is not { } from) yield break;
@@ -422,9 +438,12 @@ internal sealed class LyThuongKietXeHandler : IMovementHandler
         }
     }
 
+    // AfterMove: Hook sau nước đi không cần ghi trạng thái riêng cho handler này; engine vẫn giải quyết capture và hiệu ứng chung.
     public void AfterMove(PieceState piece, BoardPoint from, BoardPoint to) { }
+    // DidUsePassThrough: Báo handler này không tiêu cơ chế xuyên đồng minh của Hoành Sóc; engine dùng kết quả để cập nhật trait sau nước đi.
     public bool DidUsePassThrough(GameState state, PieceState piece, BoardPoint from, BoardPoint to) => false;
 
+    // Orthogonal: Cung cấp bốn hướng ngang/dọc cho phép duyệt đường đi của handler; không tự kiểm an toàn Tướng.
     private static (int dx, int dy)[] Orthogonal() => new[] { (1, 0), (-1, 0), (0, 1), (0, -1) };
 }
 
@@ -435,6 +454,7 @@ internal sealed class LyThuongKietXeHandler : IMovementHandler
 // Normal Xiangqi Cannon rules are otherwise unchanged.
 internal sealed class LyThuongKietPhaoHandler : IMovementHandler
 {
+    // GenerateDestinations: Sinh đường Pháo Lý Thường Kiệt với Thành/Rào được tính làm ngòi, giữ điều kiện đường đi và bắt quân tương ứng.
     public IEnumerable<BoardPoint> GenerateDestinations(GameState state, PieceState piece)
     {
         if (piece.Position is not { } from) yield break;
@@ -468,9 +488,12 @@ internal sealed class LyThuongKietPhaoHandler : IMovementHandler
         }
     }
 
+    // AfterMove: Hook sau nước đi không cần ghi trạng thái riêng cho handler này; engine vẫn giải quyết capture và hiệu ứng chung.
     public void AfterMove(PieceState piece, BoardPoint from, BoardPoint to) { }
+    // DidUsePassThrough: Báo handler này không tiêu cơ chế xuyên đồng minh của Hoành Sóc; engine dùng kết quả để cập nhật trait sau nước đi.
     public bool DidUsePassThrough(GameState state, PieceState piece, BoardPoint from, BoardPoint to) => false;
 
+    // Orthogonal: Cung cấp bốn hướng ngang/dọc cho phép duyệt đường đi của handler; không tự kiểm an toàn Tướng.
     private static (int dx, int dy)[] Orthogonal() => new[] { (1, 0), (-1, 0), (0, 1), (0, -1) };
 }
 // =============================================================================
@@ -478,6 +501,7 @@ internal sealed class LyThuongKietPhaoHandler : IMovementHandler
 // RulesGeometry: Các phép kiểm tra hình học dùng chung.
 internal static class RulesGeometry
 {
+    // IsBlockingObstacle: Phân loại vật cản chặn đường cho các handler và engine; Cọc được giải quyết bằng hazard riêng, không gộp tùy tiện với Thành/Rào.
     public static bool IsBlockingObstacle(ObstacleState obstacle) => obstacle.Kind != SkillKeys.ObstacleKindThDTuongCoc;
     // IsHomeSide: Red ở y <= 4, Black ở y >= 5.
     public static bool IsHomeSide(Side side, int y) => side == Side.Red ? y <= 4 : y >= 5;

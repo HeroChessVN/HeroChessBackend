@@ -6,8 +6,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Danh mục, cập nhật cấu hình/giá Hero và số liệu mua cho cửa hàng quản trị; gom cả hai loại cosmetic khi liệt kê.
+/// </summary>
 public sealed class AdminShopService(AppDbContext db, AdminAuditWriter audit, AdminCatalogService catalog)
 {
+    // ListCosmeticsAsync: Ghép danh mục bàn cờ và bộ quân cho màn hình cửa hàng admin, giữ kind để UI chọn đúng API sửa giá.
     public async Task<IReadOnlyList<AdminShopCosmeticDto>> ListCosmeticsAsync(CancellationToken ct)
     {
         var boards = await db.BoardCosmetics.AsNoTracking().OrderBy(x => x.Code).ToListAsync(ct);

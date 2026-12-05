@@ -19,6 +19,7 @@ public sealed record BotConfiguration(int SchemaVersion, string? Difficulty, str
         _ => throw new InvalidDataException("Unsupported bot profile.")
     };
 
+    // ForRequest: Chuẩn hóa độ khó của request bot và gắn chiến lược/profile bất biến; client cũ không gửi độ khó dùng legacy.
     public static BotConfiguration ForRequest(string mode, string? difficulty)
     {
         if (difficulty is null) return Legacy; // old clients keep their existing bot
@@ -28,6 +29,7 @@ public sealed record BotConfiguration(int SchemaVersion, string? Difficulty, str
         return new(1, normalized, normalized == "hard" ? PositionalStrategy : "tactical-v1", "bounded-v1", "rules-v1");
     }
 
+    // Read: Đọc profile đã lưu của trận và từ chối phiên bản không hỗ trợ, tránh âm thầm đổi thuật toán giữa trận.
     public static BotConfiguration Read(JsonDocument? document)
     {
         try
@@ -50,6 +52,7 @@ public sealed record BotConfiguration(int SchemaVersion, string? Difficulty, str
         { throw new InvalidDataException("Invalid bot configuration.", error); }
     }
 
+    // Client: Rút gọn cấu hình bot cho ticket, state và history; dữ liệu lỗi không làm mất khả năng xem lịch sử.
     public static BotInfoDto? Client(JsonDocument? document)
     {
         if (document is null) return null;

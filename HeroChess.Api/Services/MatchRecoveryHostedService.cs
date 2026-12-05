@@ -6,6 +6,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Worker startup hủy trận selecting/active dang dở do server_restart và xử lý dữ liệu liên quan; không resume ván
+/// đang chạy.
+/// </summary>
 public sealed class MatchRecoveryHostedService(IServiceProvider services, TimeProvider clock, ILogger<MatchRecoveryHostedService> logger) : IHostedService
 {
     // StartAsync: Hủy selecting/active còn lại vì server_restart; active append cancel snapshot.

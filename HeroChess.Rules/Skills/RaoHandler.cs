@@ -29,6 +29,7 @@ public sealed class RaoHandler : ICommandSkillHandler
 {
     public string ImplementationKey => SkillKeys.Rao;
 
+    // Execute: Đặt Rào tạm ở ô trống thuộc nửa bàn mình, lưu vật cản và chủ đặt; không tự ghi DB hay chuyển lượt.
     public CommandSkillResult Execute(CommandSkillContext ctx)
     {
         var duration = SkillTiming.Duration(ctx, 4);
@@ -83,6 +84,7 @@ public sealed class RaoHandler : ICommandSkillHandler
         return CommandSkillResult.Success(next, events);
     }
 
+    // IsOnOwnHalf: Giới hạn ô đặt Rào theo phe: Đỏ y từ 0 đến 4, Đen y từ 5 đến 9.
     private static bool IsOnOwnHalf(Side side, BoardPoint pos) =>
         side == Side.Red ? pos.Y <= 4 : pos.Y >= 5;
 }

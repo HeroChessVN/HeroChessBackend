@@ -42,6 +42,7 @@ public static class StateSchemaUpgrade
     public static bool IsCurrentSchema(GameState state) =>
         state.StateSchemaVersion >= CurrentVersion;
 
+    // UpgradeFromV3: Khởi tạo các collection hiệu ứng và dấu lượt schema v4, sao chép dữ liệu bàn cờ cũ để command/bot đọc được snapshot v3.
     private static GameState UpgradeFromV3(GameState state)
     {
         // v3 → v4: Add EffectInstances, NextCreationOrder, ProcessedTurns.

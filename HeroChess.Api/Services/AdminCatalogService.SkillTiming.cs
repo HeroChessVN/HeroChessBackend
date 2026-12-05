@@ -10,8 +10,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Phần quản trị timer của AdminCatalogService: đọc trường được sửa, kiểm revision/tham số và ghi audit cập nhật.
+/// </summary>
 public sealed partial class AdminCatalogService
 {
+    // ListSkillTimingsAsync: Liệt kê các timer đang hỗ trợ chỉnh của command/faction skill và Hero trait cho AdminWeb.
     public async Task<IReadOnlyList<AdminSkillTimingDto>> ListSkillTimingsAsync(CancellationToken ct)
     {
         var factions = await db.Factions.AsNoTracking().ToDictionaryAsync(f => f.Id, f => f.Code, ct);
@@ -26,6 +30,7 @@ public sealed partial class AdminCatalogService
                 heroes.Where(h => h.TraitId == t.Id).Select(h => h.Name).Distinct().OrderBy(n => n).ToArray()))).ToArray();
     }
 
+    // UpdateSkillTimingAsync: Khóa catalog skill, so revision, kiểm timer và ghi audit; chỉ sửa catalog, giữ snapshot trận cũ.
     public async Task<AdminSkillTimingDto> UpdateSkillTimingAsync(Guid actorId, string kind, Guid id,
         AdminSkillTimingUpdateRequest request, CancellationToken ct)
     {
@@ -67,6 +72,7 @@ public sealed partial class AdminCatalogService
         return (await ListSkillTimingsAsync(ct)).Single(s => s.Kind == kind && s.Id == id);
     }
 
+    // TimingDto: Tạo trường timer và revision từ cấu hình hiện tại để form admin chỉ cho sửa tham số handler hỗ trợ.
     private static AdminSkillTimingDto TimingDto(Guid id, string kind, string code, string name, string key,
         JsonDocument parameters, short? cooldown, string? faction, IReadOnlyList<string> heroes)
     {
@@ -83,6 +89,7 @@ public sealed partial class AdminCatalogService
         return new(id, kind, code, name, faction, heroes, fields, revision,
             key == SkillKeys.TranThuDoGeneralShield ? "Khiên tồn tại ít nhất 2 lượt; hồi chiêu phải lớn hơn thời gian tồn tại." : null);
 
+        // Thêm mô tả một trường timer vào form chỉnh sửa, lấy giá trị từ cooldown/tham số và giới hạn riêng của loại skill.
         void Add(string field, string label)
         {
             int? value = team && field == "cooldownTurns" ? cooldown :

@@ -4,6 +4,10 @@ using System.Text.Json.Serialization;
 
 namespace HeroChess.Api.Infrastructure;
 
+/// <summary>
+/// Quy ước System.Text.Json dùng cho snapshot và payload game; gom serialize/deserialize để cách biểu diễn dữ liệu
+/// nhất quán.
+/// </summary>
 public static class GameJson
 {
     public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)

@@ -6,6 +6,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Quản lý trạng thái, ví và quyền Hero của player; các thao tác thay đổi dữ liệu kiểm tra lý do/quyền và ghi dấu
+/// audit.
+/// </summary>
 public sealed class AdminPlayerService(AppDbContext db, AdminAuditWriter audit, TimeProvider clock)
 {
     // ListAsync: Danh sách người chơi kèm Elo, số dư và số hero; tìm theo tên hoặc email.

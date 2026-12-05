@@ -6,6 +6,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Đọc Hero đang được bán và bổ sung trạng thái sở hữu; không trừ tiền hoặc cấp món cho player.
+/// </summary>
 public sealed class ShopCatalogService(AppDbContext db)
 {
     // ListAsync: Hero đang bán: bật, có trong shop và giá > 0 (giá 0 nghĩa là miễn phí nên không hiện trong cửa hàng).

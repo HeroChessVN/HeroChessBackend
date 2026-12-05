@@ -7,6 +7,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Phần phòng Custom của MatchmakingService: membership, hiện diện, mã mời, bắt đầu, rematch và dọn phòng quá hạn.
+/// </summary>
 public sealed partial class MatchmakingService
 {
     private const string RoomAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -18,6 +21,7 @@ public sealed partial class MatchmakingService
             PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true
         }));
 
+    // CreateRoomAsync: Tạo hoặc lấy lại phòng của chủ trong luồng admission có khóa; sinh mã ngẫu nhiên và thêm ghế chủ.
     public Task<CustomRoomDto> CreateRoomAsync(Guid playerId, CancellationToken ct) =>
         MutateRoomAsync(async db =>
         {
@@ -36,6 +40,7 @@ public sealed partial class MatchmakingService
             return await RoomDtoAsync(db, room, playerId, ct);
         }, ct);
 
+    // ReadRoomAsync: Đọc phòng hiện tại hoặc phòng theo ID của thành viên rồi dựng DTO; không tạo trận mới.
     public async Task<CustomRoomDto?> ReadRoomAsync(Guid playerId, Guid? roomId, CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -44,6 +49,7 @@ public sealed partial class MatchmakingService
         return room is null ? null : await RoomDtoAsync(db, room, playerId, ct);
     }
 
+    // JoinRoomAsync: Kiểm mã phòng, rate limit, chỗ trống và trạng thái bận, khóa phòng rồi thêm khách trong transaction.
     public Task<CustomRoomDto> JoinRoomAsync(Guid playerId, string? code, CancellationToken ct)
     {
         code = code?.Trim().ToUpperInvariant();
@@ -71,6 +77,7 @@ public sealed partial class MatchmakingService
         }, ct);
     }
 
+    // StartRoomAsync: Chủ phòng bắt đầu khi có hai thành viên hợp lệ; trả trận đang mở khi client retry thay vì tạo trùng.
     public Task<CustomRoomDto> StartRoomAsync(Guid playerId, Guid roomId, CancellationToken ct) =>
         MutateRoomAsync(async db =>
         {
@@ -88,6 +95,7 @@ public sealed partial class MatchmakingService
             return await RoomDtoAsync(db, room, playerId, ct, match.Id);
         }, ct);
 
+    // RematchRoomAsync: Tạo lại trận từ phòng sau khi trận trước kết thúc, nhận diện retry qua requestId và previousMatchId.
     public Task<CustomRoomDto> RematchRoomAsync(Guid playerId, Guid roomId, Guid previousMatchId, Guid requestId, CancellationToken ct) =>
         MutateRoomAsync(async db =>
         {
@@ -118,6 +126,7 @@ public sealed partial class MatchmakingService
             return await RoomDtoAsync(db, room, playerId, ct, match.Id);
         }, ct);
 
+    // RoomPresenceAsync: Cập nhật last_seen của thành viên; worker dùng mốc này để phát hiện phòng hoặc thành viên hết hiện diện.
     public async Task RoomPresenceAsync(Guid playerId, Guid roomId, CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -128,6 +137,7 @@ public sealed partial class MatchmakingService
         if (updated == 0) throw RoomNotFound();
     }
 
+    // CloseExpiredRoomsAsync: Đóng phòng có chủ quá hạn hiện diện và không có trận selecting/active, rồi dọn roster; maintenance gọi theo lô tối đa 32 phòng.
     public Task<int> CloseExpiredRoomsAsync(DateTimeOffset now, CancellationToken ct) => MutateRoomAsync(async db =>
     {
         // ponytail: Sweep open rooms in bounded batches. Index the expiry lookup if room volume grows.
@@ -156,6 +166,7 @@ public sealed partial class MatchmakingService
         return closed.Count;
     }, ct);
 
+    // LeaveRoomAsync: Áp dụng rời phòng hoặc logout, chuyển chủ/đóng phòng và xử lý trạng thái liên quan dưới transaction.
     public Task LeaveRoomAsync(Guid playerId, Guid roomId, string? reason, CancellationToken ct) =>
         MutateRoomAsync(async db =>
         {
@@ -188,6 +199,7 @@ public sealed partial class MatchmakingService
             catch (ApiException error) when (error.Code == "MATCH_NOT_SELECTING" && reason == "end_session") { }
         });
 
+    // MutateRoomAsync: Dùng admission gate và scope/transaction chung cho các lệnh đổi phòng, tránh join/start/rematch cạnh tranh trên instance.
     private async Task<T> MutateRoomAsync<T>(Func<AppDbContext, Task<T>> operation, CancellationToken ct,
         Func<IServiceProvider, AppDbContext, Task>? beforeTransaction = null)
     {
@@ -205,6 +217,7 @@ public sealed partial class MatchmakingService
         finally { _admission.Release(); }
     }
 
+    // RequireAvailableAsync: Chặn tài khoản còn ticket, reservation hoặc trận mở trước khi vào phòng/trận mới; có ngoại lệ cho phòng đang thao tác.
     private async Task RequireAvailableAsync(AppDbContext db, Guid playerId, CancellationToken ct, bool allowRoom = false)
     {
         // Room matches already hold players through the database membership and open-match check.
@@ -216,6 +229,7 @@ public sealed partial class MatchmakingService
             throw new ApiException(409, "PLAYER_BUSY", PlayerBusyMessage);
     }
 
+    // AddRoomMatchAsync: Tạo match custom và hai human participant từ thành viên phòng, liên kết currentMatchId để hai client cùng vào selection.
     private async Task<GameMatch> AddRoomMatchAsync(AppDbContext db, CustomRoom room, Guid guestId, CancellationToken ct)
     {
         var match = await NewMatchAsync(db, "custom", ct);
@@ -226,10 +240,12 @@ public sealed partial class MatchmakingService
         return match;
     }
 
+    // FindRoomAsync: Tìm phòng chưa đóng có chứa player, tùy chọn giới hạn roomId; không coi biết mã/ID là có quyền xem.
     private static Task<CustomRoom?> FindRoomAsync(AppDbContext db, Guid playerId, Guid? roomId, CancellationToken ct) =>
         db.CustomRooms.AsNoTracking().Include(x => x.Members).SingleOrDefaultAsync(x => x.ClosedAt == null &&
             (roomId == null || x.Id == roomId) && x.Members.Any(m => m.PlayerId == playerId), ct);
 
+    // LockRoomAsync: Khóa dòng custom_room trước khi thay thành viên hoặc tạo trận để giữ tính nhất quán phòng.
     private static async Task<CustomRoom> LockRoomAsync(AppDbContext db, Guid roomId, CancellationToken ct)
     {
         var room = await db.CustomRooms.FromSqlInterpolated(
@@ -239,17 +255,22 @@ public sealed partial class MatchmakingService
         return room;
     }
 
+    // RequireMember: Chặn thao tác phòng của người không có trong roster, dùng lại trong các lệnh start/rematch/leave.
     private static CustomRoomMember RequireMember(CustomRoom room, Guid playerId) =>
         room.Members.SingleOrDefault(x => x.PlayerId == playerId) ?? throw RoomNotFound();
 
+    // RoomNotFound: Tạo lỗi 404 thống nhất cho mã hoặc phòng không truy cập được, tránh tiết lộ thêm thông tin phòng.
     private static ApiException RoomNotFound() => new(404, "ROOM_NOT_FOUND", "The room was not found.");
 
+    // MatchStatusAsync: Đọc trạng thái match đang gắn với phòng để DTO và admission quyết định có thể bắt đầu trận mới hay chưa.
     private static Task<string?> MatchStatusAsync(AppDbContext db, Guid? matchId, CancellationToken ct) =>
         matchId is Guid id ? db.Matches.Where(x => x.Id == id).Select(x => (string?)x.Status).SingleOrDefaultAsync(ct) : Task.FromResult<string?>(null);
 
+    // HasOpenMatchAsync: Xác định phòng còn match selecting/active để chặn thêm khách hoặc tạo trận song song.
     private static async Task<bool> HasOpenMatchAsync(AppDbContext db, CustomRoom room, CancellationToken ct) =>
         await MatchStatusAsync(db, room.CurrentMatchId, ct) is "selecting" or "active";
 
+    // RoomDtoAsync: Đọc hồ sơ và match liên quan rồi gọi BuildRoomDto cho giao diện phòng của đúng viewer.
     private async Task<CustomRoomDto> RoomDtoAsync(AppDbContext db, CustomRoom room, Guid playerId, CancellationToken ct, Guid? replayId = null)
     {
         var last = replayId ?? room.CurrentMatchId;
@@ -262,6 +283,7 @@ public sealed partial class MatchmakingService
         return BuildRoomDto(room, playerId, last, await MatchStatusAsync(db, last, ct), members);
     }
 
+    // BuildRoomDto: Ghép chủ phòng, thành viên, mốc hiện diện và match thành dữ liệu UI; không phát sinh thay đổi database.
     private static CustomRoomDto BuildRoomDto(CustomRoom room, Guid playerId, Guid? last, string? matchStatus,
         IReadOnlyList<CustomRoomMemberDto> members)
     {

@@ -6,8 +6,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Đọc các snapshot gần đây trên nhánh lịch sử hiện hành để bot/Lam Sơn phạt lặp, có xét liên kết Undo.
+/// </summary>
 public static class BotSearchHistory
 {
+    // LoadAsync: Đọc tối đa 16 action của trận rồi dựng lịch sử ngắn cho Hard/Lam Sơn; tránh truy vấn không giới hạn mỗi lần search.
     public static async Task<IReadOnlyList<GameState>> LoadAsync(AppDbContext db, Guid matchId, int head, CancellationToken ct)
     {
         // ponytail: one bounded read of 16 snapshots; history outside this window is omitted, never a discarded Undo branch.
@@ -17,6 +21,7 @@ public static class BotSearchHistory
         return FromActions(rows, head);
     }
 
+    // FromActions: Theo liên kết Undo để lấy tối đa tám state của nhánh đang dùng, bỏ các nước thuộc nhánh đã hoàn tác.
     public static IReadOnlyList<GameState> FromActions(IReadOnlyList<MatchAction> rows, int head)
     {
         var bySequence = rows.ToDictionary(a => a.SequenceNo);

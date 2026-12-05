@@ -7,6 +7,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Tổng hợp số liệu tài khoản/trận, tỷ lệ chọn/thắng nội dung và thống kê bot từ dữ liệu đã lưu theo khoảng thời gian.
+/// </summary>
 public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
 {
     // StatsAsync: Số liệu tổng quan cho dashboard; đếm trực tiếp trên bảng, không dùng số liệu dựng sẵn.
@@ -192,6 +195,7 @@ public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
                 x.Value.Draws, x.Value.Losses, WinRate(x.Value.Wins, x.Value.Matches))).ToArray());
     }
 
+    // ValidateRange: Kiểm tra khoảng thời gian thống kê trước khi lọc dữ liệu; không chấp nhận mốc đầu sau mốc cuối.
     private static void ValidateRange(DateTimeOffset? from, DateTimeOffset? to)
     {
         if (from.HasValue && to.HasValue && from > to)

@@ -17,6 +17,9 @@ public sealed class MatchGate
     private readonly Queue<Waiter> _waiters = new();
     private bool _held;
 
+    /// <summary>
+    /// Một yêu cầu đang chờ gate FIFO, gồm tín hiệu hoàn tất và đăng ký hủy để Release bỏ qua waiter đã bị hủy.
+    /// </summary>
     private sealed class Waiter
     {
         public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

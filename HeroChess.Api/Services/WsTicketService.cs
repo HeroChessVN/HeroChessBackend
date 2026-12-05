@@ -4,6 +4,10 @@ using Microsoft.Extensions.Options;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Cấp và tiêu vé WebSocket ngẫu nhiên, ngắn hạn, một lần trong process; vé gắn với player và stamp của phiên hiện
+/// hành.
+/// </summary>
 public sealed class WsTicketService(IOptions<MatchRuntimeOptions> options, TimeProvider clock, IOptions<TrafficLimitsOptions> traffic)
 {
     // Entry: Player và hạn dùng của một vé socket trong bộ nhớ.
@@ -31,6 +35,7 @@ public sealed class WsTicketService(IOptions<MatchRuntimeOptions> options, TimeP
     public bool TryConsume(string token, out Guid playerId)
         => TryConsume(token, out playerId, out _);
 
+    // TryConsume: Lấy và xóa vé socket nguyên tử, kiểm hạn rồi trả player/stamp; vé dùng lại hoặc hết hạn không được accept.
     public bool TryConsume(string token, out Guid playerId, out string stamp)
     {
         lock (_gate)

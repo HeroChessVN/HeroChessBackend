@@ -7,6 +7,10 @@ using HeroChess.Api.Infrastructure;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Giữ kết nối và subscription WebSocket trong một process, xếp thông báo vào outbox có giới hạn và dọn socket khi kết
+/// thúc.
+/// </summary>
 public sealed class MatchConnectionHub
 {
     // Connection: State riêng một socket: subscription, outbox giới hạn và tín hiệu hủy.

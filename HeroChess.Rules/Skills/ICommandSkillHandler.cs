@@ -15,6 +15,10 @@ namespace HeroChess.Rules.Skills;
 /// </summary>
 public sealed class CommandSkillResult
 {
+    /// <summary>
+    /// Đóng gói accepted, state, event, cooldown và lỗi; chuẩn hóa danh sách event rỗng để caller xử lý kết quả thống
+    /// nhất.
+    /// </summary>
     private CommandSkillResult(bool accepted, GameState state, IReadOnlyList<object>? events, int? cooldownTurns, RuleError? error)
     {
         Accepted = accepted;
@@ -75,6 +79,10 @@ public sealed class CommandSkillResult
 /// </summary>
 public sealed class CommandSkillContext
 {
+    /// <summary>
+    /// Gói state, bên dùng, slot, cấu hình frozen và target cho handler; handler tạo kết quả mới thay vì sửa trực tiếp
+    /// state đầu vào.
+    /// </summary>
     public CommandSkillContext(
         GameState state,
         Side actorSide,

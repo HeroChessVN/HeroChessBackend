@@ -5,10 +5,14 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Đọc danh mục/sở hữu và lưu bộ quân đang trang bị theo tài khoản; không xử lý chỉ số hoặc nước đi của Hero.
+/// </summary>
 public sealed class PieceCosmeticService(AppDbContext db)
 {
     public const string DefaultCode = "mac-dinh";
 
+    // CatalogAsync: Đọc catalog bộ quân, quyền sở hữu và loadout tài khoản; khi lựa chọn không còn hợp lệ thì hiển thị mẫu mặc định.
     public async Task<PieceCosmeticCatalogDto> CatalogAsync(Guid playerId, CancellationToken ct)
     {
         var owned = await db.PlayerPieceCosmetics.AsNoTracking().Where(x => x.PlayerId == playerId)
@@ -21,6 +25,7 @@ public sealed class PieceCosmeticService(AppDbContext db)
         return new(items, items.FirstOrDefault(x => x.Id == selected && x.IsOwned)?.Code ?? DefaultCode);
     }
 
+    // EquipAsync: Khóa ví để đồng bộ với mua hàng, kiểm sở hữu rồi lưu bộ quân đang trang bị trong transaction; không sửa gameplay.
     public async Task<PieceCosmeticDto> EquipAsync(Guid playerId, EquipPieceCosmeticRequest request, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.Code) || request.Code.Length > 60)
@@ -45,6 +50,7 @@ public sealed class PieceCosmeticService(AppDbContext db)
         return ToDto(piece, true);
     }
 
+    // ToDto: Chuyển catalog bộ quân sang DTO có giá, asset và cờ sở hữu để client hiển thị.
     private static PieceCosmeticDto ToDto(PieceCosmetic piece, bool owned) =>
         new(piece.Id, piece.Code, piece.Name, piece.CoinPrice.ToString(), piece.AssetKey, piece.PreviewKey, owned);
 }

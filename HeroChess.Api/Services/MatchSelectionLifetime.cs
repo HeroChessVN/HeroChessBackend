@@ -5,6 +5,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Hủy selecting theo yêu cầu hợp lệ hoặc hết hạn, phát sự kiện và settlement không thưởng để giải phóng tài khoản.
+/// </summary>
 public sealed class MatchSelectionLifetime(AppDbContext db, MatchLockRegistry locks, TimeProvider clock,
     SettlementService settlement, MatchConnectionHub hub)
 {

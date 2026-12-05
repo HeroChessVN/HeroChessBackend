@@ -6,6 +6,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// CRUD đội hình của player, kiểm revision và quyền sở hữu, gọi LineupValidator rồi lưu entry/skill nhất quán.
+/// </summary>
 public sealed class LineupService(AppDbContext db, LineupValidator validator)
 {
     // ListAsync: Đọc đội hình của actor và tính lại validation hiện tại.

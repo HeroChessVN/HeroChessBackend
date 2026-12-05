@@ -3,6 +3,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Data;
 
+/// <summary>
+/// Đơn vị truy cập PostgreSQL của EF Core: khai báo DbSet và ánh xạ entity, tên bảng/cột, khóa và quan hệ; service
+/// quyết định transaction.
+/// </summary>
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     public DbSet<User> Users => Set<User>();

@@ -6,6 +6,10 @@ using Npgsql;
 
 namespace HeroChess.Api.Data.Bootstrap;
 
+/// <summary>
+/// Worker startup kiểm schema, lấy advisory lock rồi chạy các SQL bootstrap theo thứ tự và điều kiện; bảo vệ
+/// production khỏi seed fixture.
+/// </summary>
 public sealed class DatabaseBootstrapHostedService(IServiceProvider services, IHostEnvironment environment,
     IOptions<DatabaseBootstrapOptions> options, ILogger<DatabaseBootstrapHostedService> logger) : IHostedService
 {

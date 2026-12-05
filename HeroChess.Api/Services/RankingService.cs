@@ -5,6 +5,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Đọc bảng xếp hạng theo Elo giảm dần và PlayerId tăng dần; tính hạng và phân trang keyset trên các trường EF dịch
+/// được sang SQL.
+/// </summary>
 public sealed class RankingService(AppDbContext db, PlayerProfileService profiles)
 {
     // LeaderboardAsync: Xếp theo Elo giảm dần, tie-break playerId tăng dần; phân trang keyset (elo, playerId) và tính rank tuyệt đối.

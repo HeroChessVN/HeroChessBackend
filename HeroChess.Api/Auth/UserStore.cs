@@ -6,6 +6,10 @@ using Microsoft.Extensions.Options;
 
 namespace HeroChess.Api.Auth;
 
+/// <summary>
+/// Nối ASP.NET Core Identity với entity User và EF Core: lưu tài khoản, hash mật khẩu, email, stamp và dữ liệu
+/// onboarding.
+/// </summary>
 public sealed class UserStore(AppDbContext db, IHostEnvironment environment, IOptions<OnboardingOptions> options) :
     IUserPasswordStore<User>, IUserEmailStore<User>, IUserSecurityStampStore<User>, IUserLockoutStore<User>
 {
@@ -110,7 +114,9 @@ public sealed class UserStore(AppDbContext db, IHostEnvironment environment, IOp
     public Task SetEmailAsync(User user, string? email, CancellationToken cancellationToken) { user.Email = email; user.UserName = email; return Task.CompletedTask; }
     // GetEmailAsync: Đọc email hiện tại.
     public Task<string?> GetEmailAsync(User user, CancellationToken cancellationToken) => Task.FromResult(user.Email);
+    // GetEmailConfirmedAsync: Đọc cờ xác minh email cho Identity khi xét đăng nhập hoặc cấp mã khôi phục.
     public Task<bool> GetEmailConfirmedAsync(User user, CancellationToken cancellationToken) => Task.FromResult(user.EmailConfirmed);
+    // SetEmailConfirmedAsync: Gán cờ xác minh trong object user; Identity gọi UpdateAsync để lưu thay đổi xuống DB.
     public Task SetEmailConfirmedAsync(User user, bool confirmed, CancellationToken cancellationToken)
     {
         user.EmailConfirmed = confirmed;
@@ -129,11 +135,17 @@ public sealed class UserStore(AppDbContext db, IHostEnvironment environment, IOp
     // Đây là chặn duy nhất cho luồng login — AccountPolicies chỉ chặn API, không chặn đăng nhập.
     public Task<DateTimeOffset?> GetLockoutEndDateAsync(User user, CancellationToken cancellationToken) =>
         Task.FromResult(user.Status == "disabled" ? DateTimeOffset.MaxValue : (DateTimeOffset?)null);
+    // SetLockoutEndDateAsync: Adapter Identity hiện không lưu thời hạn khóa đăng nhập; việc khóa tài khoản dùng status, không có bộ đếm lockout tự động ở đây.
     public Task SetLockoutEndDateAsync(User user, DateTimeOffset? lockoutEnd, CancellationToken cancellationToken) => Task.CompletedTask;
+    // IncrementAccessFailedCountAsync: Adapter hiện trả 0 và không lưu số lần sai mật khẩu; bảo vệ tần suất đăng nhập nằm ở TrafficLimitsMiddleware.
     public Task<int> IncrementAccessFailedCountAsync(User user, CancellationToken cancellationToken) => Task.FromResult(0);
+    // ResetAccessFailedCountAsync: Callback tương thích Identity, hiện không có bộ đếm thất bại để reset trong schema tài khoản.
     public Task ResetAccessFailedCountAsync(User user, CancellationToken cancellationToken) => Task.CompletedTask;
+    // GetAccessFailedCountAsync: Trả 0 theo adapter hiện tại; không được dùng giá trị này để khẳng định hệ thống đã đếm số lần đăng nhập sai.
     public Task<int> GetAccessFailedCountAsync(User user, CancellationToken cancellationToken) => Task.FromResult(0);
+    // GetLockoutEnabledAsync: Cho Identity coi tài khoản disabled là bị khóa; phối hợp với GetLockoutEndDateAsync chặn login.
     public Task<bool> GetLockoutEnabledAsync(User user, CancellationToken cancellationToken) => Task.FromResult(user.Status == "disabled");
+    // SetLockoutEnabledAsync: Callback tương thích Identity không thay status; admin thay trạng thái tài khoản qua service quản trị.
     public Task SetLockoutEnabledAsync(User user, bool lockoutEnabled, CancellationToken cancellationToken) => Task.CompletedTask;
 
     // Dispose: Không tự dispose DbContext: container DI quản lý vòng đời của dependency này.

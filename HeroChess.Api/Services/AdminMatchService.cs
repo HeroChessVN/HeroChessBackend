@@ -7,6 +7,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Dựng dữ liệu tra cứu trận cho quản trị từ metadata, participant, đội hình frozen và action log đã lưu.
+/// </summary>
 public sealed class AdminMatchService(AppDbContext db)
 {
     // ListAsync: Danh sách trận với bộ lọc mode/status/khoảng thời gian; phân trang keyset theo thời điểm tạo.

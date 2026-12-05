@@ -7,6 +7,9 @@ using Microsoft.Extensions.Options;
 
 namespace HeroChess.Api.Auth;
 
+/// <summary>
+/// Dựng principal cho Identity từ tài khoản và security stamp; các claim này được bảo vệ trong token khi đăng nhập.
+/// </summary>
 public sealed class UserClaimsPrincipalFactory(AppDbContext db, IOptions<IdentityOptions> options) : IUserClaimsPrincipalFactory<User>
 {
     // CreateAsync: Tạo ClaimsPrincipal gồm user ID, tên, email, role và security stamp để Identity phát hành token.

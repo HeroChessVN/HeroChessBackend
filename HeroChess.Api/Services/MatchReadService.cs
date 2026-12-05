@@ -12,6 +12,10 @@ using System.Threading.RateLimiting;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Đọc snapshot/nước hợp lệ và tính forecast với kiểm quyền, projection, cache và giới hạn tài nguyên; không nhận bàn
+/// cờ tùy ý từ client.
+/// </summary>
 public sealed class MatchReadService(AppDbContext db, TimeProvider clock, PlayerProfileService profiles, ILogger<MatchReadService> logger,
     HeroNameLookup heroNames)
 {
@@ -27,6 +31,7 @@ public sealed class MatchReadService(AppDbContext db, TimeProvider clock, Player
         PermitLimit = 1, QueueLimit = 4, QueueProcessingOrder = QueueProcessingOrder.OldestFirst
     });
 
+    // ForecastAsync: Xác thực lần kích hoạt Lam Sơn, gom request trùng, giới hạn tài nguyên và cache kết quả; không cho client gửi bàn cờ tự chọn để phân tích.
     public async Task<object> ForecastAsync(Guid playerId, Guid matchId, int version, CommandSkillDispatcher dispatcher, CancellationToken ct)
     {
         if (version < 1) throw new ApiException(400, "INVALID_FORECAST_VERSION", "A positive activation sequence is required.");
@@ -100,6 +105,7 @@ public sealed class MatchReadService(AppDbContext db, TimeProvider clock, Player
         finally { gate.Release(); }
     }
 
+    // ValidateForecastAsync: Kiểm action Lam Sơn thuộc actor và còn trên nhánh hiện hành sau Undo; gọi lại trước/sau search để bắt thay đổi khi đang đợi.
     private async Task<Guid> ValidateForecastAsync(Guid playerId, Guid matchId, int version, CancellationToken ct)
     {
         var actor = await db.MatchParticipants.AsNoTracking().SingleOrDefaultAsync(p => p.MatchId == matchId && p.PlayerId == playerId, ct)
@@ -134,6 +140,7 @@ public sealed class MatchReadService(AppDbContext db, TimeProvider clock, Player
         }
         return action.Id;
 
+        // Tạo lỗi 404 thống nhất khi lần kích hoạt Lam Sơn không tồn tại, sai quyền hoặc không còn thuộc nhánh hiện hành.
         static ApiException ForecastNotFound() => new(404, "FORECAST_NOT_FOUND", "No valid forecast activation exists on this match branch.");
     }
     // StateAsync: Authorize rồi đọc match/state hiện tại, báo chưa start nếu chưa có bàn cờ.
@@ -173,6 +180,7 @@ public sealed class MatchReadService(AppDbContext db, TimeProvider clock, Player
         return new XiangqiRulesEngine().GenerateLegalActions(state).Select(x => new LegalMoveDto(x.PieceId, x.From.X, x.From.Y, x.To.X, x.To.Y, x.CapturedPieceId)).ToArray();
     }
 
+    // HeroActionsAsync: Sinh đích active Quang Trung khi caller là bên tới lượt và không review; endpoint chỉ đọc, không thực hiện hành động.
     public async Task<IReadOnlyList<LegalMoveDto>> HeroActionsAsync(Guid playerId, Guid matchId, Guid pieceId, CancellationToken ct)
     {
         var side = await db.MatchParticipants.AsNoTracking().Where(x => x.MatchId == matchId && x.PlayerId == playerId)

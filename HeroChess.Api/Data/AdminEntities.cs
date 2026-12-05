@@ -41,6 +41,9 @@ public sealed class GiftCodeRecipient
     public Guid PlayerId { get; set; }
 }
 
+/// <summary>
+/// Bản ghi một lần player đổi mã: mã nguồn, thứ tự đổi, thời điểm và snapshot phần thưởng đã xử lý để truy vết.
+/// </summary>
 public sealed class GiftCodeRedemption
 {
     public Guid Id { get; set; }
@@ -54,6 +57,9 @@ public sealed class GiftCodeRedemption
     public DateTimeOffset RedeemedAt { get; set; }
 }
 
+/// <summary>
+/// Liên kết một Gift Code với Hero trong bundle phần thưởng; tách khỏi quyền Hero mà player đã nhận sau khi đổi.
+/// </summary>
 public sealed class GiftCodeRewardHero
 {
     public Guid GiftCodeId { get; set; }

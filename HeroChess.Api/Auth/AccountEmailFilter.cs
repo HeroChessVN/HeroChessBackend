@@ -19,6 +19,7 @@ public sealed class AccountEmailFilter(IOptions<AccountEmailOptions> options) : 
         RateLimitPartition.GetFixedWindowLimiter(key, _ => new() { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     private readonly FixedWindowRateLimiter global = new(new() { PermitLimit = 60, Window = TimeSpan.FromHours(1), QueueLimit = 0 });
 
+    // InvokeAsync: Filter bao quanh Identity API: chuẩn hóa lỗi đăng nhập, kiểm tra email và giới hạn gửi thư, định dạng phản hồi xác minh cho trang web.
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var email = context.Arguments.Select(a => a switch
@@ -66,10 +67,12 @@ public sealed class AccountEmailFilter(IOptions<AccountEmailOptions> options) : 
         return result;
     }
 
+    // IsValidEmail: Kiểm tra email tại biên API, loại khoảng trắng ngoài, ký tự điều khiển và địa chỉ không hợp lệ.
     public static bool IsValidEmail(string email) => email.Length is > 0 and <= 254 && email == email.Trim() &&
         !email.Any(char.IsControl) && new EmailAddressAttribute().IsValid(email) &&
         MailAddress.TryCreate(email, out var parsed) && parsed.Address == email;
 
+    // Check: Giới hạn gửi email theo IP, digest địa chỉ nhận và toàn hệ thống; được luồng xác minh/reset dùng trước khi gửi thư.
     public void Check(string email, string address)
     {
         using var ip = addresses.AttemptAcquire(address);
@@ -82,6 +85,7 @@ public sealed class AccountEmailFilter(IOptions<AccountEmailOptions> options) : 
         Require(all, 3600);
     }
 
+    // Require: Chuyển kết quả rate limiter bị từ chối thành 429 kèm thời gian thử lại, dùng trong Check.
     private static void Require(RateLimitLease lease, int fallback)
     {
         if (!lease.IsAcquired)
@@ -89,5 +93,6 @@ public sealed class AccountEmailFilter(IOptions<AccountEmailOptions> options) : 
                 ? Math.Max(1, (int)Math.Ceiling(time.TotalSeconds)) : fallback);
     }
 
+    // Dispose: Giải phóng các limiter khi filter singleton kết thúc vòng đời ứng dụng.
     public void Dispose() { emails.Dispose(); addresses.Dispose(); global.Dispose(); }
 }

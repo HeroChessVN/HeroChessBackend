@@ -37,6 +37,9 @@ public static class AdminPermissions
     ];
 }
 
+/// <summary>
+/// Mã quyền quản trị và mô tả hiển thị để UI chọn/giải thích phạm vi truy cập.
+/// </summary>
 public sealed record AdminPermissionDto(string Key, string Description);
 
 // ---------- Hero ----------
@@ -68,7 +71,13 @@ public sealed record AdminHeroUpsertRequest(string? Code, string Name, string Cl
 public sealed record AdminHeroUpdateRequest(string? Name, int? SetupPoints, bool? IsEnabled, string? AssetKey, string? Description,
     Guid? TraitId, string? Reason, bool? IsStarter = null, bool? IsInShop = null, Guid? CharacterId = null);
 
+/// <summary>
+/// ID, mã và tên nhân vật lịch sử để form Hero liên kết các biến thể về cùng nhân vật.
+/// </summary>
 public sealed record AdminHistoricalCharacterDto(Guid Id, string Code, string Name);
+/// <summary>
+/// Các nhân vật và model được phép chọn trong form tạo/sửa Hero của AdminWeb.
+/// </summary>
 public sealed record AdminHeroOptionsDto(IReadOnlyList<AdminHistoricalCharacterDto> Characters, IReadOnlyList<string> ModelKeys);
 
 // AdminHeroFactionRequest: Gán phe cho hero (thiết kế: tối đa một phe mỗi hero).
@@ -81,9 +90,18 @@ public sealed record AdminSkillDto(Guid Id, string Code, string Name, Guid? Fact
 // AdminSkillUpdateRequest: Sửa metadata của skill; không cho sửa hiệu ứng khi chưa có luật thiết kế.
 public sealed record AdminSkillUpdateRequest(string? Name, string? Description, bool? IsEnabled, int? MaxUses, int? CooldownTurns, string? Reason);
 
+/// <summary>
+/// Một trường timer kỹ năng gồm nhãn, giá trị hiện tại và miền số được phép để UI dựng form chỉnh sửa.
+/// </summary>
 public sealed record AdminSkillTimerDto(string Key, string Label, int? Value, int Min, int Max);
+/// <summary>
+/// Thông tin timer của một skill/trait, Hero liên quan, ràng buộc và revision để kiểm cập nhật trên dữ liệu mới nhất.
+/// </summary>
 public sealed record AdminSkillTimingDto(Guid Id, string Kind, string Code, string Name, string? FactionCode,
     IReadOnlyList<string> Heroes, IReadOnlyList<AdminSkillTimerDto> Timers, string Revision, string? Constraint);
+/// <summary>
+/// Yêu cầu sửa các timer theo khóa trường, kèm revision và lý do; service kiểm giá trị rồi ghi audit.
+/// </summary>
 public sealed record AdminSkillTimingUpdateRequest(string Revision, IReadOnlyDictionary<string, int> Values, string Reason);
 
 // AdminFactionDto: Phe kèm số hero và số skill thuộc phe.
@@ -107,6 +125,9 @@ public sealed record AdminShopHeroDto(AdminHeroDto Hero, bool Purchasable, long 
 // AdminShopHeroPageDto: Trang danh sách cửa hàng.
 public sealed record AdminShopHeroPageDto(IReadOnlyList<AdminShopHeroDto> Items, string? NextCursor, int Total);
 
+/// <summary>
+/// Một cosmetic bàn cờ/bộ quân trong danh sách shop quản trị, gồm loại, giá Xu dạng chuỗi và trạng thái bán/hiển thị.
+/// </summary>
 public sealed record AdminShopCosmeticDto(Guid Id, string Kind, string Code, string Name, string CoinPrice, bool IsEnabled);
 
 // AdminShopUpdateRequest: Sửa giá và khả dụng trong cửa hàng.
@@ -247,10 +268,22 @@ public sealed record AdminGiftCodeDto(Guid Id, string Code, string RewardKind, i
     bool IsActive, int RedemptionCount, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
     string Audience = "all", string UsageMode = "per_player", IReadOnlyList<GiftCodePlayerDto>? Recipients = null, GiftCodeRewardsDto? Rewards = null);
 
+/// <summary>
+/// Thông tin nhận diện một Hero trong bundle Gift Code để client trình bày phần thưởng.
+/// </summary>
 public sealed record GiftCodeHeroDto(Guid HeroId, string HeroName, string HeroCode);
+/// <summary>
+/// Xu và danh sách Hero trong kết quả thưởng, kèm Hero bị bỏ qua nếu đã sở hữu; không tự thực hiện việc cấp thưởng.
+/// </summary>
 public sealed record GiftCodeRewardsDto(int CoinAmount, IReadOnlyList<GiftCodeHeroDto> Heroes, IReadOnlyList<Guid>? SkippedHeroIds = null);
 
+/// <summary>
+/// Định danh, tên hiển thị và UID của player cho bộ chọn người nhận Gift Code.
+/// </summary>
 public sealed record GiftCodePlayerDto(Guid PlayerId, string DisplayName, string Uid);
+/// <summary>
+/// Một trang player tìm kiếm cho Gift Code, kèm cursor tiếp và tổng số khớp bộ lọc.
+/// </summary>
 public sealed record GiftCodePlayerPageDto(IReadOnlyList<GiftCodePlayerDto> Items, string? NextCursor, int Total);
 
 // AdminGiftCodePageDto: Trang danh sách gift code.
@@ -295,5 +328,12 @@ public sealed record AdminCreateAccountRequest(string Email, string DisplayName,
 // AdminUpdatePermissionsRequest: Thay toàn bộ quyền của một admin.
 public sealed record AdminUpdatePermissionsRequest(IReadOnlyList<string> Permissions);
 
+/// <summary>
+/// Dữ liệu sửa email, tên và trạng thái một admin, kèm lý do phục vụ validation và audit.
+/// </summary>
 public sealed record AdminUpdateAccountRequest(string Email, string DisplayName, string Status, string Reason);
+/// <summary>
+/// Mật khẩu admin mới và lý do thay đổi; service giao Identity kiểm chính sách/hash, không trả mật khẩu trong
+/// response.
+/// </summary>
 public sealed record AdminSetPasswordRequest(string NewPassword, string Reason);

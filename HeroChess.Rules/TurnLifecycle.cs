@@ -9,16 +9,30 @@ using HeroChess.Rules.Skills;
 /// </summary>
 public static class TurnLifecycle
 {
+    /// <summary>
+    /// Trạng thái sau xử lý đầu lượt cùng các sự kiện hết hiệu ứng, gỡ vật cản và giảm hồi chiêu để caller lưu/phát đồng
+    /// bộ.
+    /// </summary>
     public sealed record LifecycleResult(
         GameState State,
         IReadOnlyList<EffectExpiredEvent> ExpiredEffects,
         IReadOnlyList<ObstacleRemovedEvent> RemovedStakes,
         IReadOnlyList<CooldownDecrementedEvent> DecrementedCooldowns);
 
+    /// <summary>
+    /// Sự kiện một hiệu ứng kết thúc do hết thời gian trong TurnLifecycle, kèm định danh hiệu ứng/kỹ năng và bên tạo.
+    /// </summary>
     public sealed record EffectExpiredEvent(Guid EffectId, Guid SkillId, Side Creator, string Code);
+    /// <summary>
+    /// Sự kiện gỡ vật cản trong vòng đời lượt, có ID, vị trí, loại và liên kết hiệu ứng nếu có.
+    /// </summary>
     public sealed record ObstacleRemovedEvent(Guid ObstacleId, BoardPoint Position, string Kind, Guid? EffectId);
+    /// <summary>
+    /// Sự kiện giảm hồi chiêu của một slot skill theo bên và giá trị còn lại; caller dùng để ghi/phát thay đổi lượt.
+    /// </summary>
     public sealed record CooldownDecrementedEvent(Side Side, int SlotNo, Guid SkillId, int NewCooldown);
 
+    // Apply: Clone rồi giảm CD, hiệu ứng, bẫy và vật cản theo một lượt chung; caller đánh dấu ProcessedTurns và lưu để không tick hai lần.
     public static LifecycleResult Apply(GameState state, Side sideToMove)
     {
         var next = state.Clone();
@@ -151,6 +165,7 @@ public static class TurnLifecycle
             state.ProcessedTurns[side].Add(turnIndex);
     }
 
+    // GetStakeEffectId: Tra liên kết EffectId của vật cản khi lifecycle phát event hết hạn; không tìm lại từ catalog hiện tại.
     private static Guid? GetStakeEffectId(GameState state, ObstacleState stake) =>
         state.StakeMetadata.TryGetValue(stake.ObstacleId, out var meta) ? meta.EffectId : null;
 

@@ -9,8 +9,13 @@ using Npgsql;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Quản lý Gift Code và bundle thưởng; khi player đổi mã, khóa dữ liệu rồi cấp Xu/Hero và ghi redemption trong một
+/// transaction.
+/// </summary>
 public sealed class AdminGiftCodeService(AppDbContext db, AdminAuditWriter audit, TimeProvider clock)
 {
+    // PlayersAsync: Tìm player bằng tiêu chí và cursor để admin chọn người nhận Gift Code.
     public async Task<GiftCodePlayerPageDto> PlayersAsync(string? query, string sort, string? cursor, int limit, CancellationToken ct)
     {
         if (sort is not ("name" or "uid")) throw new ApiException(400, "INVALID_SORT", "sort must be name or uid.");
@@ -40,6 +45,7 @@ public sealed class AdminGiftCodeService(AppDbContext db, AdminAuditWriter audit
         return new(page, next, total);
     }
 
+    // RecipientsAsync: Đọc hồ sơ các player trong danh sách người nhận đã chỉ định của mã quà.
     private async Task<Dictionary<Guid, IReadOnlyList<GiftCodePlayerDto>>> RecipientsAsync(IEnumerable<Guid> giftIds, CancellationToken ct)
     {
         var ids = giftIds.ToArray();
@@ -50,6 +56,7 @@ public sealed class AdminGiftCodeService(AppDbContext db, AdminAuditWriter audit
         return rows.GroupBy(x => x.GiftCodeId).ToDictionary(g => g.Key, g => (IReadOnlyList<GiftCodePlayerDto>)g.Select(x => x.Player).ToArray());
     }
 
+    // RewardsAsync: Đọc và mô tả gói Hero/Xu cấu hình cho Gift Code để form quản trị và chi tiết mã hiển thị thống nhất.
     private async Task<Dictionary<Guid, GiftCodeRewardsDto>> RewardsAsync(IReadOnlyList<GiftCode> codes, CancellationToken ct)
     {
         if (codes.Count == 0) return [];

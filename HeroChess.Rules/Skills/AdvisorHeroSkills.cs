@@ -2,10 +2,16 @@ using System.Text.Json;
 
 namespace HeroChess.Rules.Skills;
 
+/// <summary>
+/// Luật active của các Hero Sĩ được hỗ trợ: kiểm tham số, sinh mục tiêu và áp dụng đổi chỗ/bảo vệ Tướng theo từng
+/// implementation key.
+/// </summary>
 public static class AdvisorHeroSkills
 {
+    // IsActive: Nhận diện key active Sĩ được hỗ trợ để API, bot và catalog đi vào cùng nhánh handler.
     public static bool IsActive(string? key) => key is SkillKeys.LeLaiSwapGeneral or SkillKeys.TranThuDoGeneralShield;
 
+    // TryReadParameters: Đọc CD và duration hợp lệ của active Sĩ từ cấu hình; dùng cả lúc khóa đội hình và thực thi skill.
     public static bool TryReadParameters(string? key, JsonElement? parameters, out int cooldown, out int duration)
     {
         cooldown = duration = 0;
@@ -14,6 +20,7 @@ public static class AdvisorHeroSkills
         return key == SkillKeys.LeLaiSwapGeneral ||
             Positive(obj, "durationTurns", out duration) && duration >= 2 && cooldown > duration;
 
+        // Đọc một tham số JSON nguyên dương; thiếu, sai kiểu hoặc không dương thì báo không hợp lệ.
         static bool Positive(JsonElement obj, string key, out int value)
         {
             value = 0;
@@ -22,6 +29,7 @@ public static class AdvisorHeroSkills
         }
     }
 
+    // Execute: Thực thi Lê Lai đổi chỗ hoặc Trần Thủ Độ tạo Khiên cho Tướng sau kiểm quân, mục tiêu, root và timer; trả clone hoặc lỗi.
     public static CommandSkillResult Execute(GameState state, Side actor, Guid pieceId, string key, JsonElement target)
     {
         if (state.SideToMove != actor) return Fail("WRONG_TURN", "It is not this side's turn.");
@@ -67,8 +75,11 @@ public static class AdvisorHeroSkills
         receiver.Effects.Add(new EffectState(SkillKeys.ShieldEffect, pieceId, duration, state.TurnIndex));
         return CommandSkillResult.Success(next, new object[] { new { type = "shield.applied", pieceId = generalId } });
 
+        // Trả thất bại kỹ năng kèm state ban đầu và mã lỗi; không áp dụng thay đổi đang thử hoặc tiêu hồi chiêu.
         CommandSkillResult Fail(string code, string message) => CommandSkillResult.Failure(state, code, message);
+        // Kiểm quân còn hiệu ứng giữ chân đang có thời gian dương để chặn active di chuyển/đổi chỗ tương ứng.
         static bool Rooted(PieceState piece) => piece.Effects.Any(e => e.Code == FactionSkillHandler.Rooted && e.RemainingTurns > 0);
+        // Kiểm ô nằm trong cung 3×3 của đúng phe, dùng giới hạn target của active Sĩ.
         static bool InPalace(Side side, BoardPoint point) => point.X is >= 3 and <= 5 &&
             (side == Side.Red ? point.Y is >= 0 and <= 2 : point.Y is >= 7 and <= 9);
     }

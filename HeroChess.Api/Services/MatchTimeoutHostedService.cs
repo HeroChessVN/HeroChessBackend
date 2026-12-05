@@ -5,6 +5,10 @@ using Microsoft.Extensions.Options;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Worker định kỳ xử lý deadline chọn đội hình/lượt; tạo scope và gọi luồng có kiểm version/khóa để tránh timeout nhầm
+/// lượt mới.
+/// </summary>
 public sealed class MatchTimeoutHostedService(IServiceScopeFactory scopes, TimeProvider clock, IOptions<MatchRuntimeOptions> options,
     ILogger<MatchTimeoutHostedService> logger) : BackgroundService
 {

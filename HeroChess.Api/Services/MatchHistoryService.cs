@@ -8,6 +8,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Đọc lịch sử, đội hình và replay theo quyền người xem; dựng kết quả từ snapshot/log và lọc dữ liệu bí mật trước khi
+/// trả.
+/// </summary>
 public sealed class MatchHistoryService(AppDbContext db, PlayerProfileService profiles, HeroNameLookup heroNames)
 {
     // ListAsync: Phân trang keyset theo thời điểm/ID; chỉ liệt kê trận actor tham gia. Lọc theo mode và kết quả nếu có.

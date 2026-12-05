@@ -7,8 +7,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Quản lý catalog Hero, phe, skill và timer; kiểm tra model/tham số/revision và ghi audit, không viết lại snapshot
+/// của trận đã chốt.
+/// </summary>
 public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWriter audit, HeroChess.Rules.Skills.CommandSkillRegistry skillRegistry)
 {
+    // HeroOptionsAsync: Tải nhân vật lịch sử, loại quân và model dùng cho form Hero; không tạo Hero hoặc tự bật model mới.
     public async Task<AdminHeroOptionsDto> HeroOptionsAsync(CancellationToken ct) => new(
         await db.HistoricalCharacters.AsNoTracking().OrderBy(c => c.Name).Select(c => new AdminHistoricalCharacterDto(c.Id, c.Code, c.Name)).ToArrayAsync(ct),
         AdminHeroModels.Keys);
@@ -46,7 +51,7 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
         return new(dtos, next, total);
     }
 
-    // HeroDetailAsync: Chi tiết hero kèm skin, số chủ sở hữu, doanh thu và lịch sử đổi giá.
+    // HeroDetailAsync: Chi tiết Hero, số chủ sở hữu, doanh thu và lịch sử giá; trường skin/team skill legacy được trả rỗng.
     public async Task<AdminHeroDetailDto> HeroDetailAsync(Guid heroId, CancellationToken ct)
     {
         var hero = await db.Heroes.AsNoTracking().SingleOrDefaultAsync(x => x.Id == heroId, ct)
@@ -164,7 +169,7 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
         return await SkillDtosAsync(skills, ct);
     }
 
-    // UpdateSkillAsync: Sửa metadata skill; không cho sửa hiệu ứng/cooldown khi luật thiết kế chưa chốt.
+    // UpdateSkillAsync: Sửa metadata, số lần dùng và CD, kiểm cấu hình skill trước lưu; form timer chuyên biệt dùng UpdateSkillTimingAsync có revision và duration/root.
     public async Task<AdminSkillDto> UpdateSkillAsync(Guid actorId, Guid skillId, AdminSkillUpdateRequest request, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -292,8 +297,10 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
             skill.IsEnabled && skillRegistry.IsRegistered(skill.ImplementationKey) ? "LIVE" : "DRAFT")).ToArray();
     }
 
+    // EmptyToNull: Chuẩn hóa chuỗi catalog sau trim để phân biệt dữ liệu trống trong các luồng cập nhật.
     private static string? EmptyToNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
+    // RequireModel: Chặn bật Hero thật chưa có model trong danh sách Unity được đóng gói; fixture test được xử lý riêng.
     private static void RequireModel(Hero hero)
     {
         if (hero.IsEnabled && !hero.IsTestFixture && !AdminHeroModels.HasModel(hero.Name, hero.AssetKey))

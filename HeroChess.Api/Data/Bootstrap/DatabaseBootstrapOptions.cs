@@ -3,6 +3,10 @@
 // Dùng để ngăn chặn accident chạy dev seed trên production connection trong môi trường Development.
 namespace HeroChess.Api.Data.Bootstrap;
 
+/// <summary>
+/// Các cờ điều khiển bootstrap/seed và xác định DB production; service startup dùng chúng để từ chối thao tác seed
+/// không phù hợp.
+/// </summary>
 public sealed class DatabaseBootstrapOptions
 {
     public bool Enabled { get; set; }

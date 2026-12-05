@@ -22,6 +22,9 @@ public sealed record MatchSidePlayerDto(string Side, bool IsBot,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlayerProfileDto? Player,
     bool IsSelf = false, BotInfoDto? Bot = null);
 
+/// <summary>
+/// Độ khó và phiên bản strategy/search profile công khai của bot trong ticket, state hoặc lịch sử trận.
+/// </summary>
 public sealed record BotInfoDto(string Difficulty, string StrategyVersion, string SearchProfileVersion);
 
 // CatalogDto: Gói catalog để client xây đội hình.
@@ -144,13 +147,37 @@ public sealed record ReplayPageDto(Guid MatchId, IReadOnlyList<ReplayEntryDto> E
 
 // PurchaseHeroDto: Kết quả mua, số coin đã trừ và số dư.
 public sealed record PurchaseHeroDto(Guid HeroId, bool Acquired, string CoinBalance, string Charged);
+/// <summary>
+/// Thông tin bàn cờ hiển thị trong catalog, gồm giá, asset/preview và quyền sở hữu của player đang xem.
+/// </summary>
 public sealed record BoardCosmeticDto(Guid Id, string Code, string Name, string CoinPrice, string AssetKey, string PreviewKey, bool IsOwned);
+/// <summary>
+/// Danh sách bàn cờ khả dụng và mã bàn cờ hiện đang trang bị theo tài khoản.
+/// </summary>
 public sealed record BoardCosmeticCatalogDto(IReadOnlyList<BoardCosmeticDto> Items, string SelectedCode);
+/// <summary>
+/// Mã bàn cờ player muốn trang bị; server tự xác định tài khoản và kiểm quyền sở hữu.
+/// </summary>
 public sealed record EquipBoardCosmeticRequest(string Code);
+/// <summary>
+/// Kết quả mua bàn cờ: món đã nhận, số dư hiện tại và khoản Xu đã tính cho lần mua; tiền biểu diễn bằng chuỗi.
+/// </summary>
 public sealed record PurchaseBoardCosmeticDto(Guid BoardCosmeticId, bool Acquired, string CoinBalance, string Charged);
+/// <summary>
+/// Thông tin bộ quân hiển thị trong catalog cùng giá, asset/preview và quyền sở hữu của player hiện tại.
+/// </summary>
 public sealed record PieceCosmeticDto(Guid Id, string Code, string Name, string CoinPrice, string AssetKey, string PreviewKey, bool IsOwned);
+/// <summary>
+/// Danh sách bộ quân khả dụng và mã bộ quân đang trang bị theo tài khoản.
+/// </summary>
 public sealed record PieceCosmeticCatalogDto(IReadOnlyList<PieceCosmeticDto> Items, string SelectedCode);
+/// <summary>
+/// Mã bộ quân player yêu cầu trang bị; không mang theo thay đổi Hero, SP hoặc luật trận.
+/// </summary>
 public sealed record EquipPieceCosmeticRequest(string Code);
+/// <summary>
+/// Kết quả mua bộ quân cùng trạng thái cấp món, số dư hiện tại và khoản Xu đã trả của giao dịch.
+/// </summary>
 public sealed record PurchasePieceCosmeticDto(Guid PieceCosmeticId, bool Acquired, string CoinBalance, string Charged);
 // UpdatePriceRequest: Giá coin dạng chuỗi và lý do chỉnh.
 public sealed record UpdatePriceRequest(string CoinPrice, string? Reason = null);
@@ -171,14 +198,29 @@ public sealed record RankingPageDto(IReadOnlyList<RankingEntryDto> Items, string
 public sealed record MyRankingDto(int? Rank, Guid PlayerId, string DisplayName, int Rating,
     int GamesPlayed, int Wins, int Draws, int Losses, int Total);
 
+/// <summary>
+/// Hồ sơ công khai của player gồm mô tả, xếp hạng và số Hero sở hữu; không chứa credential hoặc email riêng tư.
+/// </summary>
 public sealed record PublicPlayerProfileDto(PlayerProfileDto Player, string Description, MyRankingDto Ranking, int OwnedHeroCount = 0);
+/// <summary>
+/// Một trận trong lịch sử được phép công khai: kết quả, hai bên, thay đổi Elo, thời lượng và khả năng xem replay.
+/// </summary>
 public sealed record PublicMatchListItemDto(Guid MatchId, string Mode, string Status, string? Side,
     string? Result, string? EndReason, DateTimeOffset CreatedAt, DateTimeOffset? EndedAt,
     string? Outcome, int? EloBefore, int? EloAfter, int? EloDelta, double? DurationSeconds,
     bool ReplayAvailable, IReadOnlyList<MatchSidePlayerDto> Sides);
+/// <summary>
+/// Trang lịch sử trận công khai gồm danh sách và cursor để lấy trang kế tiếp.
+/// </summary>
 public sealed record PublicMatchPageDto(IReadOnlyList<PublicMatchListItemDto> Items, string? NextCursor);
+/// <summary>
+/// Một bên trong chi tiết trận công khai, gồm player/bot, kết quả, Elo trước/sau và đội hình đã chốt.
+/// </summary>
 public sealed record PublicMatchSideDto(string Side, PlayerProfileDto? Player, bool IsBot,
     string? Outcome, int? EloBefore, int? EloAfter, MatchSideLineupDto Lineup);
+/// <summary>
+/// Chi tiết trận được phép công khai: trạng thái, mốc thời gian, hai bên, số action và khả năng xem replay.
+/// </summary>
 public sealed record PublicMatchDetailDto(Guid MatchId, string Mode, string Status, string? Result,
     string? EndReason, DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset? EndedAt,
     IReadOnlyList<PublicMatchSideDto> Sides, bool ReplayAvailable, int ActionCount);

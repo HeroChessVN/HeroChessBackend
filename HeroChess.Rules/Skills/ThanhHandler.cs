@@ -26,6 +26,7 @@ public sealed class ThanhHandler : ICommandSkillHandler
 {
     public string ImplementationKey => SkillKeys.Thanh;
 
+    // Execute: Đặt Thành tạm ở ô trống thuộc nửa bàn mình với thời hạn frozen; engine xử lý chặn đường và Pháo phá Thành.
     public CommandSkillResult Execute(CommandSkillContext ctx)
     {
         var duration = SkillTiming.Duration(ctx, 6);

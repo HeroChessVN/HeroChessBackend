@@ -1,9 +1,14 @@
 namespace HeroChess.Rules.Skills;
 
+/// <summary>
+/// Handler Khiên: kiểm quân đồng minh sống và chưa có bảo vệ hiệu lực, gắn effect có duration từ snapshot skill rồi
+/// trả trạng thái mới.
+/// </summary>
 public sealed class KhienHandler : ICommandSkillHandler
 {
     public string ImplementationKey => SkillKeys.Khien;
 
+    // Execute: Kiểm quân đồng minh sống và chưa có Khiên còn hiệu lực, gắn bảo vệ theo duration frozen; dispatcher xử lý CD và caller tiêu lượt.
     public CommandSkillResult Execute(CommandSkillContext ctx)
     {
         var duration = SkillTiming.Duration(ctx, 4);

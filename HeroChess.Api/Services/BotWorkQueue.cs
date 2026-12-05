@@ -3,6 +3,9 @@ using System.Threading.Channels;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Một công việc bot gồm MatchId, version cần xử lý và timestamp enqueue phục vụ bỏ việc cũ/đo độ trễ queue.
+/// </summary>
 public sealed record BotWorkItem(Guid MatchId, int Version, long EnqueuedAt);
 
 // Pending includes in-flight jobs. A failed TryWrite must release its dedup key for maintenance retry.
@@ -17,6 +20,9 @@ public sealed class BotWorkQueue
     public int Waiting { get { lock (_gate) return _waiting; } }
     public int InFlight { get { lock (_gate) return _inFlight.Count; } }
 
+    /// <summary>
+    /// Tạo Channel có sức chứa từ 1 đến 4.096 và bộ theo dõi công việc; capacity sai bị từ chối trước khi nhận job bot.
+    /// </summary>
     public BotWorkQueue(int capacity)
     {
         if (capacity is < 1 or > 4096) throw new ArgumentOutOfRangeException(nameof(capacity));
@@ -24,6 +30,7 @@ public sealed class BotWorkQueue
         { SingleReader = false, FullMode = BoundedChannelFullMode.Wait });
     }
 
+    // Schedule: Thử enqueue match/version và gộp job trùng; nếu đầy thì thả key để maintenance có thể lên lịch lại.
     public bool Schedule(Guid matchId, int version)
     {
         lock (_gate)
@@ -39,6 +46,7 @@ public sealed class BotWorkQueue
         }
     }
 
+    // TakeAsync: Lấy job từ Channel và chuyển bộ đếm từ waiting sang in-flight cho worker và metric.
     public async ValueTask<BotWorkItem> TakeAsync(CancellationToken ct)
     {
         var item = await _channel.Reader.ReadAsync(ct);
@@ -60,6 +68,7 @@ public sealed class BotWorkQueue
             return _inFlight.Contains((item.MatchId, item.Version)) && _runningMatches.TryAdd(item.MatchId, item.Version);
     }
 
+    // Complete: Dọn pending, in-flight và quyền chạy trận sau mỗi job, kể cả stale hoặc lỗi, để lần retry không bị khóa nhầm.
     public void Complete(BotWorkItem item)
     {
         lock (_gate)
@@ -84,5 +93,6 @@ public sealed class BotWorkQueue
         }
     }
 
+    // Count: Ghi metric kết quả enqueue theo nhãn cố định, không tạo nhãn riêng cho từng player hay trận.
     private static void Count(string result) => BotTelemetry.Scheduled.Add(1, new KeyValuePair<string, object?>("result", result));
 }

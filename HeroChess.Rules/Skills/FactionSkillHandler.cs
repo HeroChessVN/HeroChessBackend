@@ -2,8 +2,15 @@ using System.Text.Json;
 
 namespace HeroChess.Rules.Skills;
 
+/// <summary>
+/// Bẫy ẩn theo ô sông: lưu chủ sở hữu, vị trí, lượt hết hạn và thời gian giữ chân khi quân địch kích hoạt.
+/// </summary>
 public sealed record RiverSnare(Side Owner, BoardPoint Position, int ExpiresAt, int? RootDurationTurns = null);
 
+/// <summary>
+/// Handler cho bẫy Trần, dự báo Lam Sơn và Rally Tây Sơn; áp dụng hiệu quả trên clone, còn luồng API điều phối
+/// review/dự báo Lam Sơn.
+/// </summary>
 public sealed class FactionSkillHandler(string key) : ICommandSkillHandler
 {
     public const string Trap = "bach_dang_tran_phap";
@@ -12,8 +19,10 @@ public sealed class FactionSkillHandler(string key) : ICommandSkillHandler
     public const string Rooted = "bach_dang_rooted";
     public string ImplementationKey => key;
 
+    // IsNewFactionSkill: Nhận diện ba implementation key phe hiện hành cho validation catalog và điều kiện đội hình.
     public static bool IsNewFactionSkill(string key) => key is Trap or Forecast or Rally;
 
+    // Execute: Áp dụng bẫy Trần hoặc buff Tốt Tây Sơn vào clone; Lam Sơn được lớp điều phối đánh dấu review và tính dự báo riêng.
     public CommandSkillResult Execute(CommandSkillContext ctx)
     {
         var next = ctx.State.Clone();
@@ -51,9 +60,11 @@ public sealed class FactionSkillHandler(string key) : ICommandSkillHandler
         }
         return CommandSkillResult.Success(next, Array.Empty<object>());
 
+        // Tạo lỗi target bẫy không hợp lệ và giữ state ban đầu khi không chọn được ba ô sông trống, khác nhau.
         CommandSkillResult Invalid() => CommandSkillResult.Failure(ctx.State, "INVALID_TARGET", "Select three distinct empty river cells.");
     }
 
+    // Targets: Tạo một bộ ba ô sông trống ưu tiên trung tâm để bot thử đặt bẫy; không duyệt mọi tổ hợp ba ô.
     public static IEnumerable<object> Targets(GameState state)
     {
         var points = Enumerable.Range(0, 9).OrderBy(x => Math.Abs(x - 4))

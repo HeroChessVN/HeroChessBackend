@@ -7,9 +7,16 @@ using Microsoft.Extensions.Options;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Kết quả kiểm đội hình gồm tổng SP và danh sách lỗi để service quyết định chấp nhận và client chỉ ra mục cần sửa.
+/// </summary>
 public sealed record LineupValidationResult(int TotalSp, int Budget, IReadOnlyList<LineupValidationError> Errors,
     IReadOnlyDictionary<int, string> SlotClasses);
 
+/// <summary>
+/// Kiểm ruleset, đủ slot/class, quyền Hero/cosmetic, giới hạn nhân vật, SP và ba skill hợp lệ trước khi lưu/chốt đội
+/// hình.
+/// </summary>
 public sealed class LineupValidator(AppDbContext db, IOptions<MatchRuntimeOptions> runtime)
 {
     // ValidateAsync: Đọc catalog/ownership và gom tất cả lỗi validation, tổng SP và ánh xạ slot; không ghi DB.

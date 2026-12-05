@@ -8,13 +8,22 @@ using HeroChess.Rules.Skills;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Kết quả chọn hành động bot kèm số node đã đếm, độ sâu hoàn tất và cờ chạm ngân sách; action có thể rỗng khi không
+/// chọn được.
+/// </summary>
 public sealed record BotDecision(JsonElement? Action, int Nodes, int CompletedDepth, bool BudgetExhausted);
 
+/// <summary>
+/// Chọn/mô phỏng hành động bot và dựng biến thể Lam Sơn trên GameState clone; dùng luật chung, profile frozen và ngân
+/// sách, không tự ghi DB.
+/// </summary>
 public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimeProvider? time = null)
 {
     private readonly TimeProvider _clock = time ?? TimeProvider.System;
     private readonly XiangqiRulesEngine _rules = new();
 
+    // Forecast: Mô phỏng Lam Sơn tối đa năm hành động bằng search chọn lọc hai ply; chia chung 256 node, mềm 1 giây và timeout hoàn tất 2 giây.
     public object Forecast(GameState state, RulesetSnapshot rules, IReadOnlyDictionary<Side, FrozenLineup> lineups,
         CancellationToken ct, Side? viewer = null, IReadOnlyList<GameState>? history = null)
     {
@@ -41,6 +50,7 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
             var elapsed = _clock.GetElapsedTime(started).TotalMilliseconds;
             var stepDeadline = elapsed + Math.Max(0, searchMilliseconds - elapsed) / remaining;
             var stepNodes = nodes + Math.Max(0, nodeLimit - nodes) / remaining;
+            // Kiểm tra hủy và mốc node/thời gian của lần tìm kiếm hiện tại; caller dùng để dừng mềm với kết quả đã có.
             bool Stop()
             {
                 CheckCompletion();
@@ -63,6 +73,7 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
         CheckCompletion();
         return new { initialBoard, variation, threats };
 
+        // Dừng forecast khi request bị hủy hoặc phép tính chạm timeout hoàn tất hai giây, độc lập với mốc search mềm.
         void CheckCompletion()
         {
             ct.ThrowIfCancellationRequested();
@@ -70,8 +81,10 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
                 throw new TimeoutException("Forecast computation exceeded its completion limit.");
         }
 
+        // Dựng JSON bàn cờ mô phỏng theo góc nhìn observer; lọc dữ liệu ẩn trước khi trả forecast.
         JsonElement Board(GameState board) => MatchStateProjection.State(GameJson.Element(board), observer);
 
+        // Đổi action đã mô phỏng thành bước forecast có phe, quân/skill, ô đi và bàn cờ sau hành động đã qua projection.
         object Describe(JsonElement action, GameState board, GameState after)
         {
             var piece = action.TryGetProperty("pieceId", out var id) ? board.Pieces.FirstOrDefault(p => p.PieceId == id.GetGuid()) : null;
@@ -83,10 +96,12 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
         }
     }
 
+    // Supports: Kiểm tra state có thể mô phỏng bằng thuật toán hiện tại, từ chối trạng thái legacy chứa cơ chế ẩn không hỗ trợ.
     public static bool Supports(GameState state) => state.PublicRiverStakes || (state.ThdTuongCocStakes.Count == 0 &&
         !state.Obstacles.Any(o => o.Kind == SkillKeys.ObstacleKindThDTuongCoc) &&
         !state.Pieces.Any(p => p.MovementImplementationKey is not null || p.TraitImplementationKey is not null));
 
+    // Choose: Chọn action bot theo profile frozen và ngân sách; loại bẫy đối thủ rồi dùng chọn giả ngẫu nhiên, heuristic hoặc search vị trí.
     public BotDecision Choose(Guid matchId, GameState original, BotConfiguration config, RulesetSnapshot rules,
         IReadOnlyDictionary<Side, FrozenLineup> lineups, CancellationToken ct, IReadOnlyList<GameState>? history = null)
     {
@@ -100,6 +115,7 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
         {
             var budgetStart = _clock.GetTimestamp();
             var visited = 0;
+            // Kiểm tra hủy và mốc node/thời gian của lần tìm kiếm hiện tại; caller dùng để dừng mềm với kết quả đã có.
             bool Stop() { ct.ThrowIfCancellationRequested(); return visited >= config.Limits.Nodes || _clock.GetElapsedTime(budgetStart).TotalMilliseconds >= config.Limits.Milliseconds; }
             var options = SearchPosition(state, rules, lineups, history ?? [], config.Limits.Width, 2, state.SideToMove, Stop, ref visited, out var depth, ct);
             return new(options.FirstOrDefault()?.Action, visited, depth, Stop());
@@ -109,6 +125,7 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
         var guardRecaptures = scoreExchanges || config.StrategyVersion == BotConfiguration.RecaptureStrategy;
         var started = _clock.GetTimestamp();
         var nodes = 0;
+        // Báo đã dùng hết ngân sách node hoặc thời gian mềm của profile bot; không đo thời gian chờ queue hay DB.
         bool Exhausted() => nodes >= limits.Nodes || _clock.GetElapsedTime(started).TotalMilliseconds >= limits.Milliseconds;
         var moves = OrderedMoves(state);
         JsonElement? fallback = moves.Count > 0 ? Move(moves[0]) : MatchCommandService.FindLegalSkillAction(state, _rules, dispatcher);
@@ -166,6 +183,7 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
         if (roots.Count == 0) return new(fallback, nodes, 0, Exhausted());
         var onePly = roots.OrderByDescending(r => r.Score).First();
         var scores = roots.Select(r => r.Score - r.CaptureLoss).ToArray();
+        // Chọn phương án nông tốt nhất đã tính; strategy có guard ăn lại dùng điểm đã trừ tổn thất, strategy còn lại dùng Evaluate.
         JsonElement BestSoFar() => guardRecaptures ? roots[Array.IndexOf(scores, scores.Max())].Action : onePly.Action;
         if (limits.Depth == 1 || Exhausted()) return new(BestSoFar(), nodes, 1, Exhausted());
 
@@ -201,6 +219,7 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
         return new(best, nodes, 2, false);
     }
 
+    // ExchangeLoss: Ước lượng mất quân sau phản ứng đối thủ bằng tối đa hai probe ăn quân và khả năng ăn lại; không phải cây đổi quân đầy đủ.
     private int ExchangeLoss(GameState position, IReadOnlyList<LegalMove> replies, int score, Side actor,
         RulesetSnapshot rules, IReadOnlyDictionary<Side, FrozenLineup> lineups, Func<bool> exhausted, ref int nodes, CancellationToken ct)
     {
@@ -226,9 +245,11 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
         return loss;
     }
 
+    // Simulate: Clone bàn cờ, áp dụng cùng luật move/skill và chuyển lượt như trận thật; trả state cùng phản ứng khi caller cần, không ghi DB.
     public GameState? Simulate(GameState input, JsonElement action, RulesetSnapshot rules, IReadOnlyDictionary<Side, FrozenLineup> lineups) =>
         Simulate(input, action, rules, lineups, out _);
 
+    // Simulate: Clone bàn cờ, áp dụng cùng luật move/skill và chuyển lượt như trận thật; trả state cùng phản ứng khi caller cần, không ghi DB.
     private GameState? Simulate(GameState input, JsonElement action, RulesetSnapshot rules,
         IReadOnlyDictionary<Side, FrozenLineup> lineups, out IReadOnlyList<LegalMove> replies)
     {
@@ -272,8 +293,10 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
         .Select(move => state.Pieces.Single(p => p.PieceId == move.CapturedPieceId).SetupPoints * 100)
         .DefaultIfEmpty(0).Max();
 
+    // OrderedMoves: Sinh nước đi hợp lệ và chuyển sang thứ tự ưu tiên để các nhánh bot cũ có fallback ổn định.
     private IReadOnlyList<LegalMove> OrderedMoves(GameState state) => OrderMoves(state, _rules.GenerateLegalActions(state));
 
+    // OrderMoves: Xếp nước thường tránh Cọc trước rồi ưu tiên ăn quân SP cao, dùng tọa độ làm tie-break ổn định.
     private static IReadOnlyList<LegalMove> OrderMoves(GameState state, IReadOnlyList<LegalMove> moves)
     {
         return moves.OrderBy(m => m.InterceptedByStake)
@@ -281,6 +304,7 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
             .ThenBy(m => m.From.X).ThenBy(m => m.From.Y).ThenBy(m => m.To.X).ThenBy(m => m.To.Y).ToArray();
     }
 
+    // Candidates: Ghép nước thường và skill thành beam hữu hạn cho chiến lược tactical cũ; không phải danh sách toàn bộ nước hợp lệ.
     private IEnumerable<JsonElement> Candidates(GameState state, IReadOnlyList<LegalMove> moves, int width)
     {
         // shortcut: bounded beam, not exhaustive minimax; increase width only after measured server capacity.
@@ -289,6 +313,7 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
         foreach (var move in moves.Skip(4).Take(Math.Max(0, width - 4))) yield return Move(move);
     }
 
+    // ActionSkillCandidates: Xen ứng viên active Hero và command skill để một nhóm không chiếm hết các vị trí đầu beam.
     private IEnumerable<JsonElement> ActionSkillCandidates(GameState state)
     {
         using var heroes = MatchTurnRules.HeroCandidates(state, _rules).GetEnumerator();
@@ -303,6 +328,7 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
         }
     }
 
+    // SkillCandidates: Sinh mục tiêu mẫu cho các skill đã sẵn sàng theo vòng qua slot; search vẫn mô phỏng và xác thực trước khi chọn.
     public static IEnumerable<JsonElement> SkillCandidates(GameState state)
     {
         // Round-robin slots: a structure's 90 targets must not hide later ready skills.
@@ -321,6 +347,7 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
         }
         finally { foreach (var stream in streams) stream.Dispose(); }
 
+        // Sinh target theo implementation của một team skill rồi dựng action JSON; mỗi ứng viên vẫn phải được mô phỏng kiểm luật.
         IEnumerable<JsonElement> ForSkill(SkillState skill)
         {
             IEnumerable<object> targets = skill.ImplementationKey switch
@@ -339,9 +366,11 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
         }
     }
 
+    // Move: Đóng gói LegalMove thành JSON action mà cả bot commit và mô phỏng đều đọc được.
     private static JsonElement Move(LegalMove move) => JsonSerializer.SerializeToElement(new
         { type = "move", pieceId = move.PieceId, to = new { x = move.To.X, y = move.To.Y } }, GameJson.Options);
 
+    // Evaluate: Chấm kết quả terminal hoặc chênh lệch SP, tiến Tốt và chiếu theo actor; score tìm kiếm không phải Elo hay xác suất thắng.
     private int Evaluate(GameState state, Side actor)
     {
         if (state.Result is not null) return state.Result == "draw" ? 0 : state.Result == (actor == Side.Red ? "red_win" : "black_win") ? 1_000_000 : -1_000_000;

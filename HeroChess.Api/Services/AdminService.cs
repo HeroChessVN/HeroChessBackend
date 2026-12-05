@@ -7,6 +7,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Cập nhật giá Hero/cosmetic với khóa hàng và audit trong cùng transaction; cung cấp truy vấn nhật ký quản trị.
+/// </summary>
 public sealed class AdminService(AppDbContext db, TimeProvider clock)
 {
     // UpdateHeroPriceAsync: Chuyển yêu cầu đổi giá hero vào logic transaction chung.
@@ -15,8 +18,10 @@ public sealed class AdminService(AppDbContext db, TimeProvider clock)
     // UpdateCosmeticPriceAsync: Chuyển yêu cầu đổi giá cosmetic vào logic transaction chung.
     public Task<AdminPriceDto> UpdateCosmeticPriceAsync(Guid actorId, Guid id, UpdatePriceRequest request, CancellationToken ct) =>
         UpdatePrice(actorId, id, "cosmetic", request, ct);
+    // UpdateBoardPriceAsync: Khóa giá bàn cờ, kiểm request cập nhật và ghi audit nguyên tử; dùng cho API admin sửa giá cosmetic.
     public Task<AdminPriceDto> UpdateBoardPriceAsync(Guid actorId, Guid id, UpdatePriceRequest request, CancellationToken ct) =>
         UpdatePrice(actorId, id, "board_cosmetic", request, ct);
+    // UpdatePiecePriceAsync: Khóa giá bộ quân, kiểm request cập nhật và ghi audit nguyên tử; không đổi giá giao dịch đã ghi trước đó.
     public Task<AdminPriceDto> UpdatePiecePriceAsync(Guid actorId, Guid id, UpdatePriceRequest request, CancellationToken ct) =>
         UpdatePrice(actorId, id, "piece_cosmetic", request, ct);
 

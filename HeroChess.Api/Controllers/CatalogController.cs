@@ -11,11 +11,17 @@ using Microsoft.Extensions.Options;
 
 namespace HeroChess.Api.Controllers;
 
+/// <summary>
+/// API trả ruleset, loại quân, Hero, phe và kỹ năng hiện hành để client dựng thư viện và đội hình; đọc catalog qua
+/// AppDbContext.
+/// </summary>
 [ApiController]
 [Authorize(Policy = AccountPolicies.Account)]
 [Route("api/v1")]
 public sealed class CatalogController(AppDbContext db, ICurrentUser current, IOptions<MatchRuntimeOptions> runtime) : ControllerBase
 {
+    // API: GET /api/v1/catalog.
+    // Luồng: CatalogController.Catalog → AppDbContext; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
     [HttpGet("catalog")]
     // Catalog: Gộp ruleset/class/slot/hero/faction/team skill thành DTO, gắn IsOwned theo player.
     public async Task<ActionResult<CatalogDto>> Catalog(CancellationToken cancellationToken)
@@ -46,11 +52,14 @@ public sealed class CatalogController(AppDbContext db, ICurrentUser current, IOp
                     x.Parameters.RootElement.Clone(), x.Eligibility.RootElement.Clone(), x.MaxUses, x.CooldownTurns, x.AssetKey, x.Description)).ToArray()));
     }
 
+    // API: GET /api/v1/me/heroes.
+    // Luồng: CatalogController.OwnedHeroes → AppDbContext; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
     [HttpGet("me/heroes"), Authorize(Policy = AccountPolicies.Player)]
     // OwnedHeroes: Trả danh sách hero ID player đang sở hữu.
     public async Task<ActionResult<IReadOnlyList<Guid>>> OwnedHeroes(CancellationToken cancellationToken) =>
         Ok(await db.PlayerHeroes.AsNoTracking().Where(x => x.PlayerId == current.UserId).OrderBy(x => x.HeroId).Select(x => x.HeroId).ToListAsync(cancellationToken));
 
+    // Trait: Chuyển metadata năng lực Hero thành DTO catalog; client dùng tên, mô tả và tham số để trình bày thẻ kỹ năng.
     private static TraitDto Trait(HeroTrait trait) => new(trait.Id, trait.Code, trait.Name, trait.Kind,
         trait.ImplementationKey, trait.Parameters.RootElement.Clone(),
         trait.ImplementationKey == SkillKeys.ThDTuongCoc ? BachDangGiang.PublicDescription : trait.Description);

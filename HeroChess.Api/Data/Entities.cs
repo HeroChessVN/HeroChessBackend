@@ -7,7 +7,14 @@ namespace HeroChess.Api.Data;
 // Role là discriminator EF (TPH), không nhận quyền từ request. Không lưu trực tiếp User chưa phân loại.
 public class User
 {
+    /// <summary>
+    /// Cho Identity tạo tài khoản tạm và EF Core vật thể hóa bản ghi; các giá trị mặc định được khai báo tại property.
+    /// </summary>
     public User() { }
+    /// <summary>
+    /// Gán discriminator vai trò khi lớp Player/Admin khởi tạo tài khoản; các trường còn lại dùng giá trị khởi tạo của
+    /// entity.
+    /// </summary>
     protected User(string role) => Role = role;
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Uid { get; private set; } = null!;
@@ -66,7 +73,7 @@ public sealed class HistoricalCharacter { public Guid Id { get; set; } public st
 public sealed class HeroTrait { public Guid Id { get; set; } public string Code { get; set; } = ""; public string Name { get; set; } = ""; public string Kind { get; set; } = ""; public string ImplementationKey { get; set; } = ""; public JsonDocument Parameters { get; set; } = JsonDocument.Parse("{}"); public string? Description { get; set; } }
 // Hero: Nội dung hero trong catalog: class, SP, trait, giá và cờ bật/fixture.
 public sealed class Hero { public Guid Id { get; set; } public string Code { get; set; } = ""; public Guid? CharacterId { get; set; } public string ClassCode { get; set; } = ""; public Guid? TraitId { get; set; } public string Name { get; set; } = ""; public short SetupPoints { get; set; } public long CoinPrice { get; set; } public bool IsStarter { get; set; } public bool IsEnabled { get; set; } public bool IsInShop { get; set; } public bool IsTestFixture { get; set; } public string? AssetKey { get; set; } public string? Description { get; set; } public HeroTrait? Trait { get; set; } }
-// Faction: Danh mục phe; ngưỡng skill cụ thể còn chờ thiết kế.
+// Faction: Danh mục phe của Hero; điều kiện dùng skill phe được đọc từ TeamSkill.Eligibility qua FactionSkillEligibility.
 public sealed class Faction { public Guid Id { get; set; } public string Code { get; set; } = ""; public string Name { get; set; } = ""; public string? Description { get; set; } }
 // HeroFaction: Liên kết hero–phe; schema hiện cho nhiều link, luật thiết kế mới chỉ cho một phe mỗi hero.
 public sealed class HeroFaction { public Guid HeroId { get; set; } public Guid FactionId { get; set; } }
@@ -87,6 +94,10 @@ public sealed class SavedLineupSkill { public Guid LineupId { get; set; } public
 // GameMatch: Metadata trận và ruleset frozen; không chứa trực tiếp danh sách quân hiện tại.
 public sealed class GameMatch { public Guid Id { get; set; } public string Mode { get; set; } = ""; public string Status { get; set; } = "selecting"; public Guid RulesetId { get; set; } public JsonDocument RulesetSnapshot { get; set; } = JsonDocument.Parse("{}"); public string ContentVersion { get; set; } = "development"; public string? Result { get; set; } public string? EndReason { get; set; } public DateTimeOffset CreatedAt { get; set; } public DateTimeOffset? StartedAt { get; set; } public DateTimeOffset? EndedAt { get; set; } public DateTimeOffset? SettledAt { get; set; } public List<MatchParticipant> Participants { get; set; } = new(); public MatchState? State { get; set; } }
 
+/// <summary>
+/// Phòng riêng trước/giữa các ván Custom: giữ chủ phòng, mã mời, trạng thái và trận hiện hành cùng dấu hiện diện liên
+/// quan.
+/// </summary>
 public sealed class CustomRoom
 {
     public Guid Id { get; set; }
@@ -98,6 +109,9 @@ public sealed class CustomRoom
     public List<CustomRoomMember> Members { get; set; } = new();
 }
 
+/// <summary>
+/// Thành viên đang ở một phòng Custom và ghế được giữ; các khóa DB ngăn một player chiếm nhiều membership hiện hành.
+/// </summary>
 public sealed class CustomRoomMember
 {
     public Guid RoomId { get; set; }
@@ -106,6 +120,9 @@ public sealed class CustomRoomMember
     public DateTimeOffset LastSeenAt { get; set; }
 }
 
+/// <summary>
+/// Ghi yêu cầu đấu lại theo phòng và request ID để retry trả đúng trận mới, thay vì tạo nhiều trận từ một ý định.
+/// </summary>
 public sealed class CustomRoomRematch
 {
     public Guid RoomId { get; set; }

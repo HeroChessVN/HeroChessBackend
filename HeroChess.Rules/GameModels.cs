@@ -63,13 +63,13 @@ public sealed class PieceState
     }
 }
 
-// EffectState: Dữ liệu hiệu ứng trên quân; chưa đồng nghĩa có engine xử lý hiệu ứng.
+// EffectState: Hiệu ứng trên quân như Khiên, khóa chân và buff Tốt; engine đọc tác dụng, lifecycle cập nhật thời hạn.
 public sealed record EffectState(string Code, Guid? SourcePieceId, int? RemainingTurns, int? CreatedAtTurn = null);
 // ObstacleState: Vật cản tại một ô trong state.
 public sealed record ObstacleState(Guid ObstacleId, BoardPoint Position, string Kind, int? RemainingLifetime = null, int? CreatedAtTurn = null);
 // PendingEffectState: Dữ liệu hiệu ứng chờ, chưa có cơ chế resolution hoàn chỉnh.
 public sealed record PendingEffectState(string Code, Side Owner, int? ExpiresAtTurn);
-// SkillState: Charge/cooldown của một skill theo bên; hiện chủ yếu là dữ liệu snapshot.
+// SkillState: Skill và số lần dùng/CD runtime theo từng bên; dispatcher xác thực trước dùng, lifecycle giảm CD theo lượt chung.
 public sealed record SkillState(int SlotNo, Guid SkillId, int? UsesRemaining, int CooldownRemaining, string ImplementationKey,
     string? Name = null, string? Description = null, JsonElement? Parameters = null,
     int? CooldownTurns = null, int? CooldownStartedAtTurn = null);

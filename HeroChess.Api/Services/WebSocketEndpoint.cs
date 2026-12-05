@@ -9,6 +9,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Điểm nhận socket gốc ASP.NET Core: kiểm origin/vé/phiên, xử lý subscribe/command và gửi ACK hoặc lỗi qua hub.
+/// </summary>
 public static class WebSocketEndpoint
 {
     // HandleAsync: Kiểm tra Origin/ticket, giới hạn payload/tần suất; authorize trước subscribe, trả ACK duplicate và dọn connection khi ngắt.

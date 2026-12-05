@@ -4,8 +4,12 @@ using OpenTelemetry.Resources;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Đăng ký meter OpenTelemetry và exporter OTLP khi bật cấu hình quan sát; lấy endpoint/header từ cấu hình môi trường.
+/// </summary>
 public static class BotObservability
 {
+    // AddBotObservability: Đăng ký metric bot/runtime/database và OTLP khi cấu hình bật; không xuất token hay credential vào log.
     public static IServiceCollection AddBotObservability(this IServiceCollection services, IConfiguration configuration)
     {
         if (!configuration.GetValue<bool>("Observability:Enabled")) return services;

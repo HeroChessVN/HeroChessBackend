@@ -8,6 +8,7 @@ namespace HeroChess.Api.Services;
 // Pure transitions shared by authoritative commands and bot simulation. No DB, clocks or broadcasting.
 public static class MatchTurnRules
 {
+    // Prepare: Chạy lifecycle một lần cho lượt hiện tại trước command hoặc mô phỏng; ProcessedTurns ngăn tick trùng.
     public static GameState Prepare(GameState state)
     {
         if (TurnLifecycle.IsTurnProcessed(state, state.SideToMove, state.TurnIndex)) return state;
@@ -16,6 +17,7 @@ public static class MatchTurnRules
         return result;
     }
 
+    // ApplySkill: Dùng dispatcher và kiểm an toàn Tướng sau expiry; Lam Sơn của người chơi giữ review, skill khác chuyển lượt ngay.
     public static CommandSkillResult ApplySkill(GameState state, Side actor, FrozenSkillSnapshot skill,
         JsonElement action, CommandSkillDispatcher dispatcher, bool reviewForecast = false)
     {
@@ -34,6 +36,7 @@ public static class MatchTurnRules
         return result;
     }
 
+    // CompleteForecastReview: Kết thúc review Lam Sơn đúng một lần, xóa cờ review rồi hoàn tất hành động và chuyển bên.
     public static GameState CompleteForecastReview(GameState state)
     {
         if (state.ForecastReview is not { } review || review.Owner != state.SideToMove)
@@ -44,6 +47,7 @@ public static class MatchTurnRules
         return next;
     }
 
+    // ApplyHeroSkill: Xác thực quân, mã active và mục tiêu, gọi luật Hero tương ứng rồi kiểm an toàn và tiêu lượt.
     public static CommandSkillResult ApplyHeroSkill(GameState state, JsonElement action, XiangqiRulesEngine engine)
     {
         if (state.ForecastReview is not null)
@@ -89,6 +93,7 @@ public static class MatchTurnRules
         return CommandSkillResult.Success(placed.State, new object[] { activated }.Concat(advisor ? placed.Events : Array.Empty<object>()).ToArray());
     }
 
+    // MoveEvent: Mô tả nước đi đã giải quyết hoặc lần chạm Cọc bằng vị trí thực tế, không dùng ô đích client làm kết quả mặc định.
     public static object MoveEvent(GameState before, MoveAction move, ApplyMoveResult applied)
     {
         if (applied.StakeHit is not { } hit) return new { type = "piece.moved", pieceId = move.PieceId,
@@ -98,6 +103,7 @@ public static class MatchTurnRules
             side = before.ObstacleMetadata[hit.ObstacleId].Placer, victimSide = piece.Side, victimClass = piece.Class, victimName = piece.HeroName };
     }
 
+    // HeroCandidates: Sinh ứng viên active Hero có thể thử cho bot và phép kiểm còn hành động; mỗi ứng viên vẫn cần được mô phỏng xác thực.
     public static IEnumerable<JsonElement> HeroCandidates(GameState state, XiangqiRulesEngine engine)
     {
         if (!state.PublicRiverStakes || state.Result is not null) yield break;
@@ -129,10 +135,12 @@ public static class MatchTurnRules
             }
         }
 
+        // Dựng action hero_active từ quân và target đang xét để bot/kiểm hết hành động dùng cùng cấu trúc command.
         static JsonElement Make(PieceState hero, object target) =>
             GameJson.Element(new { type = "hero_active", pieceId = hero.PieceId, skillCode = hero.TraitImplementationKey, target });
     }
 
+    // AdvanceSkill: Tăng version, turn index và counted actions, reset chuỗi timeout actor và chuyển bên sau một skill hoàn tất.
     private static void AdvanceSkill(GameState next, Side actor)
     {
         next.Version++; next.TurnIndex++; next.CountedActions++;
@@ -140,6 +148,7 @@ public static class MatchTurnRules
         next.SideToMove = actor == Side.Red ? Side.Black : Side.Red;
     }
 
+    // AfterAction: Chuẩn bị lifecycle của bên kế tiếp rồi xét kết thúc trận; dùng chung trong commit thật và search bot để tránh lệch luật.
     public static (GameState State, object[] Events, IReadOnlyList<LegalMove> Replies) AfterAction(GameState next, RulesetSnapshot rules, CommandSkillDispatcher dispatcher)
     {
         if (next.ForecastReview is not null) return (next, [], []);
@@ -159,6 +168,7 @@ public static class MatchTurnRules
         return (next, events.ToArray(), replies);
     }
 
+    // Finish: Xét hết nước bằng legal list đầy đủ cùng skill hợp lệ rồi mới áp action limit; không coi beam bot rỗng là chiếu bí.
     public static IReadOnlyList<LegalMove> Finish(GameState state, RulesetSnapshot rules, CommandSkillDispatcher dispatcher)
     {
         if (state.Result is not null || state.ForecastReview is not null) return [];
@@ -174,6 +184,7 @@ public static class MatchTurnRules
         return state.Result is null ? replies : [];
     }
 
+    // ApplyActionLimit: Khi chưa có kết quả trực tiếp và đủ giới hạn hành động, so SP frozen quân sống; bằng nhau hòa.
     public static void ApplyActionLimit(GameState state, int limit)
     {
         if (state.Result is not null || state.CountedActions < limit) return;

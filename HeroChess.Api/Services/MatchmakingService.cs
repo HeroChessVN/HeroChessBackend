@@ -8,6 +8,10 @@ using Microsoft.Extensions.Options;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Quản lý ticket và trạng thái bận trong process, ghép Ranked hoặc tạo Bot/Custom rồi lưu trận cùng participant và
+/// chính sách frozen.
+/// </summary>
 public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOptions<MatchmakingOptions> options,
     IOptions<MatchRuntimeOptions> runtime, CatalogVersionService catalogVersions, RatingPolicy ratings, RewardPolicy rewards)
 {
@@ -39,6 +43,7 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
         finally { _admission.Release(); }
     }
 
+    // CreateTicketAsync: Kiểm tra tài khoản bận, giữ reservation và ghép ticket trong cửa sổ Elo; ghép xong mới lưu match/participant.
     private async Task<MatchmakingTicketDto> CreateTicketAsync(Guid playerId, string mode, BotConfiguration botConfig, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -116,6 +121,7 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
     // Release: Bỏ reservation của player sau settlement để có thể queue tiếp.
     public void Release(Guid playerId, Guid matchId) => _reservations.TryRemove(new KeyValuePair<Guid, Guid>(playerId, matchId));
 
+    // ReleaseFinishedReservationAsync: Dọn reservation còn sót khi trận đã terminal để player có thể vào hàng hoặc phòng mới.
     private async Task ReleaseFinishedReservationAsync(Guid playerId, CancellationToken ct)
     {
         if (!_reservations.TryGetValue(playerId, out var matchId) || matchId == Guid.Empty) return;
@@ -166,6 +172,7 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
         return match.Id;
     }
 
+    // NewMatchAsync: Tạo selecting match với ruleset, nội dung và policy thưởng/Elo frozen; dùng chung cho ranked, bot và phòng riêng.
     private async Task<GameMatch> NewMatchAsync(AppDbContext db, string mode, CancellationToken ct)
     {
         var ruleset = await db.Rulesets.AsNoTracking().SingleAsync(x => x.IsActive, ct);

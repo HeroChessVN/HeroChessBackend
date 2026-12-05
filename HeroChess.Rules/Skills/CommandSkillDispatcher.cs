@@ -21,6 +21,7 @@ public sealed record FrozenSkillSnapshot(
 /// </summary>
 public static class FrozenSkillSnapshotFactory
 {
+    // FromSkillState: Ghép metadata runtime skill với CD frozen thành dữ liệu dispatcher dùng, không đọc catalog mới giữa trận.
     public static FrozenSkillSnapshot FromSkillState(SkillState skill, int? cooldownTurns = null) =>
         new(skill.SlotNo, skill.SkillId, skill.ImplementationKey ?? "", cooldownTurns ?? skill.CooldownTurns ?? 0, skill.Parameters);
 }
@@ -51,6 +52,10 @@ public sealed class CommandSkillDispatcher
 {
     private readonly CommandSkillRegistry _registry;
 
+    /// <summary>
+    /// Nhận registry handler dùng để phân giải implementation key của skill đã chốt; chưa chạy hoặc tiêu tài nguyên kỹ
+    /// năng.
+    /// </summary>
     public CommandSkillDispatcher(CommandSkillRegistry registry)
     {
         _registry = registry;
@@ -163,6 +168,7 @@ public sealed class CommandSkillDispatcher
         return CommandSkillResult.Success(newState, result.Events, frozenSkill.CooldownTurns);
     }
 
+    // FindSkillState: Tìm skill theo bên và slot trong state trận để kiểm CD/số lần dùng; không lấy slot của đối thủ.
     private static SkillState? FindSkillState(GameState state, Side side, int slotNo)
     {
         if (!state.SkillStates.TryGetValue(side, out var list)) return null;

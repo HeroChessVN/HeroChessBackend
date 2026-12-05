@@ -6,6 +6,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Đọc/cập nhật hồ sơ và ảnh đại diện, chuẩn hóa asset/URL và dựng DTO tài khoản hoặc hồ sơ hiển thị trong trận.
+/// </summary>
 public sealed class PlayerProfileService(AppDbContext db, IHttpContextAccessor http, IConfiguration configuration, IHostEnvironment environment)
 {
     // MaxAvatarBytes: Giới hạn kích thước ảnh đại diện tải lên từ máy.

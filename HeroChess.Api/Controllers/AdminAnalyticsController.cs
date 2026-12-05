@@ -7,12 +7,17 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace HeroChess.Api.Controllers;
 
+/// <summary>
+/// API số liệu tổng quan, cân bằng nội dung và phân tích bot; chuyển bộ lọc thời gian đến AdminAnalyticsService.
+/// </summary>
 [ApiController]
 [Authorize(Policy = AccountPolicies.Admin)]
 [Route("api/v1/admin")]
 public sealed class AdminAnalyticsController(AdminAnalyticsService analytics) : ControllerBase
 {
     // Stats: Số liệu tổng quan cho dashboard.
+    // API: GET /api/v1/admin/stats.
+    // Luồng: AdminAnalyticsController.Stats → AdminAnalyticsService.StatsAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
     [HttpGet("stats")]
     [Authorize(Policy = AccountPolicies.ReadAll)]
     public async Task<ActionResult<AdminStatsDto>> Stats([FromQuery] DateTimeOffset? from = null,
@@ -20,6 +25,8 @@ public sealed class AdminAnalyticsController(AdminAnalyticsService analytics) : 
         Ok(await analytics.StatsAsync(ct, from, to));
 
     // Balance: Báo cáo cân bằng theo mode (ranked hoặc bot).
+    // API: GET /api/v1/admin/analytics/balance.
+    // Luồng: AdminAnalyticsController.Balance → AdminAnalyticsService.BalanceAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
     [HttpGet("analytics/balance")]
     [Authorize(Policy = AccountPolicies.AnalyticsRead)]
     public async Task<ActionResult<AdminBalanceAnalyticsDto>> Balance([FromQuery] string mode = "ranked",
@@ -27,6 +34,8 @@ public sealed class AdminAnalyticsController(AdminAnalyticsService analytics) : 
         Ok(await analytics.BalanceAsync(mode, from, to, ct));
 
     // Bot: Báo cáo hiệu suất bot, tách khỏi cân bằng PvP.
+    // API: GET /api/v1/admin/analytics/bot.
+    // Luồng: AdminAnalyticsController.Bot → AdminAnalyticsService.BotAnalyticsAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
     [HttpGet("analytics/bot")]
     [Authorize(Policy = AccountPolicies.AnalyticsRead)]
     public async Task<ActionResult<AdminBotAnalyticsDto>> Bot([FromQuery] DateTimeOffset? from = null,

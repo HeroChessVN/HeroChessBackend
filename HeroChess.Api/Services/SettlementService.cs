@@ -6,6 +6,9 @@ using Microsoft.Extensions.Options;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Chốt thưởng Xu/Elo cho trận đã đóng bằng transaction có khóa và dấu settledAt; retry không cộng thưởng lại.
+/// </summary>
 public sealed class SettlementService(AppDbContext db, TimeProvider clock, MatchmakingService matchmaking,
     RewardPolicy rewards, RatingPolicy ratingPolicy, MatchConnectionHub hub)
 {

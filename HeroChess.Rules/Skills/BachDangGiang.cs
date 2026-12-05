@@ -2,11 +2,16 @@ using System.Text.Json;
 
 namespace HeroChess.Rules.Skills;
 
+/// <summary>
+/// Kiểm cấu hình và giải quyết active đặt Cọc của Trần Hưng Đạo; dùng trạng thái và target đã được luồng command xác
+/// định.
+/// </summary>
 public static class BachDangGiang
 {
     public const int DefaultDuration = 3;
     public const string PublicDescription = "Đặt Cọc công khai trên sông. Quân địch không có Khiên bị loại tại Cọc đầu tiên trên đường đi, kể cả ô chân Mã hoặc ô đáp.";
 
+    // TryReadParameters: Đọc CD và thời hạn Cọc dương từ trait để khóa đội hình và thực thi dùng chung quy tắc cấu hình.
     public static bool TryReadParameters(JsonElement? parameters, out int cooldown, out int duration)
     {
         cooldown = SkillKeys.ThDTuongCocCooldownTurns;
@@ -15,10 +20,12 @@ public static class BachDangGiang
         return parameters.Value.ValueKind == JsonValueKind.Object &&
             Read(parameters.Value, "cooldownTurns", ref cooldown) && Read(parameters.Value, "durationTurns", ref duration);
 
+        // Đọc tham số nguyên dương nếu được cung cấp; thiếu trường thì giữ giá trị mặc định, sai kiểu/giá trị thì từ chối.
         static bool Read(JsonElement obj, string key, ref int value) => !obj.TryGetProperty(key, out var field) ||
             (field.ValueKind == JsonValueKind.Number && field.TryGetInt32(out value) && value > 0);
     }
 
+    // Execute: Đặt Cọc công khai từ active Trần Hưng Đạo loại Tượng, kiểm mục tiêu, CD và Cọc đang tồn tại của chính quân tạo.
     public static CommandSkillResult Execute(GameState state, Side actor, Guid pieceId, JsonElement target)
     {
         var hero = state.Pieces.FirstOrDefault(p => p.PieceId == pieceId && p.Side == actor &&

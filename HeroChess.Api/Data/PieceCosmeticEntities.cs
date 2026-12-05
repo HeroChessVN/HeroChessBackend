@@ -1,5 +1,8 @@
 namespace HeroChess.Api.Data;
 
+/// <summary>
+/// Định nghĩa bộ quân/đế quân trong catalog, giá và asset hiển thị; không thay danh tính hoặc chỉ số Hero.
+/// </summary>
 public sealed class PieceCosmetic
 {
     public Guid Id { get; set; }
@@ -11,6 +14,9 @@ public sealed class PieceCosmetic
     public bool IsEnabled { get; set; }
 }
 
+/// <summary>
+/// Quyền sở hữu bộ quân của player và thông tin lần nhận/mua; idempotency key bảo vệ request mua gửi lại.
+/// </summary>
 public sealed class PlayerPieceCosmetic
 {
     public Guid PlayerId { get; set; }
@@ -19,6 +25,9 @@ public sealed class PlayerPieceCosmetic
     public string IdempotencyKey { get; set; } = "";
 }
 
+/// <summary>
+/// Bộ quân player đang trang bị theo tài khoản; độc lập với từng đội hình đã lưu.
+/// </summary>
 public sealed class PlayerPieceLoadout
 {
     public Guid PlayerId { get; set; }

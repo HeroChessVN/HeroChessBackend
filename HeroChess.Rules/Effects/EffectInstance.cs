@@ -88,6 +88,7 @@ public sealed class EffectInstance
     public IReadOnlyDictionary<string, object?> Payload { get; init; } =
         new Dictionary<string, object?>(StringComparer.Ordinal);
 
+    // PayloadString: Đọc trường chuỗi từ payload hiệu ứng cho engine và handler, không tự thực hiện hiệu ứng.
     public string? PayloadString(string key) => Payload.TryGetValue(key, out var value) ? value switch
     {
         string text => text,
@@ -95,6 +96,7 @@ public sealed class EffectInstance
         _ => null
     } : null;
 
+    // PayloadGuid: Đọc GUID từ payload hiệu ứng khi handler cần liên kết tới quân hoặc đối tượng nguồn.
     public Guid? PayloadGuid(string key) => Payload.TryGetValue(key, out var value) ? value switch
     {
         Guid id => id,
@@ -129,8 +131,12 @@ public sealed class EffectInstance
     }
 }
 
+/// <summary>
+/// Chuyển Dictionary với khóa BoardPoint thành dạng JSON và đọc lại khi lưu/đọc snapshot hiệu ứng.
+/// </summary>
 public sealed class PositionControllersJsonConverter : JsonConverter<Dictionary<BoardPoint, Side>>
 {
+    // Read: Đọc bản đồ tọa độ và phe điều khiển từ JSON snapshot vào Dictionary có key BoardPoint cho effect system.
     public override Dictionary<BoardPoint, Side> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         if (reader.TokenType != JsonTokenType.StartObject) throw new JsonException();
@@ -147,6 +153,7 @@ public sealed class PositionControllersJsonConverter : JsonConverter<Dictionary<
         return controllers;
     }
 
+    // Write: Ghi Dictionary tọa độ/phe sang định dạng JSON ổn định để snapshot có thể lưu và đọc lại.
     public override void Write(Utf8JsonWriter writer, Dictionary<BoardPoint, Side> value, JsonSerializerOptions options)
     {
         writer.WriteStartObject();

@@ -22,7 +22,9 @@ public static class AccountPolicies
     public const string ReadPrefix = "admin-read:";
     public const string WritePrefix = "admin-write:";
 
+    // Read: Tạo tên policy quyền đọc theo miền quản trị để controller áp dụng cùng quy tắc phân quyền.
     public static string Read(string domain) => ReadPrefix + domain;
+    // Write: Tạo tên policy quyền ghi theo miền quản trị; không tự cấp quyền cho người gọi.
     public static string Write(string domain) => WritePrefix + domain;
 
     // Const policy names: attribute [Authorize(Policy = ...)] chỉ nhận hằng số biên dịch.
@@ -41,6 +43,7 @@ public static class AccountPolicies
     public const string AdminRead = ReadPrefix + AdminPermissions.Admin;
     public const string AdminWrite = WritePrefix + AdminPermissions.Admin;
 
+    // Configure: Đăng ký policy Account, Player, Admin và quyền từng miền; handler kiểm tra tiếp role, status và SecurityStamp trong DB.
     public static void Configure(AuthorizationOptions options)
     {
         options.AddPolicy(Account, p => p.RequireAuthenticatedUser().AddRequirements(new AccountRequirement(null)));
@@ -54,8 +57,16 @@ public static class AccountPolicies
     }
 }
 
+/// <summary>
+/// Yêu cầu phân quyền theo vai trò, miền quyền quản trị và loại thao tác đọc/ghi; được AccountAuthorizationHandler đối
+/// chiếu với DB.
+/// </summary>
 public sealed record AccountRequirement(string? Role, string? Permission = null, bool Write = false) : IAuthorizationRequirement;
 
+/// <summary>
+/// Kiểm tra role, trạng thái tài khoản, quyền quản trị và security stamp trong DB trước khi cho truy cập endpoint được
+/// bảo vệ.
+/// </summary>
 public sealed class AccountAuthorizationHandler(AppDbContext db, IOptions<IdentityOptions> identity) : AuthorizationHandler<AccountRequirement>
 {
     // Cả role và status phải khớp DB; không chỉ tin claim đã phát hành từ trước.

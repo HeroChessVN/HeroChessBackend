@@ -8,6 +8,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Quản lý vòng đời tài khoản admin qua Identity/EF Core, cập nhật quyền và stamp, kiểm tra ràng buộc và ghi audit.
+/// </summary>
 public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit, UserManager<User> users, TimeProvider clock)
 {
     // ListAsync: Danh sách tài khoản admin kèm quyền đang có.
@@ -38,6 +41,7 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
         return ToDto(await db.Admins.SingleAsync(x => x.Id == account.Id, ct), permissions);
     }
 
+    // UpdateAsync: Khóa admin cần sửa, kiểm tra thông tin mới và trạng thái, cập nhật tài khoản cùng audit trong transaction.
     public async Task<AdminAccountDto> UpdateAsync(Guid actorId, Guid id, AdminUpdateAccountRequest request, CancellationToken ct)
     {
         var email = RequireEmail(request.Email);
@@ -62,6 +66,7 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
         return ToDto(target, permissions ?? [AdminPermissions.Wildcard]);
     }
 
+    // SetPasswordAsync: Đặt mật khẩu admin bằng Identity và cập nhật stamp; dùng từ API quản lý tài khoản, có ghi audit.
     public async Task SetPasswordAsync(Guid actorId, Guid id, AdminSetPasswordRequest request, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(request.NewPassword)) throw new ApiException(400, "PASSWORD_REQUIRED", "A new password is required.");
@@ -77,6 +82,7 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
         await transaction.CommitAsync(ct);
     }
 
+    // DeleteAsync: Xóa mềm admin và thu hồi quyền truy cập; chặn actor tự xóa mình để tránh mất tài khoản đang thao tác.
     public async Task DeleteAsync(Guid actorId, Guid id, string reason, CancellationToken ct)
     {
         if (actorId == id) throw new ApiException(409, "CANNOT_DELETE_SELF", "You cannot delete your own administrator account.");
@@ -95,6 +101,7 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
         await transaction.CommitAsync(ct);
     }
 
+    // LockAsync: Đọc và khóa dòng user_account của admin còn tồn tại trước khi sửa mật khẩu, quyền hoặc trạng thái.
     private async Task<Admin> LockAsync(Guid id, CancellationToken ct)
     {
         var target = await db.Users.FromSqlInterpolated($"SELECT * FROM hero_chess.user_account WHERE id={id} FOR UPDATE")
@@ -103,6 +110,7 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
             : throw new ApiException(404, "ADMIN_NOT_FOUND", "The administrator account was not found.");
     }
 
+    // RequireEmail: Chuẩn hóa và kiểm tra email tại luồng CRUD admin, trả lỗi nghiệp vụ nếu không hợp lệ.
     private static string RequireEmail(string? email)
     {
         var value = email?.Trim() ?? "";
@@ -110,15 +118,17 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
         return value;
     }
 
+    // Check: Chuyển IdentityResult thất bại thành lỗi API 422 để controller và AdminWeb nhận mô tả đúng.
     private static void Check(IdentityResult result, string code)
     {
         if (!result.Succeeded) throw new ApiException(422, code, string.Join(" ", result.Errors.Select(x => x.Description)));
     }
 
+    // ToDto: Chọn thông tin admin được phép trả về cùng quyền; không xuất password hash hoặc SecurityStamp.
     private static AdminAccountDto ToDto(Admin target, string[] permissions) =>
         new(target.Id, target.DisplayName, target.Email, target.Status, permissions, target.CreatedAt);
 
-    // UpdatePermissionsAsync: Thay toàn bộ quyền của một admin; quyền rỗng = mất tất cả, admin phải giữ ít nhất một quyền.
+    // UpdatePermissionsAsync: Thay toàn bộ quyền admin qua Normalize; null/mảng rỗng tương thích thành wildcard, danh sách key không hợp lệ bị từ chối.
     public async Task<AdminAccountDto> UpdatePermissionsAsync(Guid actorId, Guid targetAdminId, AdminUpdatePermissionsRequest request, CancellationToken ct)
     {
         var permissions = Normalize(request.Permissions);
@@ -128,7 +138,7 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
         return new(target.Id, target.DisplayName, target.Email, target.Status, permissions, target.CreatedAt);
     }
 
-    // SetPermissionsAsync: Ghi hoặc xoá dòng quyền của admin trong cùng transaction với audit.
+    // SetPermissionsAsync: Thêm hoặc cập nhật dòng quyền của admin cùng audit; không xóa tài khoản hoặc ghi thay đổi ngoài transaction.
     private async Task SetPermissionsAsync(Guid actorId, Guid targetAdminId, string[] permissions, string action, string? entityRef, CancellationToken ct)
     {
         await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;

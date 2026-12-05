@@ -7,6 +7,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Tạo fingerprint SHA-256 từ nội dung ảnh hưởng gameplay để phát hiện catalog đổi giữa lúc tìm trận và xác nhận đội
+/// hình.
+/// </summary>
 public sealed class CatalogVersionService
 {
     // ComputeAsync: Đọc các trường hero/skill còn dùng trong trận, sắp xếp ổn định, serialize và hash SHA-256.

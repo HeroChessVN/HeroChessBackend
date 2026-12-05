@@ -12,6 +12,7 @@ public sealed class SingleSessionSignInManager(UserManager<User> users, IHttpCon
     IUserConfirmation<User> confirmation)
     : SignInManager<User>(users, accessor, factory, options, logger, schemes, confirmation)
 {
+    // PasswordSignInAsync: Kiểm tra mật khẩu qua Identity rồi đổi stamp khi player đăng nhập thành công; HTTP và WS của phiên cũ bị thu hồi ở bước phân quyền.
     public override async Task<SignInResult> PasswordSignInAsync(User user, string password, bool isPersistent, bool lockoutOnFailure)
     {
         var result = await CheckPasswordSignInAsync(user, password, lockoutOnFailure);

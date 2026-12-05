@@ -11,6 +11,10 @@ using TurnLifecycle = HeroChess.Rules.TurnLifecycle;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Luồng ghi trận chuẩn cho REST, WebSocket và bot: khóa, kiểm actor/version/deadline/dedup, gọi Rules rồi lưu
+/// state/action nguyên tử.
+/// </summary>
 public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks, SettlementService settlement,
     MatchConnectionHub hub, TimeProvider clock, BotTurnScheduler bots, ILogger<MatchCommandService> logger,
     HeroChess.Rules.Skills.CommandSkillDispatcher dispatcher)
@@ -219,6 +223,7 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
         finally { gate.Release(); }
     }
 
+    // FindUndoTargetAsync: Lần ngược nhánh hiện tại tới trước hành động người chơi gần nhất, theo targetSequence của Undo cũ; dùng khi client không chỉ định đích.
     private async Task<int> FindUndoTargetAsync(Guid matchId, int version, string humanSide, CancellationToken ct)
     {
         // ponytail: One indexed read per visited action; use a recursive SQL query if long undo chains make this slow.
@@ -290,6 +295,7 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
         finally { gate.Release(); }
     }
 
+    // TimeoutAsync: Xác thực lại version và deadline dưới khóa trận, hoàn tất review Lam Sơn hoặc xử lý timeout thường rồi lưu action/state nguyên tử.
     public async Task<bool> TimeoutAsync(Guid matchId, int expectedVersion, DateTimeOffset receivedAt, CancellationToken ct)
     {
         var gate = locks.For(matchId); await gate.WaitAsync(ct);
@@ -414,9 +420,11 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
     {
         MatchTurnRules.ApplyActionLimit(state, GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot).ActionLimit);
     }
+    // FinishTurn: Gọi quy tắc kết thúc lượt với ruleset frozen cho luồng timeout; không dùng beam giới hạn của bot để kết luận hết nước.
     private void FinishTurn(GameMatch match, GameState state) =>
         MatchTurnRules.Finish(state, GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot), dispatcher);
 
+    // FindLegalSkillAction: Tìm skill hoặc active Hero hợp lệ để kiểm còn hành động và fallback bot; ưu tiên phương án không gây thua do hazard.
     public static JsonElement? FindLegalSkillAction(GameState state, XiangqiRulesEngine engine, CommandSkillDispatcher dispatcher)
     {
         var side = state.SideToMove;

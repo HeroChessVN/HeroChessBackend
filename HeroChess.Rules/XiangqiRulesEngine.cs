@@ -4,6 +4,10 @@ using HeroChess.Rules.Skills;
 
 namespace HeroChess.Rules;
 
+/// <summary>
+/// Lõi luật bàn cờ: sinh nước hợp lệ, kiểm chiếu/an toàn Tướng và giải quyết nước đi cùng bẫy/vật cản; không truy cập
+/// DB hoặc HTTP.
+/// </summary>
 public sealed class XiangqiRulesEngine
 {
     private static readonly (int dx, int dy)[] Orthogonal = { (1, 0), (-1, 0), (0, 1), (0, -1) };
@@ -75,6 +79,7 @@ public sealed class XiangqiRulesEngine
         return legal;
     }
 
+    // GenerateQuangTrungSpecialMoves: Sinh đích active chạy dài của Quang Trung đúng phe, CD, root và an toàn Tướng; dùng cho API hero-actions và bot.
     public IReadOnlyList<LegalMove> GenerateQuangTrungSpecialMoves(GameState state, Guid pieceId)
     {
         var piece = state.Pieces.FirstOrDefault(p => p.PieceId == pieceId && p.Side == state.SideToMove && IsAlive(p) &&
@@ -102,6 +107,7 @@ public sealed class XiangqiRulesEngine
         return result;
     }
 
+    // ApplyHeroSpecialMove: Xác nhận đích thuộc active legal list, thực hiện nước dài rồi ghi CD của Quang Trung trên state kết quả.
     public ApplyMoveResult ApplyHeroSpecialMove(GameState state, MoveAction action)
     {
         if (state.ForecastReview is not null)
@@ -137,6 +143,7 @@ public sealed class XiangqiRulesEngine
         return ResolveMove(state, action);
     }
 
+    // ResolveMove: Giải quyết nước đã hợp lệ: xét bẫy ẩn trên đường, Cọc, điểm dừng/capture thực tế rồi hoàn tất nước.
     private ApplyMoveResult ResolveMove(GameState state, MoveAction action)
     {
         var moving = state.Pieces.Single(p => p.PieceId == action.PieceId);
@@ -168,12 +175,14 @@ public sealed class XiangqiRulesEngine
         return CompleteMove(state, next, stake);
     }
 
+    // FindPublicStake: Tìm Cọc công khai đầu tiên quân chạm trên đường hoặc chân Mã; chỉ trả Cọc đối địch còn có tác dụng.
     private static ObstacleState? FindPublicStake(GameState state, PieceState piece, BoardPoint to)
     {
         if (!state.PublicRiverStakes || state.ThdTuongCocStakes.Count == 0 ||
             piece.Position is not { } from || piece.Effects.Any(e => e.Code == SkillKeys.ShieldEffect && e.RemainingTurns > 0))
             return null;
 
+        // Tìm Cọc đối phương còn hiệu lực tại ô xét với metadata chủ sở hữu phù hợp để giải quyết tương tác khi quân đi qua.
         ObstacleState? At(BoardPoint point) => state.Obstacles.FirstOrDefault(o => o.Position == point &&
             o.Kind == SkillKeys.ObstacleKindThDTuongCoc && o.RemainingLifetime is > 0 &&
             state.ObstacleMetadata.TryGetValue(o.ObstacleId, out var owner) && owner.Placer != piece.Side);
@@ -183,6 +192,7 @@ public sealed class XiangqiRulesEngine
         return null;
     }
 
+    // CompleteMove: Hoàn tất nước với đổi lượt và kiểm hậu quả mất Tướng/an toàn do hazard; phân biệt kết quả thật với ô đích dự định.
     private ApplyMoveResult CompleteMove(GameState state, GameState next, ObstacleState? stakeHit = null, bool snareHit = false)
     {
         next.Version++;
@@ -201,15 +211,17 @@ public sealed class XiangqiRulesEngine
         return ApplyMoveResult.Success(next, stakeHit);
     }
 
-    // ApplyTeamSkill: Stub trả SKILL_NOT_IMPLEMENTED; hiện chưa có dispatcher skill.
+    // ApplyTeamSkill: Entry legacy chưa thực thi; API đang dùng MatchTurnRules.ApplySkill và CommandSkillDispatcher, không đi qua stub này.
     public ApplyMoveResult ApplyTeamSkill(GameState state, int skillSlot) =>
         ApplyMoveResult.Failure(state, "SKILL_NOT_IMPLEMENTED", $"Team skill slot {skillSlot} has no implemented handler.");
 
+    // IsSafeAfterPublicExpiry: Kiểm an toàn Tướng hiện tại và sau bước hết hiệu ứng công khai; không giải bẫy ẩn để làm lộ ô bẫy qua legal list.
     public bool IsSafeAfterPublicExpiry(GameState state, Side actor, bool turnAdvanced = false)
     {
         if (IsInCheck(state, actor)) return false;
         if (state.SkillTimingVersion < 2) return true;
         var turn = state.TurnIndex + (turnAdvanced ? 0 : 1);
+        // Xác định timer có giảm ở lượt kế tiếp không; bỏ qua timer vừa tạo trong lượt hiện tại khi kiểm an toàn sau hết hạn.
         bool Ticks(int? created) => created != turn - 1;
         // Only clone for a public boundary that can change king safety; never resolve hidden snares here.
         var expires = state.Pieces.Any(p => p.Effects.Any(e => e.RemainingTurns == 1 && Ticks(e.CreatedAtTurn)) ||
@@ -459,9 +471,11 @@ public sealed class XiangqiRulesEngine
         return next;
     }
 
+    // IsRooted: Đọc hiệu ứng khóa chân còn hạn để chặn sinh nước di chuyển của quân.
     private static bool IsRooted(PieceState piece) =>
         piece.Effects.Any(e => e.Code == FactionSkillHandler.Rooted && e.RemainingTurns > 0);
 
+    // CrossedCells: Liệt kê các ô một nước đi chạm, gồm chân Mã khi phù hợp; dùng giải bẫy theo đường đi thay vì chỉ ô đích.
     private static IEnumerable<BoardPoint> CrossedCells(PieceClass @class, BoardPoint from, BoardPoint to)
     {
         var dx = to.X - from.X;
@@ -489,6 +503,7 @@ public sealed class XiangqiRulesEngine
         piece.TraitState[SkillKeys.HoanhSocChargedKey] = 1;
     }
 
+    // IsQuangTrung: Nhận diện Tướng có movement/trait Quang Trung từ dữ liệu frozen trước khi sinh hoặc thực hiện active đặc biệt.
     private static bool IsQuangTrung(PieceState piece) => piece.Class == PieceClass.General &&
         (piece.TraitImplementationKey == SkillKeys.QuangTrungSpecialMove ||
          piece.TraitImplementationKey == "general.orthogonal_range_3" ||

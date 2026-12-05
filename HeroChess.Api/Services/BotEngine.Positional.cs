@@ -5,8 +5,16 @@ using HeroChess.Rules.Skills;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Phần tìm kiếm vị trí của BotEngine: chọn beam đa dạng, minimax hai ply chọn lọc, điểm phòng thủ/phát triển và phạt
+/// lặp.
+/// </summary>
 public sealed partial class BotEngine
 {
+    /// <summary>
+    /// Phần tìm kiếm vị trí của BotEngine: chọn beam đa dạng, minimax hai ply chọn lọc, điểm phòng thủ/phát triển và phạt
+    /// lặp.
+    /// </summary>
     private sealed record SearchOption(JsonElement Action, GameState Next, IReadOnlyList<LegalMove> Replies, int Score);
 
     // Selective two-ply minimax. Finish a whole iteration before replacing its shallow result.
@@ -85,6 +93,7 @@ public sealed partial class BotEngine
         return refined.OrderByDescending(x => x.Score).ToArray();
     }
 
+    // PositionMoves: Xếp nước theo tránh Cọc, ăn quân, cứu quân bị đe dọa và cải thiện vị trí trước khi cắt beam.
     private IReadOnlyList<LegalMove> PositionMoves(GameState state, IReadOnlyList<LegalMove> legal)
     {
         var enemy = state.SideToMove == Side.Red ? Side.Black : Side.Red;
@@ -97,6 +106,7 @@ public sealed partial class BotEngine
             .ThenBy(x => x.From.X).ThenBy(x => x.From.Y).ThenBy(x => x.To.X).ThenBy(x => x.To.Y).ToArray();
     }
 
+    // PositionCandidates: Dành chỗ cho các quân khác nhau, nước ăn và skill trong beam; giảm tình trạng nhiều nước của một Xe lấn hết ứng viên.
     private IEnumerable<JsonElement> PositionCandidates(GameState state, IReadOnlyList<LegalMove> moves, int width)
     {
         // Reserve distinct pieces and skills rather than filling the beam with one rook's coordinates.
@@ -113,6 +123,7 @@ public sealed partial class BotEngine
         foreach (var move in moves.Except(selected)) yield return Move(move);
     }
 
+    // PositionSkills: Ưu tiên mục tiêu skill bảo vệ quân hoặc chặn đường ăn thẳng; đây là xếp hạng heuristic, không thay kiểm tra luật.
     private IEnumerable<JsonElement> PositionSkills(GameState state)
     {
         var enemy = state.SideToMove == Side.Red ? Side.Black : Side.Red;
@@ -124,6 +135,7 @@ public sealed partial class BotEngine
             ? a.Action.GetProperty("pieceId").ToString() : a.Action.GetProperty("slot").ToString()).ToArray();
         return first.Concat(ordered.Except(first)).Select(a => a.Action);
 
+        // Ước lượng giá trị bảo vệ của target skill từ quân đang bị ăn hoặc đường ăn thẳng có thể bị chặn; chỉ dùng xếp ứng viên.
         int Benefit(JsonElement action)
         {
             if (!action.TryGetProperty("target", out var target)) return 0;
@@ -135,11 +147,14 @@ public sealed partial class BotEngine
                 m.From.Y == m.To.Y && point.Y == m.From.Y && Between(point.X, m.From.X, m.To.X))
                 .Select(Value).DefaultIfEmpty(-1).Max();
         }
+        // Cho điểm quân đang bị đe dọa: Tướng 1.000, các quân khác SP nhân 100; dùng xếp target phòng thủ.
         int Value(LegalMove capture) => state.Pieces.Single(p => p.PieceId == capture.CapturedPieceId) is { Class: PieceClass.General } ? 1000 :
             state.Pieces.Single(p => p.PieceId == capture.CapturedPieceId).SetupPoints * 100;
+        // Kiểm số nguyên nằm hẳn giữa hai đầu mút, dùng xác định ô skill có chắn đường ăn ngang/dọc hay không.
         static bool Between(int n, int a, int b) => n > Math.Min(a, b) && n < Math.Max(a, b);
     }
 
+    // PositionValue: Tính điểm phát triển và trung tâm theo loại quân, hướng tiến của phe; dùng cho move ordering và đánh giá Hard/Lam Sơn.
     private static int PositionValue(PieceState p, BoardPoint position)
     {
         var advance = p.Side == Side.Red ? position.Y : 9 - position.Y;
@@ -155,6 +170,7 @@ public sealed partial class BotEngine
         };
     }
 
+    // PositionScore: Cộng Evaluate với vị trí, mobility, root và ô thoát Tướng có chặn mức; dùng chung cho Hard và Lam Sơn.
     private int PositionScore(GameState state, Side actor, IReadOnlyList<LegalMove> replies)
     {
         if (state.Result is not null) return Evaluate(state, actor);
@@ -183,6 +199,7 @@ public sealed partial class BotEngine
         return score;
     }
 
+    // ActionCost: Trừ chi phí cơ hội khi tiêu lượt cho skill: team skill 18, active Hero 8, move 0; không tự cấm skill trong thế yên.
     private static int ActionCost(JsonElement action)
     {
         var type = action.GetProperty("type").GetString();
@@ -191,6 +208,7 @@ public sealed partial class BotEngine
         return type == "team_skill" ? 18 : 8;
     }
 
+    // RepeatCost: Phạt thế lặp trong tám state gần nhất, mỗi lần 16 tối đa 48; không tạo luật hòa vì lặp nước.
     private static int RepeatCost(GameState next, IReadOnlyList<GameState> history, Side observer)
     {
         if (next.Result is not null) return 0;
@@ -198,6 +216,7 @@ public sealed partial class BotEngine
         return Math.Min(48, history.TakeLast(8).Count(p => PositionKey(p, observer) == key) * 16);
     }
 
+    // PositionKey: Rút gọn thế nhìn từ observer để so lặp, bỏ độ lớn một số timer và bẫy đối thủ; không dùng làm hash xác thực.
     private static string PositionKey(GameState state, Side observer)
     {
         var text = new StringBuilder().Append(state.SideToMove).Append('|');

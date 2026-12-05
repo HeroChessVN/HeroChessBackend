@@ -10,7 +10,7 @@ public sealed record FrozenLineup(Guid LineupId, int Revision, int TotalSp, IRea
 public sealed record FrozenPiece(int SlotNo, Guid HeroId, string ClassCode, int SetupPoints, int StartX, int StartY, Guid? CosmeticId,
     string? HeroName = null, string? MovementImplementationKey = null, string? TraitKind = null,
     string? TraitImplementationKey = null, string? TraitName = null, string? TraitDescription = null, JsonElement? TraitParameters = null);
-// FrozenSkill: Skill key, charge và cooldown đã đóng băng; chưa thực thi gameplay.
+// FrozenSkill: Thông số skill đã chốt cho trận; dispatcher/runtime đọc snapshot này để catalog đổi không sửa luật giữa trận.
 public sealed record FrozenSkill(int SlotNo, Guid SkillId, string ImplementationKey, int? MaxUses, int CooldownTurns,
     string? Name = null, string? Description = null, JsonElement? Parameters = null);
 // RulesetSnapshot: Bộ luật và policy thưởng/Elo của trận, giữ đúng giá trị dù config sau này đổi.

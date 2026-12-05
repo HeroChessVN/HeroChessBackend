@@ -3,8 +3,13 @@ using HeroChess.Api.Services;
 
 namespace HeroChess.Api.Infrastructure;
 
+/// <summary>
+/// Áp dụng hạn mức HTTP theo IP/tài khoản và số request đang xử lý trước endpoint; phối hợp giới hạn chung với
+/// WebSocket.
+/// </summary>
 public sealed class TrafficLimitsMiddleware(RequestDelegate next)
 {
+    // InvokeAsync: Áp dụng hạn mức IP, tài khoản và số request đồng thời sau xác thực, trước endpoint; trả 429 khi vượt ngân sách.
     public async Task InvokeAsync(HttpContext context, TrafficLimits limits)
     {
         var api = context.Request.Path.StartsWithSegments("/api/v1", StringComparison.OrdinalIgnoreCase);

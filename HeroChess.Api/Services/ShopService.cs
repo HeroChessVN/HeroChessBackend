@@ -6,8 +6,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Mua Hero, bàn cờ và bộ quân: khóa ví/giá, kiểm idempotency và quyền sở hữu, cập nhật số dư/cấp món/ledger trong
+/// cùng transaction.
+/// </summary>
 public sealed class ShopService(AppDbContext db, TimeProvider clock)
 {
+    // PurchaseBoardAsync: Mua bàn cờ trong transaction có khóa ví/catalog, cấp sở hữu và ledger; Idempotency-Key bảo vệ retry sau mất response.
     public async Task<PurchaseBoardCosmeticDto> PurchaseBoardAsync(Guid playerId, Guid boardId, string? idempotencyHeader, CancellationToken ct)
     {
         if (!Guid.TryParse(idempotencyHeader, out var keyId))
@@ -48,6 +53,7 @@ public sealed class ShopService(AppDbContext db, TimeProvider clock)
         return new(boardId, true, wallet.Balance.ToString(), board.CoinPrice.ToString());
     }
 
+    // PurchasePieceAsync: Mua bộ quân trong transaction có khóa ví/catalog, cấp sở hữu và ledger; giá lấy từ server thay vì client.
     public async Task<PurchasePieceCosmeticDto> PurchasePieceAsync(Guid playerId, Guid pieceId, string? idempotencyHeader, CancellationToken ct)
     {
         if (!Guid.TryParse(idempotencyHeader, out var keyId))
@@ -88,6 +94,7 @@ public sealed class ShopService(AppDbContext db, TimeProvider clock)
         return new(pieceId, true, wallet.Balance.ToString(), piece.CoinPrice.ToString());
     }
 
+    // KeyConflict: Trả lỗi khi Idempotency-Key đã dùng cho nội dung mua khác, tránh coi giao dịch khác là retry hợp lệ.
     private static ApiException KeyConflict() => new(409, "IDEMPOTENCY_KEY_CONFLICT", "This key was already used for another purchase.");
     // PurchaseHeroAsync: Validate UUID key, dedup, kiểm tra hero/ownership/số dư; ghi ví + ownership + ledger trong transaction; mua miễn phí không tạo ledger amount 0.
     public async Task<PurchaseHeroDto> PurchaseHeroAsync(Guid playerId, Guid heroId, string? idempotencyHeader, CancellationToken ct)

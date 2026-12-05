@@ -7,9 +7,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Thêm bản ghi audit chứa actor, đối tượng và dữ liệu trước/sau vào DbContext của caller; không tự lưu hoặc commit
+/// transaction.
+/// </summary>
 public sealed class AdminAuditWriter(AppDbContext db, TimeProvider clock)
 {
-    // WriteAsync: Ghi một dòng admin_audit_log trong transaction của caller; không tự commit.
+    // Write: Thêm dòng admin_audit_log vào DbContext của caller; caller gọi SaveChanges/commit cùng thao tác nghiệp vụ.
     public AdminAuditLog Write(Guid actorUserId, string action, string entityType, string entityId,
         object? before = null, object? after = null, string? reason = null)
     {
@@ -30,6 +34,10 @@ public sealed class AdminAuditWriter(AppDbContext db, TimeProvider clock)
     }
 }
 
+/// <summary>
+/// Các phép kiểm đầu vào quản trị như giá Xu, SP, mã, tên và lý do; chuyển dữ liệu sai thành ApiException trước khi
+/// ghi DB.
+/// </summary>
 public static class AdminValidation
 {
     // CoinPrice: Parse giá coin dạng chuỗi; số nguyên >= 0, chuẩn bất biến, không dấu phẩy.

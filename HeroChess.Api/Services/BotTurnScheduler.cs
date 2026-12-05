@@ -1,4 +1,4 @@
-// Vai trò file: Bot server cơ bản: chọn nước hợp lệ ưu tiên ăn SP, không phải AI có cấp Elo được hiệu chuẩn.
+// Vai trò file: Hàng đợi worker bot theo profile frozen; chọn action qua BotEngine rồi commit bằng pipeline chung, không có Elo bot được hiệu chuẩn.
 using System.Text.Json;
 using HeroChess.Api.Data;
 using HeroChess.Api.Infrastructure;
@@ -11,6 +11,10 @@ using System.Diagnostics;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Worker nhận công việc bot theo trận/version, tạo scope DB, kiểm tra việc cũ và chọn nước trước khi gọi command
+/// pipeline chung.
+/// </summary>
 public sealed class BotTurnScheduler(IServiceScopeFactory scopes, ILogger<BotTurnScheduler> logger, IOptions<MatchRuntimeOptions> options) : BackgroundService
 {
     private readonly BotWorkQueue _queue = new(options.Value.BotQueueCapacity);
@@ -30,6 +34,7 @@ public sealed class BotTurnScheduler(IServiceScopeFactory scopes, ILogger<BotTur
         finally { _queue.Stop(); }
     }
 
+    // WorkAsync: Worker đọc job, bỏ state stale/sai lượt, tính action có ngân sách rồi commit qua MatchCommandService; luôn giải phóng dấu pending.
     private async Task WorkAsync(CancellationToken stoppingToken)
     {
         try
@@ -120,6 +125,7 @@ public sealed class BotTurnScheduler(IServiceScopeFactory scopes, ILogger<BotTur
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
     }
 
+    // Commit: Gửi action bot qua ExecuteBotAsync với version của job; không ghi thẳng state hoặc bỏ qua pipeline luật.
     private static async Task<string> Commit(IServiceProvider services, BotWorkItem work, JsonElement action, CancellationToken ct)
     {
         var started = Stopwatch.GetTimestamp();

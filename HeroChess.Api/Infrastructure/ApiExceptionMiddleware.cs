@@ -3,6 +3,9 @@ using HeroChess.Contracts;
 
 namespace HeroChess.Api.Infrastructure;
 
+/// <summary>
+/// Biên xử lý lỗi chung của HTTP: chuyển lỗi nghiệp vụ sang 4xx và lỗi bất ngờ sang 500, giữ stack trace ở log server.
+/// </summary>
 public sealed class ApiExceptionMiddleware(RequestDelegate next, ILogger<ApiExceptionMiddleware> logger)
 {
     // InvokeAsync: Chạy middleware kế tiếp; map lỗi nghiệp vụ, thiếu danh tính và lỗi bất ngờ sang 4xx/500; không trả stack trace cho client.

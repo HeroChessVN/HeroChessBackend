@@ -9,9 +9,14 @@ namespace HeroChess.Api.Services;
 // Only legacy snapshots need live names. Never cache boards or player-specific projections here.
 public sealed class HeroNameLookup(TimeProvider? clock = null) : IDisposable
 {
+    /// <summary>
+    /// Adapter đưa TimeProvider vào MemoryCache để thời hạn cache tên Hero dùng cùng nguồn thời gian và có thể kiểm soát
+    /// trong test.
+    /// </summary>
     private sealed class CacheClock(TimeProvider time) : ISystemClock { public DateTimeOffset UtcNow => time.GetUtcNow(); }
     private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = 256, Clock = new CacheClock(clock ?? TimeProvider.System) });
 
+    // MissingAsync: Bù tên Hero cho các snapshot cũ thiếu heroName qua catalog và cache, dùng khi trả state hoặc replay.
     public async Task<Dictionary<Guid, string>> MissingAsync(AppDbContext db, IEnumerable<JsonElement> snapshots, CancellationToken ct)
     {
         var ids = snapshots.SelectMany(state => state.TryGetProperty("pieces", out var pieces) && pieces.ValueKind == JsonValueKind.Array
@@ -36,5 +41,6 @@ public sealed class HeroNameLookup(TimeProvider? clock = null) : IDisposable
         return result;
     }
 
+    // Dispose: Giải phóng cache tên Hero khi service kết thúc vòng đời ứng dụng.
     public void Dispose() => _cache.Dispose();
 }

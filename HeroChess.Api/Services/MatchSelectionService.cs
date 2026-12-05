@@ -1,4 +1,4 @@
-// Vai trò file: Chọn và khóa đội hình; giữ kín hero đối thủ cho tới khi cả hai confirm, rồi tạo bàn cờ frozen.
+// Vai trò file: Chọn/khóa đội hình và tạo bàn cờ frozen khi đủ xác nhận; selection trả đội đã chọn của hai phe, ID đội hình nguồn chỉ trả cho chủ.
 using HeroChess.Api.Data;
 using HeroChess.Api.Infrastructure;
 using HeroChess.Contracts;
@@ -9,6 +9,10 @@ using System.Text.Json;
 
 namespace HeroChess.Api.Services;
 
+/// <summary>
+/// Điều phối chọn/xác nhận đội hình theo revision, kiểm catalog và chốt snapshot; đủ hai bên thì khởi tạo bàn cờ
+/// active.
+/// </summary>
 public sealed class MatchSelectionService(AppDbContext db, LineupValidator validator, MatchLockRegistry locks, TimeProvider clock,
     CatalogVersionService catalogVersions, PlayerProfileService profiles)
 {
@@ -125,6 +129,7 @@ public sealed class MatchSelectionService(AppDbContext db, LineupValidator valid
         return version;
     }
 
+    // Freeze: Sao chép Hero, SP, vị trí, trait và skill timer vào FrozenLineup để catalog thay đổi không viết lại đội hình trận đã chốt.
     private async Task<FrozenLineup> Freeze(SavedLineup lineup, int totalSp, bool includeTraits, int timing, CancellationToken ct)
     {
         var heroIds = lineup.Entries.Select(x => x.HeroId).ToArray();
