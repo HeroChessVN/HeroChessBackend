@@ -53,8 +53,9 @@ public sealed class AdminPlayerService(AppDbContext db, AdminAuditWriter audit, 
             .OrderByDescending(x => x.CreatedAt).Take(50)
             .Select(x => new AdminModerationDto(x.Id, x.ActorUserId, x.Action, x.Reason, x.CreatedAt)).ToListAsync(ct);
         var matches = await db.MatchParticipants.AsNoTracking().Where(x => x.PlayerId == playerId)
-            .Join(db.Matches.AsNoTracking(), x => x.MatchId, m => m.Id, (p, m) => new AdminPlayerMatchDto(m.Id, m.Mode, m.Status, m.Result, m.CreatedAt))
-            .OrderByDescending(x => x.CreatedAt).Take(50).ToListAsync(ct);
+            .Join(db.Matches.AsNoTracking(), x => x.MatchId, m => m.Id, (p, m) => m)
+            .OrderByDescending(x => x.CreatedAt).Take(50)
+            .Select(m => new AdminPlayerMatchDto(m.Id, m.Mode, m.Status, m.Result, m.CreatedAt)).ToListAsync(ct);
         return new(dto, owned, lineups, moderation, matches);
     }
 

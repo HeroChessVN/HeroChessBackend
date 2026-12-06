@@ -286,6 +286,61 @@ public sealed partial class AdminModuleTests : IClassFixture<HeroChessFactory>
         Assert.NotNull(matches);
     }
 
+    [Fact]
+    // Admin_player_detail_returns_empty_or_latest_fifty_matches_for_only_the_requested_player: Bắt lỗi dịch SQL và kiểm giới hạn, thứ tự, phạm vi lịch sử.
+    public async Task Admin_player_detail_returns_empty_or_latest_fifty_matches_for_only_the_requested_player()
+    {
+        var admin = await AdminClient();
+        var target = await Register();
+        var playerId = (await target.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!.PlayerId!.Value;
+        var path = $"/api/v1/admin/players/{playerId}";
+        var emptyResponse = await admin.GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, emptyResponse.StatusCode);
+        var empty = (await emptyResponse.Content.ReadFromJsonAsync<AdminPlayerDetailDto>(Json))!;
+        Assert.Equal(playerId, empty.Player.Id);
+        Assert.Empty(empty.Matches);
+        Assert.NotEmpty(empty.Heroes);
+
+        var opponent = await Register();
+        var opponentId = (await opponent.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!.PlayerId!.Value;
+        var unrelatedOpponent = await Register();
+        var unrelatedOpponentId = (await unrelatedOpponent.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!.PlayerId!.Value;
+        Guid[] expected;
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var rulesetId = await db.Rulesets.Where(x => x.IsActive).Select(x => x.Id).SingleAsync();
+            var at = DateTimeOffset.UtcNow.AddDays(-2);
+            var matches = Enumerable.Range(0, 52).Select(i => FinishedMatch(at.AddMinutes(i))).ToArray();
+            foreach (var match in matches)
+            {
+                match.Participants.Add(new MatchParticipant { MatchId = match.Id, Side = "red", PlayerId = playerId });
+                match.Participants.Add(new MatchParticipant { MatchId = match.Id, Side = "black", PlayerId = opponentId });
+            }
+            var unrelated = FinishedMatch(at.AddDays(1));
+            unrelated.Participants.Add(new MatchParticipant { MatchId = unrelated.Id, Side = "red", PlayerId = opponentId });
+            unrelated.Participants.Add(new MatchParticipant { MatchId = unrelated.Id, Side = "black", PlayerId = unrelatedOpponentId });
+            db.Matches.AddRange(matches);
+            db.Matches.Add(unrelated);
+            await db.SaveChangesAsync();
+            expected = matches.OrderByDescending(x => x.CreatedAt).Take(50).Select(x => x.Id).ToArray();
+
+            GameMatch FinishedMatch(DateTimeOffset created) => new()
+            {
+                Id = Guid.NewGuid(), RulesetId = rulesetId, Mode = "ranked", Status = "completed",
+                Result = "red_win", EndReason = "resign", CreatedAt = created,
+                StartedAt = created, EndedAt = created.AddSeconds(1), SettledAt = created.AddSeconds(2)
+            };
+        }
+
+        var response = await admin.GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var detail = (await response.Content.ReadFromJsonAsync<AdminPlayerDetailDto>(Json))!;
+        Assert.Equal(expected, detail.Matches.Select(x => x.MatchId));
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"/api/v1/admin/players/{Guid.NewGuid()}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await target.GetAsync(path)).StatusCode);
+    }
+
     private string targetEmail = string.Empty;
     private string targetPassword = string.Empty;
 
