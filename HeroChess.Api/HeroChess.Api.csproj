@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <Content Include="Data\Bootstrap\28_admin_accounts.sql" Link="Database\28_admin_accounts.sql" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Data\Bootstrap\29_player_login_history.sql" Link="Database\29_player_login_history.sql" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="Data\hero-models.json" />
     <ProjectReference Include="..\HeroChess.Contracts\HeroChess.Contracts.csproj" />
     <ProjectReference Include="..\HeroChess.Rules\HeroChess.Rules.csproj" />

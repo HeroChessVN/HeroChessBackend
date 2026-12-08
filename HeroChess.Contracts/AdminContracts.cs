@@ -260,6 +260,37 @@ public sealed record AdminBotRulesetDto(Guid RulesetId, string? RulesetCode, int
 public sealed record AdminBotAnalyticsDto(int BotMatches, int BotWins, int PlayerWins, int Draws, double? BotWinRate,
     IReadOnlyList<AdminBotDifficultyDto> ByDifficulty, IReadOnlyList<AdminBotRulesetDto> ByRuleset);
 
+/// <summary>Daily counts for registered, non-guest player accounts. A player counts once per completion day.</summary>
+public sealed record AdminPlayerDayDto(string Date, long NewPlayers, long PlayersWithCompletedMatches);
+
+public sealed record AdminPlayerTrendDto(string TimeZone, string From, string To, IReadOnlyList<AdminPlayerDayDto> Days);
+
+public sealed record AdminPlayerActivityPointDto(string Date, long? Logins, long NewPlayers, long Matches, string CoinSpent);
+
+public sealed record AdminPlayerFavoriteHeroDto(Guid HeroId, string HeroName, string ClassCode, long Picks);
+
+public sealed record AdminPlayerActivityDto(string TimeZone, string Period, string From, string To, DateTimeOffset LoginTrackedFrom,
+    IReadOnlyList<AdminPlayerActivityPointDto> Points, IReadOnlyList<AdminPlayerFavoriteHeroDto> FavoriteHeroes);
+
+/// <summary>Each appearance represents the Hero on one side of a completed match.</summary>
+public sealed record AdminHeroSituationDto(string Dimension, string Key, int Appearances, int Wins, int Draws,
+    int Losses, double? WinRate);
+
+/// <summary>Counts lineups selecting the skill alongside the Hero, regardless of whether it was used.</summary>
+public sealed record AdminHeroCompanionSkillDto(Guid SkillId, string? SkillCode, string? SkillName, int Selections);
+
+public sealed record AdminHeroMatchAppearanceDto(string Side, string Outcome, string TurnOrder,
+    string? OpponentType, string? OpponentDisplayName, string? BotDifficulty);
+
+public sealed record AdminHeroMatchHistoryDto(Guid MatchId, DateTimeOffset CreatedAt, DateTimeOffset? EndedAt,
+    double? DurationSeconds, string? EndReason, IReadOnlyList<AdminHeroMatchAppearanceDto> Appearances);
+
+public sealed record AdminHeroAnalyticsDto(Guid HeroId, string HeroName, string ClassCode, string Mode,
+    DateTimeOffset From, DateTimeOffset To, int MatchCount, int Appearances,
+    int Wins, int Draws, int Losses, double? WinRate,
+    IReadOnlyList<AdminHeroSituationDto> Situations, IReadOnlyList<AdminHeroCompanionSkillDto> CompanionSkills,
+    IReadOnlyList<AdminHeroMatchHistoryDto> History, string? NextCursor);
+
 // ---------- Gift code ----------
 
 // AdminGiftCodeDto: Một gift code kèm số lượt đã quy đổi.
