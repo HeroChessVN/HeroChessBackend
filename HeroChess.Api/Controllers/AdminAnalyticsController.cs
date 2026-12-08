@@ -41,23 +41,4 @@ public sealed class AdminAnalyticsController(AdminAnalyticsService analytics) : 
     public async Task<ActionResult<AdminBotAnalyticsDto>> Bot([FromQuery] DateTimeOffset? from = null,
         [FromQuery] DateTimeOffset? to = null, CancellationToken ct = default) =>
         Ok(await analytics.BotAnalyticsAsync(from, to, ct));
-
-    [HttpGet("analytics/players/daily")]
-    [Authorize(Policy = AccountPolicies.ReadAll)]
-    public async Task<ActionResult<AdminPlayerTrendDto>> PlayerTrend([FromQuery] DateOnly? from,
-        [FromQuery] DateOnly? to, CancellationToken ct = default) =>
-        Ok(await analytics.PlayerTrendAsync(from, to, ct));
-
-    [HttpGet("analytics/players/activity")]
-    [Authorize(Policy = AccountPolicies.ReadAll)]
-    public async Task<ActionResult<AdminPlayerActivityDto>> PlayerActivity([FromQuery] string period = "month",
-        [FromQuery] DateOnly? date = null, CancellationToken ct = default) =>
-        Ok(await analytics.PlayerActivityAsync(period, date, ct));
-
-    [HttpGet("analytics/heroes/{heroId:guid}")]
-    [Authorize(Policy = AccountPolicies.AnalyticsRead)]
-    public async Task<ActionResult<AdminHeroAnalyticsDto>> HeroAnalytics(Guid heroId, [FromQuery] string mode = "ranked",
-        [FromQuery] DateTimeOffset? from = null, [FromQuery] DateTimeOffset? to = null,
-        [FromQuery] string? cursor = null, [FromQuery] int limit = 20, CancellationToken ct = default) =>
-        Ok(await analytics.HeroAnalyticsAsync(heroId, mode, from, to, cursor, limit, ct));
 }

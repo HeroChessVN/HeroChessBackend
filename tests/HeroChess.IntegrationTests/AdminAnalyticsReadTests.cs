@@ -12,11 +12,6 @@ namespace HeroChess.IntegrationTests;
 
 public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFixture<HeroChessFactory>
 {
-    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => now;
-    }
-
     private sealed class Reads : DbCommandInterceptor
     {
         public int Count;
@@ -41,10 +36,10 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
         // The purchase fixture deliberately has is_test_fixture=false: prefix filtering must still catch it.
         var dev = await db.Heroes.SingleAsync(x => x.Code == "dev-shop-soldier");
         var shield = await db.TeamSkills.SingleAsync(x => x.Code == "khien");
-        var start = new DateTimeOffset(2100, 1, 1, 16, 59, 0, TimeSpan.Zero);
-        var red = new Player { DisplayName = "Analytics red", CreatedAt = start };
-        var black = new Player { DisplayName = "Analytics black", CreatedAt = start.AddMinutes(1) };
+        var red = new Player { DisplayName = "Analytics red" };
+        var black = new Player { DisplayName = "Analytics black" };
         db.Players.AddRange(red, black); await db.SaveChangesAsync();
+        var start = new DateTimeOffset(2100, 1, 1, 0, 0, 0, TimeSpan.Zero);
         for (var i = 0; i < 8; i++)
         {
             var match = new GameMatch { Id = Guid.NewGuid(), Mode = mode, Status = "completed", RulesetId = rule.Id,
@@ -82,61 +77,6 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
         Assert.Equal(8, stats.TotalMatches);
         Assert.Equal(await db.Heroes.CountAsync(x => !x.IsTestFixture && !x.Code.StartsWith("dev-") && x.ClassCode != "SOLDIER"), stats.TotalHeroes);
         await Assert.ThrowsAsync<ApiException>(() => service.BalanceAsync(mode, start.AddDays(1), start, default));
-
-        var trend = await service.PlayerTrendAsync(new DateOnly(2100, 1, 1), new DateOnly(2100, 1, 3), default);
-        Assert.Equal("Asia/Ho_Chi_Minh", trend.TimeZone);
-        Assert.Collection(trend.Days,
-            day => { Assert.Equal("2100-01-01", day.Date); Assert.Equal(1, day.NewPlayers); Assert.Equal(0, day.PlayersWithCompletedMatches); },
-            day => { Assert.Equal("2100-01-02", day.Date); Assert.Equal(1, day.NewPlayers); Assert.Equal(mode == "bot" ? 1 : 2, day.PlayersWithCompletedMatches); },
-            day => { Assert.Equal("2100-01-03", day.Date); Assert.Equal(0, day.NewPlayers); Assert.Equal(0, day.PlayersWithCompletedMatches); });
-
-        var detail = await service.HeroAnalyticsAsync(hero.Id, mode, start, start.AddDays(1), null, 3, default);
-        Assert.Equal(8, detail.MatchCount);
-        Assert.Equal(16, detail.Appearances);
-        Assert.Equal(8, detail.Wins);
-        Assert.Equal(8, detail.Losses);
-        Assert.Equal(50d, detail.WinRate);
-        Assert.Equal(16, Assert.Single(detail.CompanionSkills).Selections);
-        Assert.Contains(detail.Situations, row => row.Dimension == "turnOrder" && row.Key == "first" && row.Wins == 8);
-        Assert.Contains(detail.Situations, row => row.Dimension == "turnOrder" && row.Key == "second" && row.Losses == 8);
-        Assert.Equal(3, detail.History.Count);
-        Assert.All(detail.History, match => { Assert.Equal(2, match.Appearances.Count); Assert.Equal(120d, match.DurationSeconds); });
-        Assert.NotNull(detail.NextCursor);
-        var nextPage = await service.HeroAnalyticsAsync(hero.Id, mode, start, start.AddDays(1), detail.NextCursor, 100, default);
-        Assert.Equal(5, nextPage.History.Count);
-        Assert.Empty(nextPage.History.Select(x => x.MatchId).Intersect(detail.History.Select(x => x.MatchId)));
-        Assert.Null(nextPage.NextCursor);
-        Assert.Equal(detail.Appearances, nextPage.Appearances);
-        await Assert.ThrowsAsync<ApiException>(() => service.HeroAnalyticsAsync(hero.Id, mode, start, start.AddDays(91), null, 20, default));
-
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO hero_chess.player_login_event (player_id, occurred_at)
-            VALUES ({red.Id}, {start}), ({red.Id}, {start.AddMinutes(1)}), ({red.Id}, {start.AddMinutes(2)})
-            """);
-        db.Wallets.Add(new PlayerWallet { PlayerId = red.Id, Balance = 750 });
-        await db.SaveChangesAsync();
-        db.CoinTransactions.AddRange(
-            new CoinTransaction { PlayerId = red.Id, IdempotencyKey = Guid.NewGuid().ToString(), Kind = "hero_purchase",
-                HeroId = hero.Id, Amount = -200, BalanceAfter = 800, CreatedAt = start.AddMinutes(2) },
-            new CoinTransaction { PlayerId = red.Id, IdempotencyKey = Guid.NewGuid().ToString(), Kind = "admin_adjustment",
-                Amount = -50, BalanceAfter = 750, CreatedAt = start.AddMinutes(3) });
-        await db.SaveChangesAsync();
-        var activityService = new AdminAnalyticsService(db, new FixedClock(start.AddDays(2)));
-        var activity = await activityService.PlayerActivityAsync("day", new DateOnly(2100, 1, 2), default);
-        var midnight = Assert.Single(activity.Points, point => point.Date == "2100-01-02T00:00");
-        Assert.Equal(2, midnight.Logins);
-        Assert.Equal(1, midnight.NewPlayers);
-        Assert.Equal(8, midnight.Matches);
-        Assert.Equal("200", midnight.CoinSpent);
-        Assert.Equal(mode == "bot" ? 8 : 16, Assert.Single(activity.FavoriteHeroes).Picks);
-        var yearly = await activityService.PlayerActivityAsync("year", new DateOnly(2100, 1, 1), default);
-        Assert.Equal("2100-01-01", Assert.Single(yearly.Points).Date);
-        Assert.Equal(3, yearly.Points[0].Logins);
-        Assert.Equal(2, yearly.Points[0].NewPlayers);
-        var month = await activityService.PlayerActivityAsync("month", new DateOnly(2100, 1, 1), default);
-        Assert.Equal("200", Assert.Single(month.Points, point => point.Date == "2100-01-02").CoinSpent);
-        var historical = await activityService.PlayerActivityAsync("day", new DateOnly(2000, 1, 1), default);
-        Assert.All(historical.Points, point => Assert.Null(point.Logins));
         if (mode == "bot")
         {
             var bots = await service.BotAnalyticsAsync(start, start.AddDays(1), default);

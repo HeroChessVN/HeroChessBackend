@@ -37,47 +37,6 @@ public sealed partial class AdminModuleTests : IClassFixture<HeroChessFactory>
     }
 
     [Fact]
-    public async Task Audit_group_filters_all_pages_and_preserves_action_filter()
-    {
-        using var admin = await AdminClient();
-        var actor = (await admin.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!.UserId;
-        var entity = Guid.NewGuid().ToString("D");
-        await using (var scope = _factory.Services.CreateAsyncScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            var now = DateTimeOffset.UtcNow;
-            var entries = new[] {
-                ("skill.update", "team_skill"), ("skill.timing.update", "hero_trait"),
-                ("hero.create", "hero"), ("hero.price.update", "hero"),
-                ("player.coins.adjust", "player"), ("giftcode.create", "gift_code")
-            };
-            db.AdminAuditLogs.AddRange(entries.Select((entry, index) => new AdminAuditLog {
-                Id = Guid.NewGuid(), ActorUserId = actor, EntityId = entity, EntityType = entry.Item2,
-                Action = entry.Item1, CreatedAt = now.AddSeconds(index)
-            }));
-            await db.SaveChangesAsync();
-        }
-
-        var url = $"/api/v1/admin/audit?entityId={entity}";
-        var first = (await admin.GetFromJsonAsync<AdminAuditPageDto>(url + "&group=skill&limit=1", Json))!;
-        Assert.Equal("skill.timing.update", Assert.Single(first.Items).Action);
-        Assert.NotNull(first.NextCursor);
-        var second = (await admin.GetFromJsonAsync<AdminAuditPageDto>(
-            url + "&group=skill&limit=1&cursor=" + Uri.EscapeDataString(first.NextCursor!), Json))!;
-        Assert.Equal("skill.update", Assert.Single(second.Items).Action);
-        Assert.Null(second.NextCursor);
-        foreach (var (group, action) in new[] { ("hero", "hero.create"), ("shop", "hero.price.update"),
-                     ("coin", "player.coins.adjust"), ("giftcode", "giftcode.create") })
-        {
-            var page = (await admin.GetFromJsonAsync<AdminAuditPageDto>(url + $"&group={group}", Json))!;
-            Assert.Equal(action, Assert.Single(page.Items).Action);
-        }
-        var exact = (await admin.GetFromJsonAsync<AdminAuditPageDto>(url + "&group=skill&action=skill.update", Json))!;
-        Assert.Equal("skill.update", Assert.Single(exact.Items).Action);
-        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync(url + "&group=invalid")).StatusCode);
-    }
-
-    [Fact]
     // Admin_can_list_players_ban_and_unban_with_audit_reason: Kiểm tra ban chặn đăng nhập, mở khoá và audit ghi lý do.
     public async Task Admin_can_list_players_ban_and_unban_with_audit_reason()
     {

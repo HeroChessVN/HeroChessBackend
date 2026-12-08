@@ -72,23 +72,10 @@ public sealed class AdminService(AppDbContext db, TimeProvider clock)
 
     // AuditAsync: Đọc audit theo cursor thời gian/ID, lọc theo action/đích/actor/khoảng thời gian, giới hạn số bản ghi mỗi trang.
     public async Task<AdminAuditPageDto> AuditAsync(string? cursor, int limit, string? action, string? entityType, string? entityId,
-        Guid? actorUserId, DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct, string? group = null)
+        Guid? actorUserId, DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct)
     {
         limit = Math.Clamp(limit, 1, 100);
         var query = db.AdminAuditLogs.AsNoTracking().AsQueryable();
-        query = group?.Trim().ToLowerInvariant() switch
-        {
-            null or "" => query,
-            "hero" => query.Where(x => x.Action.StartsWith("hero.") && x.Action != "hero.price.update" && x.Action != "hero.shop.set"),
-            "skill" => query.Where(x => x.Action.StartsWith("skill.")),
-            "coin" => query.Where(x => x.Action.StartsWith("player.coins.")),
-            "giftcode" => query.Where(x => x.Action.StartsWith("giftcode.")),
-            "shop" => query.Where(x => x.Action == "price.update" || x.Action == "hero.price.update" || x.Action == "hero.shop.set"),
-            "player" => query.Where(x => x.Action.StartsWith("player.") && !x.Action.StartsWith("player.coins.")),
-            "faction" => query.Where(x => x.Action.StartsWith("faction.")),
-            "admin" => query.Where(x => x.Action.StartsWith("admin.")),
-            _ => throw new ApiException(400, "INVALID_AUDIT_GROUP", "The audit group is invalid.")
-        };
         if (!string.IsNullOrWhiteSpace(cursor))
         {
             var (at, id) = CursorCodec.Parse(cursor);

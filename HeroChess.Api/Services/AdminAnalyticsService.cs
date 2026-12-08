@@ -10,7 +10,7 @@ namespace HeroChess.Api.Services;
 /// <summary>
 /// Tổng hợp số liệu tài khoản/trận, tỷ lệ chọn/thắng nội dung và thống kê bot từ dữ liệu đã lưu theo khoảng thời gian.
 /// </summary>
-public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
+public sealed class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
 {
     // StatsAsync: Số liệu tổng quan cho dashboard; đếm trực tiếp trên bảng, không dùng số liệu dựng sẵn.
     public async Task<AdminStatsDto> StatsAsync(CancellationToken ct, DateTimeOffset? from = null, DateTimeOffset? to = null)

@@ -48,7 +48,6 @@ public sealed class AdminController(AdminService admin, ICurrentUser current) : 
     public async Task<ActionResult<AdminAuditPageDto>> Audit([FromQuery] string? cursor, [FromQuery] int limit = 20,
         [FromQuery] string? action = null, [FromQuery] string? entityType = null, [FromQuery] string? entityId = null,
         [FromQuery] Guid? actorUserId = null, [FromQuery] DateTimeOffset? from = null, [FromQuery] DateTimeOffset? to = null,
-        [FromQuery] string? group = null,
         CancellationToken ct = default) =>
-        Ok(await admin.AuditAsync(cursor, limit, action, entityType, entityId, actorUserId, from, to, ct, group));
+        Ok(await admin.AuditAsync(cursor, limit, action, entityType, entityId, actorUserId, from, to, ct));
 }
