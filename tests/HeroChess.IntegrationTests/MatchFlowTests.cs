@@ -166,6 +166,9 @@ public sealed partial class MatchFlowTests : IClassFixture<HeroChessFactory>
         var observer = await CreatePlayerWithLineup();
         Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync($"/api/v1/matches/{matchId}/state")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync($"/api/v1/matches/{matchId}/replay")).StatusCode);
+        var analysisPath = $"/api/v1/matches/{matchId}/replay/1/analysis";
+        Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync(analysisPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await red.Client.GetAsync(analysisPath)).StatusCode);
         var activeHistory = await red.Client.GetFromJsonAsync<ReplayPageDto>($"/api/v1/matches/{matchId}/replay", Json);
         Assert.Equal(0, Assert.Single(activeHistory!.Entries).SequenceNo);
 
@@ -205,6 +208,11 @@ public sealed partial class MatchFlowTests : IClassFixture<HeroChessFactory>
         Assert.NotNull(replay.NextAfterSequence);
         var replayTail = await red.Client.GetFromJsonAsync<ReplayPageDto>($"/api/v1/matches/{matchId}/replay?afterSequence={replay.NextAfterSequence}&limit=20", Json);
         Assert.Contains(replayTail!.Entries, x => x.Kind == "resign");
+        var analysis = await red.Client.GetFromJsonAsync<JsonElement>(analysisPath, Json);
+        Assert.True(JsonElement.DeepEquals(acceptedRequest.Action,
+            analysis.GetProperty("played").GetProperty("variation")[0].GetProperty("action")));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await red.Client.GetAsync(
+            $"/api/v1/matches/{matchId}/replay/{current.Version + 1}/analysis")).StatusCode);
         var history = await red.Client.GetFromJsonAsync<MatchPageDto>("/api/v1/matches?limit=5", Json);
         Assert.Contains(history!.Items, x => x.MatchId == matchId && x.Status == "completed");
     }
