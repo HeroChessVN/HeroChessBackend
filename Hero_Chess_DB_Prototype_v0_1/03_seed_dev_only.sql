@@ -45,10 +45,14 @@ INSERT INTO player_hero(player_id,hero_id,acquired_via)
 INSERT INTO lineup(id,player_id,ruleset_id,name) VALUES
  ('80000000-0000-4000-8000-000000000001','50000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','DEV lineup A'),
  ('80000000-0000-4000-8000-000000000002','50000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001','DEV lineup B') ON CONFLICT DO NOTHING;
-INSERT INTO lineup_entry(lineup_id,slot_no,class_code,hero_id)
+DO $$ DECLARE entry_column text; BEGIN
+ entry_column := CASE WHEN EXISTS (SELECT FROM information_schema.columns
+  WHERE table_schema='hero_chess' AND table_name='lineup_entry' AND column_name='entry_no') THEN 'entry_no' ELSE 'slot_no' END;
+ EXECUTE format($seed$INSERT INTO lineup_entry(lineup_id,%I,class_code,hero_id)
  SELECT l.id,s.slot_no,s.class_code,h.id FROM lineup l CROSS JOIN lineup_slot s
  JOIN hero h ON h.code='dev-slot-'||s.slot_no
- WHERE l.id IN ('80000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000002') ON CONFLICT DO NOTHING;
+ WHERE l.id IN ('80000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000002') ON CONFLICT DO NOTHING;$seed$,entry_column);
+END $$;
 INSERT INTO lineup_skill(lineup_id,slot_no,team_skill_id)
  SELECT l.id,n,('70000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid FROM lineup l CROSS JOIN generate_series(1,3) n
  WHERE l.id IN ('80000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000002') ON CONFLICT DO NOTHING;

@@ -51,13 +51,13 @@ public static class AdminValidation
 
     // SetupPoints: Luật DB hero_check = class_code = 'GENERAL' OR setup_points >= 1.
     // Không validate ở đây thì Postgres ném lỗi check ra ngoài thành 500 INTERNAL_ERROR.
-    public static short RequireSetupPoints(string classCode, int setupPoints)
+    public static short RequireSetupPoints(string classCode, int setupPoints, int maximum = 10)
     {
-        if (setupPoints < 0 || setupPoints > short.MaxValue) throw new ApiException(400, "INVALID_SETUP_POINTS", "setupPoints must be between 0 and 32767.");
-        var value = (short)setupPoints;
-        if (!classCode.Equals("GENERAL", StringComparison.Ordinal) && value < 1)
-            throw new ApiException(400, "INVALID_SETUP_POINTS", "Only GENERAL heroes may have setupPoints = 0; other classes require at least 1.");
-        return value;
+        var minimum = classCode == "GENERAL" ? 0 : 1;
+        if (maximum is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(maximum));
+        if (setupPoints < minimum || setupPoints > maximum)
+            throw new ApiException(422, "INVALID_SETUP_POINTS", $"setupPoints must be an integer from {minimum} to {maximum}.", new { minimum, maximum });
+        return (short)setupPoints;
     }
 
     // Reason: Lý do bắt buộc cho thao tác nhạy cảm; chuẩn hóa khoảng trắng và giới hạn độ dài.

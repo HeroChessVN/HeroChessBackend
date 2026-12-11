@@ -42,7 +42,7 @@ export function query(params) {
 }
 
 // sideLabel: Tên phe hiển thị.
-export const sideLabel = side => ({ red: 'Đỏ', black: 'Đen' }[side] ?? side ?? '—');
+export const sideLabel = side => ({ red: 'Đỏ', black: 'Đen', 0: 'Đỏ', 1: 'Đen' }[side] ?? side ?? '—');
 
 // playerName: Tên người chơi trong hồ sơ; bot không có hồ sơ nên hiện "Bot".
 export const playerName = player => player?.displayName || 'Bot';

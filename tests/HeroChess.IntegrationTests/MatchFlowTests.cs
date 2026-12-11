@@ -151,7 +151,8 @@ public sealed partial class MatchFlowTests : IClassFixture<HeroChessFactory>
         await Select(red, matchId); await Select(black, matchId);
         var beforeReveal = await red.Client.GetFromJsonAsync<MatchSelectionDto>($"/api/v1/matches/{matchId}/selection", Json);
         // Mỗi phe đã chọn đội hình nên hiện đủ 3 skill của đội hình đã chọn.
-        Assert.All(beforeReveal!.Sides, side => Assert.Equal(3, side.SelectedLineup!.Skills.Count));
+        Assert.Equal(3, beforeReveal!.Sides.Single(x => x.IsSelf).SelectedLineup!.Skills.Count);
+        Assert.Null(beforeReveal.Sides.Single(x => !x.IsSelf).SelectedLineup);
         // ownLineupId chỉ có ở phe người đang gọi API.
         Assert.Null(beforeReveal.Sides.Single(x => x.Side == "black").OwnLineupId);
         Assert.NotNull(beforeReveal.Sides.Single(x => x.Side == "red").OwnLineupId);

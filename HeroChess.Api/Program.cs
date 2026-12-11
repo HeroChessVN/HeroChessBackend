@@ -17,7 +17,7 @@ builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 builder.Logging.AddDebug();
 
-builder.Services.AddControllers();
+builder.Services.AddControllers(o => o.Filters.Add<GameplayClientCompatibility>());
 builder.Services.AddEndpointsApiExplorer();
 // Swagger Development có Bearer scheme để test protected API trực tiếp sau khi login.
 builder.Services.AddSwaggerGen(options =>
@@ -82,6 +82,7 @@ builder.Services.AddScoped<PlayerProfileService>();
 builder.Services.AddSingleton<HeroNameLookup>();
 builder.Services.AddScoped<LineupValidator>();
 builder.Services.AddScoped<LineupService>();
+builder.Services.AddScoped<GameReleaseService>();
 builder.Services.Configure<MatchmakingOptions>(builder.Configuration.GetSection("Matchmaking"));
 builder.Services.AddOptions<MatchRuntimeOptions>().Bind(builder.Configuration.GetSection("MatchRuntime"))
     .Validate(o => o.BotWorkerCount is 1 or 2, "MatchRuntime:BotWorkerCount must be 1 or 2.")

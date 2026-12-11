@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 
-// Dev mặc định trỏ Azure. Đặt HERO_CHESS_API_URL=http://localhost:5012 để test BE local.
-const backend = process.env.HERO_CHESS_API_URL || 'https://herochessbe.eastasia.cloudapp.azure.com';
+// Mặc định chỉ trỏ API local; muốn dùng môi trường khác phải cấu hình rõ.
+const backend = process.env.HERO_CHESS_API_URL || 'http://127.0.0.1:5012';
 
 export default defineConfig({
   base: '/react/',
@@ -9,6 +9,8 @@ export default defineConfig({
   server: {
     proxy: {
       '/api/v1': { target: backend, changeOrigin: true },
+      '/avatars': { target: backend, changeOrigin: true },
+      '/account': { target: backend, changeOrigin: true },
       '/ws/v1': {
         target: backend,
         changeOrigin: true,

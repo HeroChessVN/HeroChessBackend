@@ -180,14 +180,21 @@ public static class MatchTurnRules
             state.Result = state.SideToMove == Side.Red ? "black_win" : "red_win";
             state.EndReason = engine.IsInCheck(state, state.SideToMove) ? "checkmate" : "no_legal_actions";
         }
-        ApplyActionLimit(state, rules.ActionLimit);
+        ApplyActionLimit(state, rules.ActionLimit, rules.ActionLimitPolicy);
         return state.Result is null ? replies : [];
     }
 
     // ApplyActionLimit: Khi chưa có kết quả trực tiếp và đủ giới hạn hành động, so SP frozen quân sống; bằng nhau hòa.
-    public static void ApplyActionLimit(GameState state, int limit)
+    public static void ApplyActionLimit(GameState state, int limit, string policy = "remaining_sp")
     {
         if (state.Result is not null || state.CountedActions < limit) return;
+        if (policy == "draw")
+        {
+            state.Result = "draw";
+            state.EndReason = "action_limit_draw";
+            return;
+        }
+        if (policy != "remaining_sp") throw new InvalidDataException("Unsupported action-limit policy.");
         var red = state.Pieces.Where(p => p.Side == Side.Red && p.Status == PieceStatus.Alive).Sum(p => p.SetupPoints);
         var black = state.Pieces.Where(p => p.Side == Side.Black && p.Status == PieceStatus.Alive).Sum(p => p.SetupPoints);
         state.Result = red == black ? "draw" : red > black ? "red_win" : "black_win";

@@ -393,7 +393,8 @@ public sealed partial class AdminModuleTests : IClassFixture<HeroChessFactory>
 
         var invalid = await admin.PostAsJsonAsync("/api/v1/admin/heroes",
             new AdminHeroUpsertRequest(null, "Regres Setup 0", "ADVISOR", 0, "0", true, false, false, null, null, null, "regression"), Json);
-        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+        Assert.Contains("INVALID_SETUP_POINTS", await invalid.Content.ReadAsStringAsync());
 
         var valid = await admin.PostAsJsonAsync("/api/v1/admin/heroes",
             new AdminHeroUpsertRequest(null, "Regres Setup 1", "ADVISOR", 1, "0", false, false, false, null, null, null, "regression",

@@ -418,7 +418,8 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
     // ApplyActionLimit: Nếu chưa có kết quả trực tiếp và đạt giới hạn, so tổng SP frozen quân còn sống; bằng nhau hòa.
     private static void ApplyActionLimit(GameMatch match, GameState state)
     {
-        MatchTurnRules.ApplyActionLimit(state, GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot).ActionLimit);
+        var rules = GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot);
+        MatchTurnRules.ApplyActionLimit(state, rules.ActionLimit, rules.ActionLimitPolicy);
     }
     // FinishTurn: Gọi quy tắc kết thúc lượt với ruleset frozen cho luồng timeout; không dùng beam giới hạn của bot để kết luận hết nước.
     private void FinishTurn(GameMatch match, GameState state) =>

@@ -13,7 +13,7 @@ export const sideStateLabel = side => {
 // ownSideOf: Phe của người đang gọi API; ưu tiên khớp playerId hồ sơ, không có thì fallback theo tên phe.
 export function ownSideOf(sides, playerId, side) {
   const list = sides || [];
-  return list.find(item => playerId && item.player?.playerId === playerId)
+  return list.find(item => item.isSelf) || list.find(item => playerId && item.player?.playerId === playerId)
     || list.find(item => side && item.side === side) || null;
 };
 
@@ -24,10 +24,11 @@ export function opponentSideOf(sides, own) {
 }
 
 // selectionDeadline: Hạn chọn đội hình = thời điểm tạo trận + cửa sổ chọn; null khi không có mốc tạo trận.
-// ponytail: cửa sổ 120s lấy theo mặc định của MatchRuntime:SelectionSeconds; nếu server đổi thì FE cần truyền giá trị này vào.
+// Snapshot mới trả deadline riêng; fallback 120s chỉ dành cho response cũ.
 export const SELECTION_SECONDS = 120;
 
-export function selectionDeadline(matchCreatedAt) {
+export function selectionDeadline(matchCreatedAt, serverDeadline) {
+  if(serverDeadline && Number.isFinite(Date.parse(serverDeadline))) return Date.parse(serverDeadline);
   const created = Date.parse(matchCreatedAt || '');
   if (!Number.isFinite(created)) return null;
   return created + SELECTION_SECONDS * 1000;

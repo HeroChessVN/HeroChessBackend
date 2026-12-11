@@ -24,13 +24,18 @@ public sealed class CatalogController(AppDbContext db, ICurrentUser current, IOp
     // Luồng: CatalogController.Catalog → AppDbContext; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
     [HttpGet("catalog")]
     // Catalog: Gộp ruleset/class/slot/hero/faction/team skill thành DTO, gắn IsOwned theo player.
-    public async Task<ActionResult<CatalogDto>> Catalog(CancellationToken cancellationToken)
+    public async Task<ActionResult<CatalogDto>> Catalog(CancellationToken cancellationToken, [FromQuery] Guid? matchId = null)
     {
-        var ruleset = await db.Rulesets.AsNoTracking().SingleAsync(x => x.IsActive, cancellationToken);
+        var ruleset = await db.Rulesets.AsNoTracking().SingleOrDefaultAsync(x => matchId == null ? x.IsActive :
+            db.Matches.Any(m => m.Id == matchId && m.RulesetId == x.Id &&
+                db.MatchParticipants.Any(p => p.MatchId == m.Id && p.PlayerId == current.UserId)), cancellationToken);
+        if (ruleset is null) return NotFound(new ApiError("MATCH_NOT_FOUND", "The match was not found.", HttpContext.TraceIdentifier));
         var owned = await db.PlayerHeroes.AsNoTracking().Where(x => x.PlayerId == current.UserId && db.Players.Any(p => p.Id == current.UserId)).Select(x => x.HeroId).ToHashSetAsync(cancellationToken);
-        var factionLinks = await db.HeroFactions.AsNoTracking().ToListAsync(cancellationToken);
-        var heroes = await db.Heroes.AsNoTracking().Include(x => x.Trait)
-            .Where(x => x.IsEnabled).OrderBy(x => x.ClassCode).ThenBy(x => x.Code).ToListAsync(cancellationToken);
+        var balance = await ReleaseBalance.ReadAsync(db, ruleset.Id, cancellationToken);
+        var factionLinks = balance.Factions;
+        var factions = balance.FactionDefinitions ?? await db.Factions.AsNoTracking().ToArrayAsync(cancellationToken);
+        var heroes = balance.Heroes.Where(x => x.IsEnabled).OrderBy(x => x.ClassCode).ThenBy(x => x.Code).ToList();
+        var prices = await db.Heroes.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.CoinPrice, cancellationToken);
         var biographies = await db.HistoricalCharacters.AsNoTracking().Where(x => x.Description != null)
             .ToDictionaryAsync(x => x.Id, x => x.Description, cancellationToken);
 
@@ -40,13 +45,13 @@ public sealed class CatalogController(AppDbContext db, ICurrentUser current, IOp
             await db.LineupSlots.AsNoTracking().OrderBy(x => x.SlotNo).Select(x => new LineupSlotDto(x.SlotNo, x.ClassCode, x.StartX, x.StartY)).ToListAsync(cancellationToken),
             heroes.Select(x => new HeroDto(x.Id, x.Code, x.Name, x.CharacterId, x.ClassCode, x.SetupPoints,
                 x.Trait is null ? null : Trait(x.Trait), factionLinks.Where(f => f.HeroId == x.Id).Select(f => f.FactionId).ToArray(),
-                x.AssetKey, owned.Contains(x.Id), x.CoinPrice.ToString())
+                x.AssetKey, owned.Contains(x.Id), prices.GetValueOrDefault(x.Id).ToString())
             {
                 Biography = x.CharacterId is Guid characterId ? biographies.GetValueOrDefault(characterId) : x.Description
             }).ToArray(),
             heroes.Select(x => x.Trait).OfType<HeroTrait>().DistinctBy(x => x.Id).OrderBy(x => x.Code).Select(Trait).ToArray(),
-            await db.Factions.AsNoTracking().OrderBy(x => x.Code).Select(x => new FactionDto(x.Id, x.Code, x.Name, x.Description)).ToListAsync(cancellationToken),
-            (await db.TeamSkills.AsNoTracking().Where(x => x.IsEnabled).OrderBy(x => x.Code).ToListAsync(cancellationToken))
+            factions.OrderBy(x => x.Code).Select(x => new FactionDto(x.Id, x.Code, x.Name, x.Description)).ToArray(),
+            balance.Skills.Where(x => x.IsEnabled).OrderBy(x => x.Code)
                 .Where(x => runtime.Value.NewFactionSkillsEnabled || !FactionSkillHandler.IsNewFactionSkill(x.ImplementationKey))
                 .Select(x => new TeamSkillDto(x.Id, x.Code, x.Name, x.FactionId, x.ImplementationKey,
                     x.Parameters.RootElement.Clone(), x.Eligibility.RootElement.Clone(), x.MaxUses, x.CooldownTurns, x.AssetKey, x.Description)).ToArray()));

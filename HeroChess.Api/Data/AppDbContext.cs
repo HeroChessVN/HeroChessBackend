@@ -15,6 +15,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<AuthIdentity> AuthIdentities => Set<AuthIdentity>();
     public DbSet<PlayerWallet> Wallets => Set<PlayerWallet>();
     public DbSet<PlayerRating> Ratings => Set<PlayerRating>();
+    public DbSet<GameRelease> GameReleases => Set<GameRelease>();
     public DbSet<Ruleset> Rulesets => Set<Ruleset>();
     public DbSet<ChessClass> ChessClasses => Set<ChessClass>();
     public DbSet<LineupSlot> LineupSlots => Set<LineupSlot>();
@@ -83,6 +84,13 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         model.Entity<AuthIdentity>(e => { Table(e, "auth_identity"); e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId); });
         model.Entity<PlayerWallet>(e => { e.ToTable("player_wallet", "hero_chess"); e.HasKey(x => x.PlayerId); e.Property(x => x.PlayerId).HasColumnName("player_id"); e.HasOne<Player>().WithOne().HasForeignKey<PlayerWallet>(x => x.PlayerId); });
         model.Entity<PlayerRating>(e => { e.ToTable("player_rating", "hero_chess"); e.HasKey(x => x.PlayerId); e.Property(x => x.PlayerId).HasColumnName("player_id"); e.Property(x => x.GamesPlayed).HasColumnName("games_played"); e.HasOne<Player>().WithOne().HasForeignKey<PlayerRating>(x => x.PlayerId); });
+        model.Entity<GameRelease>(e => {
+            Table(e, "game_release");
+            e.Property(x => x.RuntimeConfig).HasColumnType("jsonb");
+            e.Property(x => x.ParameterPolicy).HasColumnType("jsonb");
+            e.Property(x => x.BalanceSnapshot).HasColumnType("jsonb");
+            e.HasOne<Ruleset>().WithOne().HasForeignKey<GameRelease>(x => x.RulesetId);
+        });
         model.Entity<Ruleset>(e => { Table(e, "ruleset"); e.Property(x => x.SetupBudget).HasColumnName("setup_budget"); e.Property(x => x.TurnSeconds).HasColumnName("turn_seconds"); e.Property(x => x.ActionLimit).HasColumnName("action_limit"); e.Property(x => x.IsActive).HasColumnName("is_active"); e.Property(x => x.Config).HasColumnType("jsonb"); });
         model.Entity<ChessClass>(e => { e.ToTable("chess_class", "hero_chess"); e.HasKey(x => x.Code); e.Property(x => x.NameVi).HasColumnName("name_vi"); e.Property(x => x.BaseSp).HasColumnName("base_sp"); e.Property(x => x.RequiredCount).HasColumnName("required_count"); e.Property(x => x.BaseMovementCode).HasColumnName("base_movement_code"); });
         model.Entity<LineupSlot>(e => { e.ToTable("lineup_slot", "hero_chess"); e.HasKey(x => x.SlotNo); e.Property(x => x.SlotNo).HasColumnName("slot_no"); e.Property(x => x.ClassCode).HasColumnName("class_code"); e.Property(x => x.StartX).HasColumnName("start_x"); e.Property(x => x.StartY).HasColumnName("start_y"); });
@@ -165,6 +173,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         });
         foreach (var entity in model.Model.GetEntityTypes().Where(x => x.GetSchema() == "hero_chess"))
             foreach (var property in entity.GetProperties()) property.SetColumnName(ToSnake(property.Name));
+        model.Entity<SavedLineupEntry>().Property(x => x.SlotNo).HasColumnName("entry_no");
     }
 
     // Table: Áp dụng quy ước cho entity có khóa Id trong schema hero_chess; bảng khóa ghép được map riêng.

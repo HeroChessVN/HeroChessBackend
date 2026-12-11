@@ -85,7 +85,7 @@ public sealed class MatchHistoryService(AppDbContext db, PlayerProfileService pr
         var lineups = await LineupOfAsync(matchId, sides, ct);
         var playerProfiles = await profiles.ForPlayersAsync(sides.Where(x => x.PlayerId is not null).Select(x => x.PlayerId!.Value), null, ct);
         var dtoSides = sides.OrderBy(x => x.Side).Select(side => new MatchSideDto(side.Side, side.PlayerId, side.DisplayName, side.ParticipantType,
-            Outcome(match.Result, side.Side), side.EloBefore, side.EloAfter, side.CoinReward, lineups[side.Side],
+            Outcome(match.Result, side.Side), side.EloBefore, side.EloAfter, side.CoinReward, side.PlayerId == playerId || match.StartedAt is not null ? lineups[side.Side] : new MatchSideLineupDto(side.Side, [], []),
             side.ParticipantType == "bot",
             side.PlayerId is not null && playerProfiles.TryGetValue(side.PlayerId.Value, out var profile)
                 ? profile with { Elo = side.EloAfter ?? profile.Elo } : null, side.Bot)).ToArray();
@@ -101,7 +101,7 @@ public sealed class MatchHistoryService(AppDbContext db, PlayerProfileService pr
         var sides = await SidesOfAsync([matchId], ct);
         if (!sides.Any(x => x.PlayerId == playerId)) throw new ApiException(404, "MATCH_NOT_FOUND", "The match was not found.");
         var lineups = await LineupOfAsync(matchId, sides, ct);
-        var visible = sides.Where(x => x.PlayerId == playerId || match.Status != "selecting")
+        var visible = sides.Where(x => x.PlayerId == playerId || match.StartedAt is not null)
             .OrderBy(x => x.Side).Select(x => new MatchSideLineupDto(x.Side, lineups[x.Side].Entries, lineups[x.Side].Skills)).ToArray();
         return new(matchId, visible);
     }
@@ -152,7 +152,7 @@ public sealed class MatchHistoryService(AppDbContext db, PlayerProfileService pr
             x.ParticipantType, x.EloBefore, x.EloAfter, x.CoinReward, replaySet.Contains(x.MatchId), BotConfiguration.Client(x.BotConfig))).ToList();
     }
 
-    // LineupOfAsync: Đọc lineup snapshot của từng bên rồi bổ sung mã hero và phe từ catalog hiện tại.
+    // LineupOfAsync: Đọc lineup snapshot của từng bên rồi bổ sung metadata từ balance của ruleset trận; bản legacy mới đọc catalog hiện tại.
     private async Task<Dictionary<string, MatchSideLineupDto>> LineupOfAsync(Guid matchId, List<SideRow> sides, CancellationToken ct)
     {
         var snapshots = await db.MatchParticipants.AsNoTracking().Where(x => x.MatchId == matchId)
@@ -160,11 +160,14 @@ public sealed class MatchHistoryService(AppDbContext db, PlayerProfileService pr
         var frozen = snapshots.ToDictionary(x => x.Key, x => Frozen(x.Value));
         var heroIds = frozen.Values.SelectMany(x => x.Pieces).Select(x => x.HeroId).Distinct().ToArray();
         var skillIds = frozen.Values.SelectMany(x => x.Skills).Select(x => x.SkillId).Distinct().ToArray();
-        var heroes = await db.Heroes.AsNoTracking().Where(x => heroIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
-        var skills = await db.TeamSkills.AsNoTracking().Where(x => skillIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
-        var factionLinks = await db.HeroFactions.AsNoTracking().Where(x => heroIds.Contains(x.HeroId)).ToListAsync(ct);
+        var rulesetId = await db.Matches.Where(x => x.Id == matchId).Select(x => x.RulesetId).SingleAsync(ct);
+        var balance = await ReleaseBalance.ReadAsync(db, rulesetId, ct);
+        var heroes = balance.Heroes.Where(x => heroIds.Contains(x.Id)).ToDictionary(x => x.Id);
+        var skills = balance.Skills.Where(x => skillIds.Contains(x.Id)).ToDictionary(x => x.Id);
+        var factionLinks = balance.Factions.Where(x => heroIds.Contains(x.HeroId)).ToArray();
         var factionIds = factionLinks.Select(x => x.FactionId).Distinct().ToArray();
-        var factionCodes = await db.Factions.AsNoTracking().Where(x => factionIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Code, ct);
+        var definitions = balance.FactionDefinitions ?? await db.Factions.AsNoTracking().Where(x => factionIds.Contains(x.Id)).ToArrayAsync(ct);
+        var factionCodes = definitions.Where(x => factionIds.Contains(x.Id)).ToDictionary(x => x.Id, x => x.Code);
         var factionByHero = factionLinks
             .Where(x => factionCodes.ContainsKey(x.FactionId))
             .GroupBy(x => x.HeroId)

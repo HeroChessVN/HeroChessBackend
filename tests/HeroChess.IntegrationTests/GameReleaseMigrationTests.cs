@@ -1,0 +1,128 @@
+using HeroChess.Api.Data;
+using HeroChess.Api.Services;
+using HeroChess.Api.Infrastructure;
+using HeroChess.Contracts;
+using Microsoft.Extensions.Options;
+using HeroChess.Rules.Skills;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Npgsql;
+using Xunit;
+
+namespace HeroChess.IntegrationTests;
+
+public sealed partial class UserMigrationTests
+{
+    [Fact]
+    public async Task PublishingReleaseIsAtomicBlocksLegacyMatchesAndPreservesOldBalance()
+    {
+        await WithLegacyDatabase(async (connection, connectionString) =>
+        {
+            await Execute(connection, "DROP SCHEMA hero_chess CASCADE; DROP SCHEMA identity CASCADE");
+            await SqlFile(connection, "00_install_fresh_database.sql");
+            await SqlFile(connection, "03_seed_dev_only.sql");
+            await Execute(connection, "UPDATE hero_chess.team_skill SET is_enabled=false WHERE is_test_fixture");
+            await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connectionString).Options);
+            var actor = Guid.Parse("50000000-0000-4000-8000-000000000001");
+            var registry = new CommandSkillRegistry(new ICommandSkillHandler[] { new ThanhHandler(), new RaoHandler(), new KhienHandler(),
+                new FactionSkillHandler(FactionSkillHandler.Trap), new FactionSkillHandler(FactionSkillHandler.Forecast), new FactionSkillHandler(FactionSkillHandler.Rally) });
+            var service = new GameReleaseService(db, new AdminAuditWriter(db, TimeProvider.System), TimeProvider.System, new MatchConnectionHub(), registry);
+            var draft = await service.CreateAsync(actor, new("publish-test"), default);
+            draft = await service.UpdateAsync(actor, draft.Release.Id, new(draft.Revision, new(), GameplayParameterDefaults.Create(), "Army v2", "Test release", "2.0.0"), default);
+            var legacy = new GameMatch { Id = Guid.NewGuid(), Mode = "bot", RulesetId = await db.Rulesets.Where(x => x.IsActive).Select(x => x.Id).SingleAsync(), CreatedAt = DateTimeOffset.UtcNow };
+            db.Matches.Add(legacy); await db.SaveChangesAsync();
+            var blocked = await Assert.ThrowsAsync<ApiException>(() => service.PublishAsync(actor, draft.Release.Id, new(draft.Revision), default));
+            Assert.Equal("CUTOVER_MATCHES_REMAIN", blocked.Code);
+            db.ChangeTracker.Clear(); await db.Matches.Where(x => x.Id == legacy.Id).ExecuteDeleteAsync();
+            var published = await service.PublishAsync(actor, draft.Release.Id, new(draft.Revision), default);
+            Assert.Equal("published", published.Status);
+            Assert.Equal(1, await db.Rulesets.CountAsync(x => x.IsActive));
+            Assert.Equal(published.Release.RulesetId, await db.Rulesets.Where(x => x.IsActive).Select(x => x.Id).SingleAsync());
+            Assert.Equal(published.Release.Id, (await service.CurrentAsync(default))!.Id);
+            var frozen = await service.BalanceAsync(published.Release.Id, default);
+            var hero = frozen.Heroes.First(x => x.IsEnabled && !x.IsTestFixture);
+            var oldSp = hero.SetupPoints;
+            await db.Heroes.Where(x => x.Id == hero.Id).ExecuteUpdateAsync(x => x.SetProperty(h => h.SetupPoints, (short)(oldSp + 1)));
+            Assert.Equal(oldSp, (await service.BalanceAsync(published.Release.Id, default)).Heroes.Single(x => x.Id == hero.Id).SetupPoints);
+            var immutable = await Assert.ThrowsAsync<ApiException>(() => service.HeroSpAsync(actor, published.Release.Id, hero.Id, new(published.Revision, oldSp), default));
+            Assert.Equal("RELEASE_IMMUTABLE", immutable.Code);
+        });
+    }
+
+    [Fact]
+    public async Task CopyPreservesOverBudgetLegacyArmyAsUnreadyDraft()
+    {
+        await WithLegacyDatabase(async (connection, connectionString) =>
+        {
+            await Execute(connection, "DROP SCHEMA hero_chess CASCADE; DROP SCHEMA identity CASCADE");
+            await SqlFile(connection, "00_install_fresh_database.sql");
+            await SqlFile(connection, "03_seed_dev_only.sql");
+            await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connectionString).Options);
+            var sourceId = Guid.Parse("80000000-0000-4000-8000-000000000001");
+            var player = Guid.Parse("50000000-0000-4000-8000-000000000001");
+            var balance = await ReleaseBalance.CaptureAsync(db, default);
+            await db.Rulesets.ExecuteUpdateAsync(x => x.SetProperty(r => r.IsActive, false));
+            var rules = new Ruleset { Id = Guid.NewGuid(), Code = "copy-test", Name = "Copy test", IsActive = true,
+                SetupBudget = 40, TurnSeconds = 90, ActionLimit = 150 };
+            db.Rulesets.Add(rules);
+            db.GameReleases.Add(new GameRelease { Id = Guid.NewGuid(), RulesetId = rules.Id, Version = "copy-test",
+                RuntimeConfig = GameJson.Document(new GameplayConfiguration { SetupBudget = 40 }),
+                ParameterPolicy = GameJson.Document(GameplayParameterDefaults.Create()), BalanceSnapshot = GameJson.Document(balance),
+                Status = "published", PublishedAt = DateTimeOffset.UtcNow, CreatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+            var service = new LineupService(db, new LineupValidator(db, Options.Create(new MatchRuntimeOptions())));
+            var copy = await service.CopyToCurrentAsync(player, sourceId, default);
+            Assert.True(copy.IsDraft); Assert.False(copy.IsValid); Assert.NotEqual(sourceId, copy.Id);
+            Assert.Equal(16, copy.Entries.Count); Assert.Equal(3, copy.Skills.Count);
+            Assert.Contains(copy.ValidationErrors, e => e.Code == "SP_BUDGET_EXCEEDED");
+            Assert.Equal(3, copy.Entries.Count(e => e.StartX != null));
+            Assert.False((await db.Lineups.SingleAsync(x => x.Id == sourceId)).IsDraft);
+        });
+    }
+
+    [Fact]
+    public async Task ReleaseMigrationCanRunTwicePreservesLegacyEntriesAndLocksPublishedContent()
+    {
+        await WithLegacyDatabase(async (connection, _) =>
+        {
+            await Execute(connection, "DROP SCHEMA hero_chess CASCADE; DROP SCHEMA identity CASCADE");
+            await SqlFile(connection, "00_install_fresh_database.sql");
+            await SqlFile(connection, "03_seed_dev_only.sql");
+            var count = await Scalar(connection, "SELECT count(*) FROM hero_chess.lineup_entry");
+            Assert.Equal(32L, count);
+            await SqlFile(connection, "29_game_release_prepare.sql");
+            await SqlFile(connection, "29_game_release_prepare.sql");
+            Assert.Equal(2L, await Scalar(connection, "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='hero_chess' AND p.proname IN ('protect_published_release','protect_published_ruleset') AND p.proconfig @> ARRAY['search_path=pg_catalog, hero_chess']"));
+            await SqlFile(connection, "03_seed_dev_only.sql");
+            Assert.Equal(count, await Scalar(connection, "SELECT count(*) FROM hero_chess.lineup_entry"));
+            Assert.Equal(0L, await Scalar(connection, "SELECT count(*) FROM hero_chess.lineup_entry WHERE start_x IS NULL OR start_y IS NULL"));
+            Assert.Equal(0L, await Scalar(connection, "SELECT count(*) FROM pg_constraint WHERE conrelid='hero_chess.lineup_entry'::regclass AND confrelid='hero_chess.lineup_slot'::regclass"));
+            await Execute(connection, """
+                INSERT INTO hero_chess.game_release(version,ruleset_id,runtime_config,parameter_policy,balance_snapshot,min_client_version)
+                SELECT 'migration-test',id,'{}','{}','{}','2.0.0' FROM hero_chess.ruleset WHERE is_active;
+                UPDATE hero_chess.game_release SET status='published',published_at=now() WHERE version='migration-test';
+                """);
+            await Assert.ThrowsAsync<PostgresException>(() => Execute(connection,
+                "UPDATE hero_chess.game_release SET changelog_body='mutated' WHERE version='migration-test'"));
+            await Assert.ThrowsAsync<PostgresException>(() => Execute(connection,
+                "UPDATE hero_chess.ruleset SET setup_budget=49 WHERE is_active"));
+            await Execute(connection, "UPDATE hero_chess.ruleset SET is_active=false WHERE is_active");
+            Assert.Equal(1L, await Scalar(connection, "SELECT count(*) FROM hero_chess.game_release WHERE status='published'"));
+        });
+    }
+}
+
+public sealed class ArmyPersistenceModelTests
+{
+    [Fact]
+    public void EntryOrdinalUsesNewColumnWithoutRenamingLegacySlotOrSkillColumns()
+    {
+        using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql("Host=localhost;Database=model_only;Username=unused").Options);
+        string? Column<T>(string property) => db.Model.FindEntityType(typeof(T))!.FindProperty(property)!
+            .GetColumnName(StoreObjectIdentifier.Table(db.Model.FindEntityType(typeof(T))!.GetTableName()!, "hero_chess"));
+        Assert.Equal("entry_no", Column<SavedLineupEntry>(nameof(SavedLineupEntry.SlotNo)));
+        Assert.Equal("slot_no", Column<LineupSlot>(nameof(LineupSlot.SlotNo)));
+        Assert.Equal("slot_no", Column<SavedLineupSkill>(nameof(SavedLineupSkill.SlotNo)));
+    }
+}

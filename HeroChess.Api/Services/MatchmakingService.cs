@@ -17,7 +17,7 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
 {
     private const string PlayerBusyMessage = "Mỗi tài khoản chỉ được tham gia một phòng, lượt ghép hoặc trận đấu tại một thời điểm. Hãy quay lại phiên đang chơi hoặc kết thúc phòng/trận hiện tại trước khi ghép trận mới.";
     // Ticket: Ticket ghép trận mutable trong RAM; khác GameMatch đã lưu DB.
-    private sealed record Ticket(Guid Id, Guid PlayerId, string Mode, int Elo, DateTimeOffset CreatedAt, BotConfiguration Bot)
+    private sealed record Ticket(Guid Id, Guid PlayerId, string Mode, int Elo, DateTimeOffset CreatedAt, BotConfiguration Bot, Guid RulesetId, int EloWindow, DateTimeOffset ExpiresAt)
     {
         public string Status { get; set; } = "waiting";
         public Guid? MatchId { get; set; }
@@ -52,6 +52,10 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
             db.Matches.Any(m => m.Id == p.MatchId && (m.Status == "selecting" || m.Status == "active")), cancellationToken);
         if (busy || _reservations.ContainsKey(playerId) || await db.CustomRoomMembers.AnyAsync(x => x.PlayerId == playerId, cancellationToken))
             throw new ApiException(409, "PLAYER_BUSY", PlayerBusyMessage);
+        var currentRuleset = await db.Rulesets.AsNoTracking().SingleAsync(x => x.IsActive, cancellationToken);
+        var release = await db.GameReleases.AsNoTracking().SingleOrDefaultAsync(x => x.RulesetId == currentRuleset.Id && x.Status == "published", cancellationToken);
+        var policy = release is null ? null : GameJson.Read<GameplayConfiguration>(release.RuntimeConfig);
+        ExpireTickets(currentRuleset.Id, DateTimeOffset.UtcNow);
         await RequireValidLineupAsync(db, playerId, cancellationToken);
         var elo = await db.Ratings.AsNoTracking().Where(x => x.PlayerId == playerId).Select(x => x.Elo).SingleAsync(cancellationToken);
 
@@ -61,12 +65,12 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
         {
             if (_playerTickets.ContainsKey(playerId) || !_reservations.TryAdd(playerId, Guid.Empty))
                 throw new ApiException(409, "PLAYER_BUSY", PlayerBusyMessage);
-            ticket = new(Guid.NewGuid(), playerId, mode, elo, DateTimeOffset.UtcNow, botConfig);
+            ticket = new(Guid.NewGuid(), playerId, mode, elo, DateTimeOffset.UtcNow, botConfig, currentRuleset.Id, policy?.EloWindow ?? options.Value.EloWindow, DateTimeOffset.UtcNow.AddSeconds(policy?.QueueSeconds ?? 120));
             _tickets[ticket.Id] = ticket;
             _playerTickets[playerId] = ticket.Id;
             _reservations[playerId] = ticket.Id;
             if (mode == "ranked")
-                opponent = _tickets.Values.Where(x => x.Id != ticket.Id && x.Mode == "ranked" && x.Status == "waiting" && Math.Abs(x.Elo - elo) <= options.Value.EloWindow)
+                opponent = _tickets.Values.Where(x => x.Id != ticket.Id && x.Mode == "ranked" && x.Status == "waiting" && x.RulesetId == ticket.RulesetId && Math.Abs((long)x.Elo - elo) <= Math.Min(x.EloWindow, ticket.EloWindow))
                     .OrderBy(x => x.CreatedAt).FirstOrDefault();
             if (mode == "bot") ticket.Status = "matching";
             if (opponent is not null) { ticket.Status = "matching"; opponent.Status = "matching"; }
@@ -92,6 +96,27 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
             throw;
         }
         return ToDto(ticket);
+    }
+
+    /// <summary>Hủy vé hết hạn hoặc thuộc release cũ; không đụng selecting/active đã tạo.</summary>
+    public async Task SweepTicketsAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var rulesetId = await db.Rulesets.AsNoTracking().Where(x => x.IsActive).Select(x => x.Id).SingleAsync(ct);
+        ExpireTickets(rulesetId, DateTimeOffset.UtcNow);
+    }
+
+    private void ExpireTickets(Guid rulesetId, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            foreach (var ticket in _tickets.Values.Where(x => x.Status == "waiting" && (x.RulesetId != rulesetId || x.ExpiresAt <= now)))
+            {
+                ticket.Status = ticket.RulesetId != rulesetId ? "release_changed" : "expired";
+                _playerTickets.Remove(ticket.PlayerId); _reservations.TryRemove(ticket.PlayerId, out _);
+            }
+        }
     }
 
     // Get: Chỉ cho chủ ticket xem trạng thái ghép trận.
@@ -158,6 +183,9 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
             // Điểm cao hơn nghĩa là vừa cầm đỏ nhiều hơn. Người đó nhận đen; hòa thì người đã chờ vẫn là đỏ.
             if (waitingScore > joiningScore) { red = joining; black = waiting; }
         }
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtext('hero_chess_release_publish'))", ct);
+        if (!await db.Rulesets.AnyAsync(x => x.Id == waiting.RulesetId && x.IsActive, ct))
+            throw new ApiException(409, "RELEASE_CHANGED", "The rules changed. Reload your armies and queue again.");
         var humans = black is null ? new[] { red.PlayerId } : new[] { red.PlayerId, black.PlayerId };
         var match = await NewMatchAsync(db, joining is null ? "bot" : "ranked", ct, humans);
         var redElo = red.Elo;
@@ -180,14 +208,14 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
     private async Task RequireValidLineupAsync(AppDbContext db, Guid playerId, CancellationToken ct)
     {
         var lineups = await db.Lineups.AsNoTracking().Include(x => x.Entries).Include(x => x.Skills)
-            .Where(x => x.PlayerId == playerId && db.Rulesets.Any(r => r.Id == x.RulesetId && r.IsActive))
+            .Where(x => !x.IsDraft && x.PlayerId == playerId && db.Rulesets.Any(r => r.Id == x.RulesetId && r.IsActive))
             .OrderByDescending(x => x.UpdatedAt).ThenBy(x => x.Id).ToListAsync(ct);
         var validator = new LineupValidator(db, runtime);
         // ponytail: Kiểm lần lượt và dừng ở đội hợp lệ đầu tiên; gom truy vấn catalog nếu đo tải thấy admission chậm.
         foreach (var lineup in lineups)
         {
             var input = new SaveLineupRequest(lineup.Name, lineup.RulesetId,
-                lineup.Entries.Select(x => new LineupEntryInput(x.SlotNo, x.HeroId, x.CosmeticId)).ToArray(),
+                lineup.Entries.Select(x => new LineupEntryInput(x.SlotNo, x.HeroId, x.CosmeticId, x.StartX, x.StartY)).ToArray(),
                 lineup.Skills.Select(x => new LineupSkillInput(x.SlotNo, x.TeamSkillId)).ToArray(), lineup.Revision);
             if ((await validator.ValidateAsync(playerId, input, ct)).Errors.Count == 0) return;
         }
@@ -199,15 +227,19 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
     // NewMatchAsync: Kiểm lại đội hình của mọi người chơi rồi tạo selecting match với rule/policy frozen; dùng chung cho Ranked/Bot/Custom/rematch.
     private async Task<GameMatch> NewMatchAsync(AppDbContext db, string mode, CancellationToken ct, IReadOnlyList<Guid> playerIds)
     {
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtext('hero_chess_release_publish'))", ct);
         foreach (var playerId in playerIds) await RequireValidLineupAsync(db, playerId, ct);
         var ruleset = await db.Rulesets.AsNoTracking().SingleAsync(x => x.IsActive, ct);
-        var contentVersion = await catalogVersions.ComputeAsync(db, ct, runtime.Value.HeroTraitsEnabled);
+        var release = await db.GameReleases.AsNoTracking().SingleOrDefaultAsync(x => x.RulesetId == ruleset.Id && x.Status == "published", ct);
+        var configuration = release is null ? null : GameJson.Read<GameplayConfiguration>(release.RuntimeConfig);
+        var contentVersion = release is null ? await catalogVersions.ComputeAsync(db, ct, runtime.Value.HeroTraitsEnabled) : release.Version;
         return new GameMatch
         {
             Id = Guid.NewGuid(), Mode = mode, Status = "selecting", RulesetId = ruleset.Id,
             RulesetSnapshot = GameJson.Document(new RulesetSnapshot(ruleset.Code, ruleset.SetupBudget, ruleset.TurnSeconds, ruleset.ActionLimit,
-                ruleset.Config.RootElement.Clone(), ratings.Version, rewards.Version, runtime.Value.EloKFactor,
-                runtime.Value.WinnerCoinReward, runtime.Value.DrawCoinReward, runtime.Value.HeroTraitsEnabled)), ContentVersion = contentVersion, CreatedAt = DateTimeOffset.UtcNow
+                ruleset.Config.RootElement.Clone(), ratings.Version, rewards.Version, configuration?.EloKFactor ?? runtime.Value.EloKFactor,
+                configuration?.WinnerCoinReward ?? runtime.Value.WinnerCoinReward, configuration?.DrawCoinReward ?? runtime.Value.DrawCoinReward, runtime.Value.HeroTraitsEnabled,
+                release is null ? "remaining_sp" : "draw", configuration?.SelectionSeconds ?? runtime.Value.SelectionSeconds)), ContentVersion = contentVersion, CreatedAt = DateTimeOffset.UtcNow
         };
     }
 

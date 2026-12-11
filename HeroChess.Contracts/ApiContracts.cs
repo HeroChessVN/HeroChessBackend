@@ -62,10 +62,11 @@ public sealed record SaveLineupRequest(
     Guid RulesetId,
     IReadOnlyList<LineupEntryInput> Entries,
     IReadOnlyList<LineupSkillInput> Skills,
-    int? ExpectedRevision = null);
+    int? ExpectedRevision = null,
+    bool IsDraft = false);
 
 // LineupEntryInput: Chọn hero/cosmetic cho một slot.
-public sealed record LineupEntryInput(int SlotNo, Guid HeroId, Guid? CosmeticId);
+public sealed record LineupEntryInput(int SlotNo, Guid HeroId, Guid? CosmeticId, int? StartX = null, int? StartY = null);
 // LineupSkillInput: Chọn skill cho một slot.
 public sealed record LineupSkillInput(int SlotNo, Guid SkillId);
 // LineupValidationError: Lỗi validation, có thể gắn một slot cụ thể.
@@ -81,7 +82,8 @@ public sealed record LineupDto(
     int TotalSp,
     int Budget,
     bool IsValid,
-    IReadOnlyList<LineupValidationError> ValidationErrors);
+    IReadOnlyList<LineupValidationError> ValidationErrors,
+    bool IsDraft = false, int ArmyVersion = 1);
 
 // CreateMatchmakingTicketRequest: Yêu cầu queue ranked hoặc bot.
 public sealed record CreateMatchmakingTicketRequest(string Mode = "ranked", string? Difficulty = null);
@@ -105,7 +107,8 @@ public sealed record MatchSelectedLineupEntryDto(int SlotNo, Guid HeroId);
 // MatchSelectedLineupSkillDto: Một command skill đã chọn; skillId trùng id trong catalog.
 public sealed record MatchSelectedLineupSkillDto(int SlotNo, Guid SkillId);
 // MatchSelectionDto: Selection hai bên và trạng thái trận.
-public sealed record MatchSelectionDto(Guid MatchId, string Mode, string Status, IReadOnlyList<MatchSelectionSideDto> Sides);
+public sealed record MatchSelectionDto(Guid MatchId, string Mode, string Status, IReadOnlyList<MatchSelectionSideDto> Sides,
+    Guid? RulesetId = null, DateTimeOffset? SelectionExpiresAt = null, DateTimeOffset? ServerNow = null);
 // WsTicketDto: Vé mở socket một lần cùng hạn dùng.
 public sealed record WsTicketDto(string Ticket, DateTimeOffset ExpiresAt);
 

@@ -78,7 +78,7 @@ public sealed record AdminHistoricalCharacterDto(Guid Id, string Code, string Na
 /// <summary>
 /// Các nhân vật và model được phép chọn trong form tạo/sửa Hero của AdminWeb.
 /// </summary>
-public sealed record AdminHeroOptionsDto(IReadOnlyList<AdminHistoricalCharacterDto> Characters, IReadOnlyList<string> ModelKeys);
+public sealed record AdminHeroOptionsDto(IReadOnlyList<AdminHistoricalCharacterDto> Characters, IReadOnlyList<string> ModelKeys, int SetupPointsMaximum = 10);
 
 // AdminHeroFactionRequest: Gán phe cho hero (thiết kế: tối đa một phe mỗi hero).
 public sealed record AdminHeroFactionRequest(Guid? FactionId, string? Reason);

@@ -7,7 +7,7 @@ namespace HeroChess.Api.Services;
 
 // Committed database state is the durable source of pending work; a lost request/queue signal is recoverable.
 public sealed class MatchMaintenanceHostedService(IServiceScopeFactory scopes, TimeProvider clock,
-    IOptions<MatchRuntimeOptions> options, BotTurnScheduler bots, MatchmakingService matchmaking,
+    BotTurnScheduler bots, MatchmakingService matchmaking,
     ILogger<MatchMaintenanceHostedService> logger) : BackgroundService
 {
     // ExecuteAsync: Mỗi giây gọi sweep, tôn trọng shutdown token và log lỗi.
@@ -19,6 +19,7 @@ public sealed class MatchMaintenanceHostedService(IServiceScopeFactory scopes, T
         {
             try
             {
+                await matchmaking.SweepTicketsAsync(stoppingToken);
                 await SweepAsync(stoppingToken);
                 var now = clock.GetUtcNow();
                 if (now < nextRoomSweep) continue;
@@ -35,13 +36,15 @@ public sealed class MatchMaintenanceHostedService(IServiceScopeFactory scopes, T
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var cutoff = clock.GetUtcNow().AddSeconds(-Math.Max(1, options.Value.SelectionSeconds));
+        var now = clock.GetUtcNow();
+        var cutoff = now;
         var work = await db.Matches.AsNoTracking().Where(x =>
             ((x.Status == "completed" || x.Status == "cancelled") && x.SettledAt == null) ||
-            (x.Status == "selecting" && x.CreatedAt <= cutoff))
-            .OrderBy(x => x.CreatedAt).Select(x => new { x.Id, x.Status }).ToListAsync(ct);
+            (x.Status == "selecting"))
+            .OrderBy(x => x.CreatedAt).Select(x => new { x.Id, x.Status, x.CreatedAt, x.RulesetSnapshot }).ToListAsync(ct);
         foreach (var match in work)
         {
+            if (match.Status == "selecting" && match.CreatedAt.AddSeconds(HeroChess.Api.Infrastructure.GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot).SelectionSeconds) > now) continue;
             try
             {
                 await using var itemScope = scopes.CreateAsyncScope();

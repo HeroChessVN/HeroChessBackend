@@ -22,7 +22,7 @@ public sealed class MatchSelectionLifetime(AppDbContext db, MatchLockRegistry lo
                 .Include(x => x.Participants).SingleOrDefaultAsync(ct);
             if (match is null || (playerId is not null && !match.Participants.Any(x => x.PlayerId == playerId)))
                 throw new ApiException(404, "MATCH_NOT_FOUND", "The match was not found.");
-            if (expiredBefore is not null && (match.Status != "selecting" || match.CreatedAt > expiredBefore)) return;
+            if (expiredBefore is not null && (match.Status != "selecting" || match.CreatedAt.AddSeconds(GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot).SelectionSeconds) > clock.GetUtcNow())) return;
             if (match.Status == "cancelled") return;
             if (match.Status != "selecting") throw new ApiException(409, "MATCH_NOT_SELECTING", "Only a selecting match can be cancelled here.");
             match.Status = "cancelled"; match.EndReason = playerId is null ? "selection_timeout" : "selection_cancelled";

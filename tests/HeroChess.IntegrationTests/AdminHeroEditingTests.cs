@@ -34,7 +34,7 @@ public sealed partial class AdminModuleTests
             var saved = (await response.Content.ReadFromJsonAsync<AdminHeroDto>(Json))!;
             Assert.Equal(3, saved.SetupPoints); Assert.True(saved.IsStarter); Assert.True(saved.IsInShop); Assert.True(saved.IsEnabled);
             Assert.Null(saved.AssetKey); Assert.Null(saved.Description);
-            Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync(endpoint, patch with { SetupPoints = 32768 }, Json)).StatusCode);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await admin.PatchAsJsonAsync(endpoint, patch with { SetupPoints = 1000000 }, Json)).StatusCode);
             Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync(endpoint, patch with { Reason = " " }, Json)).StatusCode);
             response = await admin.PatchAsJsonAsync(endpoint, patch with { Name = "No packaged model whatsoever" }, Json);
             Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);

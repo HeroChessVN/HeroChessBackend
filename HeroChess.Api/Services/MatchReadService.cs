@@ -16,7 +16,7 @@ namespace HeroChess.Api.Services;
 /// Đọc snapshot/nước hợp lệ và tính forecast với kiểm quyền, projection, cache và giới hạn tài nguyên; không nhận bàn
 /// cờ tùy ý từ client.
 /// </summary>
-public sealed class MatchReadService(AppDbContext db, TimeProvider clock, PlayerProfileService profiles, ILogger<MatchReadService> logger,
+public sealed partial class MatchReadService(AppDbContext db, TimeProvider clock, PlayerProfileService profiles, ILogger<MatchReadService> logger,
     HeroNameLookup heroNames)
 {
     private static readonly MemoryCache ForecastCache = new(new MemoryCacheOptions { SizeLimit = 128 });
@@ -34,6 +34,8 @@ public sealed class MatchReadService(AppDbContext db, TimeProvider clock, Player
     public async Task<ReplayMoveAnalysis> AnalyseReplayAsync(Guid playerId, Guid matchId, int sequence,
         CommandSkillDispatcher dispatcher, CancellationToken ct)
     {
+        using var requestLease = ForecastRequests.AttemptAcquire(playerId);
+        if (!requestLease.IsAcquired) throw TrafficLimits.Rejected("REPLAY_ANALYSIS_RATE_LIMITED", 60);
         var match = await db.Matches.AsNoTracking().SingleOrDefaultAsync(m => m.Id == matchId, ct);
         var participants = await db.MatchParticipants.AsNoTracking().Where(p => p.MatchId == matchId).ToListAsync(ct);
         if (match is null || !participants.Any(p => p.PlayerId == playerId))
@@ -41,6 +43,8 @@ public sealed class MatchReadService(AppDbContext db, TimeProvider clock, Player
         if (match.Status != "completed" || match.EndedAt is null)
             throw new ApiException(409, "REPLAY_ANALYSIS_NOT_AVAILABLE", "Analysis is available after the match ends.");
 
+        var cacheKey = ("replay-analysis", playerId, matchId, sequence, BotEngine.ReplayAnalysisProfile);
+        if (ForecastCache.TryGetValue<ReplayMoveAnalysis>(cacheKey, out var cachedAnalysis)) return cachedAnalysis!;
         var actions = await db.MatchActions.AsNoTracking()
             .Where(a => a.MatchId == matchId && (a.SequenceNo == sequence || a.SequenceNo == sequence - 1))
             .OrderBy(a => a.SequenceNo).ToListAsync(ct);
@@ -74,7 +78,9 @@ public sealed class MatchReadService(AppDbContext db, TimeProvider clock, Player
             var action = isHeroMove
                 ? GameJson.Element(new { type = played.Kind, pieceId, skillCode = SkillKeys.QuangTrungSpecialMove, target = new { to } })
                 : GameJson.Element(new { type = played.Kind, pieceId, to });
-            return new BotEngine(dispatcher, clock).AnalyseReplayMove(state, action, rules, lineups, ct);
+            var analysis = new BotEngine(dispatcher, clock).AnalyseReplayMove(state, action, rules, lineups, ct);
+            ForecastCache.Set(cacheKey, analysis, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(2) });
+            return analysis;
         }
         catch (Exception error) when (error is JsonException or InvalidDataException or ArgumentException or InvalidOperationException or KeyNotFoundException or FormatException)
         {

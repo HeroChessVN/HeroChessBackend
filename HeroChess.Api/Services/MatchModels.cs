@@ -15,7 +15,8 @@ public sealed record FrozenSkill(int SlotNo, Guid SkillId, string Implementation
     string? Name = null, string? Description = null, JsonElement? Parameters = null);
 // RulesetSnapshot: Bộ luật và policy thưởng/Elo của trận, giữ đúng giá trị dù config sau này đổi.
 public sealed record RulesetSnapshot(string Code, int SetupBudget, int TurnSeconds, int ActionLimit, JsonElement Config,
-    string RatingPolicyVersion, string RewardPolicyVersion, int EloKFactor, int WinnerCoinReward, int DrawCoinReward, bool HeroTraitsEnabled = false);
+    string RatingPolicyVersion, string RewardPolicyVersion, int EloKFactor, int WinnerCoinReward, int DrawCoinReward, bool HeroTraitsEnabled = false,
+    string ActionLimitPolicy = "remaining_sp", int SelectionSeconds = 120);
 
 // MatchmakingOptions: Cửa sổ Elo cho ghép ranked.
 public sealed class MatchmakingOptions

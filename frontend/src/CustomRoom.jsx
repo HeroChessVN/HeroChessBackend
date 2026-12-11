@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { statusLabel } from './records.js';
 
-export default function CustomRoom({ room, busy, canStart, onCreate, onJoin, onLeave, onRematch, onContinue, onError }) {
+export default function CustomRoom({ room, busy, canStart, onCreate, onJoin, onLeave, onStart, onRematch, onContinue, onError }) {
   const [code, setCode] = useState('');
   const [copiedCode, setCopiedCode] = useState(null);
   const joinCode = code.trim().toUpperCase();
@@ -27,6 +27,7 @@ export default function CustomRoom({ room, busy, canStart, onCreate, onJoin, onL
         <button type="button" className="secondary" onClick={copyCode}>{copiedCode === room.code ? 'Đã sao chép' : 'Sao chép mã'}</button>
       </div>
       <div className="actions">
+        {!room.matchId && room.isOwner && room.memberCount===2 && !room.lastMatchId && <button type="button" disabled={busy} onClick={onStart}>Bắt đầu trận</button>}
         {room.matchId && <button type="button" onClick={onContinue}>Tiếp tục trận</button>}
         {room.status === 'ready' && room.isOwner && room.lastMatchId && <button type="button" disabled={busy} onClick={onRematch}>Chơi lại</button>}
         {!room.matchId && <button type="button" className="secondary" disabled={busy} onClick={onLeave}>Rời phòng</button>}

@@ -20,15 +20,27 @@ function forecastLabel({ side, action, from, pieceClass, pieceName, skillName })
   return `${label} · dùng ${skillName || (action.type === 'team_skill' ? `Command Skill ô ${action.slot}` : 'Hero Skill')}`;
 }
 
-export default function MatchView({ token, matchId, publicReplayPath, catalog, lineups, matchInfo, playerId, backLabel = 'Sảnh', onBack, onCancel, onError }) {
+export default function MatchView({ token, matchId, publicReplayPath, catalog: lobbyCatalog, lineups: lobbyLineups, matchInfo, playerId, backLabel = 'Sảnh', onBack, onCancel, onFinished, onError }) {
+  const [context,setContext]=useState(null);
+  const catalog=context?.catalog??lobbyCatalog;
+  const lineups=context?.lineups??[];
+  const [analysis,setAnalysis]=useState(null),[analysisError,setAnalysisError]=useState(''),[analysing,setAnalysing]=useState(false);
+  const analysisFlight=useRef(null);
+  useEffect(()=>{
+    if(publicReplayPath){setContext({catalog:lobbyCatalog,lineups:[]});return;}
+    const controller=new AbortController();
+    Promise.all([api(token,'/catalog?matchId='+matchId,{signal:controller.signal}),api(token,'/lineups?matchId='+matchId,{signal:controller.signal})]).then(([book,teams])=>{if(!controller.signal.aborted)setContext({catalog:book,lineups:teams});}).catch(e=>{if(!controller.signal.aborted)onError(e);});
+    return()=>controller.abort();
+  },[token,matchId,publicReplayPath]);
   const [selection, setSelection] = useState(null);
   const [snapshot, setSnapshot] = useState(null);
+  useEffect(()=>{if(snapshot?.status==='completed')onFinished?.();},[snapshot?.status]);
   const [legal, setLegal] = useState([]);
   const [selectedPiece, setSelectedPiece] = useState(null);
   const [heroTargetMode, setHeroTargetMode] = useState(null);
   const [heroMoves, setHeroMoves] = useState([]);
   const [targetPieceId, setTargetPieceId] = useState(null);
-  const [selectedLineupId, setSelectedLineupId] = useState(lineups[0]?.id || '');
+  const [selectedLineupId, setSelectedLineupId] = useState('');
   const [skillSlot, setSkillSlot] = useState(null);
   const [targetPoint, setTargetPoint] = useState(null);
   const [trapTargets, setTrapTargets] = useState([]);
@@ -49,6 +61,7 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog, l
   const [actionError, setActionError] = useState('');
   const [skillBanners, setSkillBanners] = useState([]);
   const skillBanner = skillBanners.find(banner => banner.matchId === matchId);
+  useEffect(()=>{setSelectedLineupId(previous=>lineups.some(l=>l.id===previous&&l.isValid&&!l.isDraft)?previous:lineups.find(l=>l.isValid&&!l.isDraft)?.id||'');},[lineups]);
   const clockOffset = useRef(0);
   const latestSnapshot = useRef(null);
   const seenSkills = useRef(new Set());
@@ -275,6 +288,11 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog, l
     return () => { current = false; };
   }, [token, matchId, publicReplayPath, snapshot?.version, snapshot?.status, historyRetry]);
 
+  useEffect(()=>{analysisFlight.current?.abort();setAnalysis(null);setAnalysisError('');setAnalysing(false);return()=>analysisFlight.current?.abort();},[matchId,replayIndex]);
+  async function analyseMove(){
+    analysisFlight.current?.abort();const controller=new AbortController();analysisFlight.current=controller;setAnalysing(true);setAnalysis(null);setAnalysisError('');
+    try{const result=await api(token,'/matches/'+matchId+'/replay/'+replay[replayIndex].sequenceNo+'/analysis',{signal:controller.signal});if(!controller.signal.aborted)setAnalysis(result);}catch(e){if(!controller.signal.aborted)setAnalysisError(e.message+(e.retryAfterMs?' Thử lại sau '+Math.ceil(e.retryAfterMs/1000)+' giây.':''));}finally{if(!controller.signal.aborted)setAnalysing(false);}
+  }
   // Replay autoplay: Bước tiếp theo mỗi 900ms; dừng ở bước cuối.
   useEffect(() => {
     if (!replayPlaying || !replay) return;
@@ -284,7 +302,7 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog, l
   }, [replayPlaying, replay, replayIndex]);
 
   // ownSide: Phe của người đang chơi; /matches trả sẵn nên dùng khi chưa chọn đội hình.
-  const ownSide = matchInfo?.side || selection?.sides?.find(side => side.ownLineupId)?.side;
+  const ownSide = matchInfo?.side || snapshot?.sides?.find(side=>side.isSelf)?.side || selection?.sides?.find(side => side.isSelf || side.player?.playerId===playerId || side.ownLineupId)?.side;
   const reviewingForecast = snapshot?.status === 'active' && ownSide && snapshot?.state?.forecastReview?.owner === ownSide;
   const forecastActivation = reviewingForecast ? snapshot.state.forecastReview.activationSequence : null;
   const ourTurn = ownSide && snapshot?.sideToMove === ownSide && !snapshot?.state?.forecastReview;
@@ -365,11 +383,11 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog, l
   const heading = mode === 'custom' ? modeLabel(mode).toLocaleUpperCase('vi') : 'TRẬN ĐẤU';
   return <div className="match-page">{actionError && <div className="error match-error-toast" role="alert">{actionError}<button type="button" className="close" aria-label="Đóng thông báo" onClick={() => setActionError('')}>×</button></div>}<div className="section-head"><div><span className="eyebrow">{mode === 'bot' ? `CHƠI VỚI BOT${botLabel ? ` · ${botLabel}` : ''}` : heading}</span><h1>{replay || snapshot?.status === 'completed' ? 'Xem lại trận' : 'Bàn cờ'}</h1><p className="match-id">{matchId}</p></div>
     <div className="match-controls"><button className="secondary" onClick={() => onBack(snapshot?.status === 'completed' || selection?.status === 'cancelled')}>← {backLabel}</button><button className="secondary" onClick={() => refresh().catch(onError)}>Đồng bộ</button><button className="secondary" onClick={() => setFlipped(!flipped)}>Xoay bàn</button></div></div>
-    <div className="match-meta"><span className="pill">{replay ? 'replay' : status}</span>{replay ? <><span>Bước {replayStep?.sequenceNo ?? 0}/{replayEnd}</span><span>{actionLabel(replayStep, replay[replayIndex - 1], catalog)}</span></> : <><span>Lượt: <strong>{snapshot?.sideToMove || '—'}</strong>{ownSide ? ` · bạn: ${ownSide}` : ''}</span><span>#{snapshot?.countedActions ?? 0}/{catalog?.ruleset?.actionLimit ?? 150}</span><span className="timer">{timeLeft == null ? '—' : `${timeLeft}s`}</span><span>Socket: {socketStatus}</span></>}</div>
+    <div className="match-meta"><span className="pill">{replay ? 'replay' : status}</span>{replay ? <><span>Bước {replayStep?.sequenceNo ?? 0}/{replayEnd}</span><span>{actionLabel(replayStep, replay[replayIndex - 1], catalog)}</span></> : <><span>Lượt: <strong>{snapshot?.sideToMove || '—'}</strong>{ownSide ? ` · bạn: ${ownSide}` : ''}</span><span>#{snapshot?.countedActions ?? 0}/{catalog?.ruleset?.actionLimit ?? '—'}</span><span className="timer">{timeLeft == null ? '—' : `${timeLeft}s`}</span><span>Socket: {socketStatus}</span></>}</div>
     <div className="match-skill-notice" role="status">{!replay && skillBanner?.matchId === matchId ? skillBanner.label : ''}</div>
     {status === 'selecting' && <MatchSelection selection={selection} catalog={catalog} lineups={lineups} ownSide={matchInfo?.side} playerId={playerId}
       matchCreatedAt={matchInfo?.createdAt} selectedLineupId={selectedLineupId}
-      onPickLineup={setSelectedLineupId} onSelect={selectLineup} onConfirm={confirm} onCancel={cancel} busy={busy} />}
+      onPickLineup={setSelectedLineupId} onSelect={selectLineup} onConfirm={confirm} onCancel={cancel} busy={busy||!context} />}
     {(publicReplayPath || snapshot?.status === 'completed') && !replay ? <div className="card"><p className="hint">{historyError ? 'Không tải được replay.' : 'Đang tải replay từ bước 0…'}</p>{historyError && <button onClick={() => setHistoryRetry(value => value + 1)}>Thử lại</button>}</div> : <div className="battle-layout"><section className="board-wrap"><div className="board" role="grid" aria-label="Bàn cờ Hero Chess">{ys.flatMap(y => xs.map(x => {
       const piece = pieces.find(item => item.position.x === x && item.position.y === y);
       const obstacle = obstacles.find(item => item.position?.x === x && item.position?.y === y);
@@ -388,6 +406,7 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog, l
         {inspectedPiece.effects?.some(effect => effect.code === 'shield') && <p>🛡 Khiên: còn {inspectedPiece.effects.find(effect => effect.code === 'shield')?.remainingTurns} lượt</p>}
         {inspectedPiece.traitImplementationKey === 'tran_hung_dao_tuong.coc' && <><p>{inspectedPiece.traitName || inspectedHero?.trait?.name} · CD {heroCooldown}{hasPlacedStake ? ' · Cọc còn trên bàn' : ''}</p><button disabled={!ourTurn || inspectedPiece.side !== ownSide || heroCooldown > 0 || hasPlacedStake || !!pending || busy} onClick={() => { setHeroTargetMode('stake'); setSkillSlot(null); setTargetPoint(null); }}>Dùng {inspectedPiece.traitName || inspectedHero?.trait?.name}</button></>}
         {isQuangTrung && <><p>Di chuyển đặc biệt 1–3 ô · CD {quangTrungCooldown}</p><button disabled={!ourTurn || inspectedPiece.side !== ownSide || quangTrungCooldown > 0 || inspectedPiece.traitState?.cooldownReady !== 1 || !!pending || busy} onClick={() => { setHeroTargetMode('quangtrung'); setSkillSlot(null); setTargetPoint(null); }}>Dùng di chuyển đặc biệt</button></>}
+        {['le_lai.swap_general','tran_thu_do.general_shield'].includes(inspectedPiece.traitImplementationKey)&&<><p>{inspectedPiece.traitName} · hồi chiêu {heroCooldown}</p><button disabled={!ourTurn||inspectedPiece.side!==ownSide||heroCooldown>0||!!pending||busy} onClick={()=>{const general=pieces.find(p=>p.side===ownSide&&p.class==='general');if(general)command({type:'hero_active',pieceId:inspectedPiece.pieceId,skillCode:inspectedPiece.traitImplementationKey,target:{pieceId:general.pieceId}});}}>Dùng {inspectedPiece.traitName||'kỹ năng lên Tướng'}</button></>}
         {inspectedPiece.traitImplementationKey === 'rook.hoanh_soc' && <p>Hoành Sóc Giang Sơn: {inspectedPiece.traitState?.hoanhSocCharged === 1 ? 'sẵn sàng xuyên 1 quân đồng minh ở nước đi kế tiếp' : 'chưa tích điện'}</p>}
         {heroTargetMode && <div className="target-panel"><p>{heroTargetMode === 'stake' ? 'Chọn ô trống ở hàng sông y=4 hoặc y=5.' : 'Chọn ô sáng cho nước đi kỹ năng.'}</p><button disabled={!targetPoint || !!pending || busy} onClick={() => command({ type: 'hero_active', pieceId: inspectedPiece.pieceId, skillCode: heroTargetMode === 'stake' ? inspectedPiece.traitImplementationKey : 'quang_trung.special_move', target: heroTargetMode === 'stake' ? { position: targetPoint } : { to: targetPoint } })}>Xác nhận {targetPoint && `(${targetPoint.x},${targetPoint.y})`}</button><button className="secondary" onClick={() => { setHeroTargetMode(null); setTargetPoint(null); }}>Hủy</button></div>}
       </div>}</section>
@@ -421,7 +440,7 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog, l
       {forecast?.matchId === matchId && !replay && <div className="target-panel">
         <strong>Lam Sơn Quân Lược · Dự đoán riêng</strong>
         {forecast.version !== snapshot?.version && <p>Dự báo tại bước {forecast.version}; bàn thật đã thay đổi.</p>}
-        <p>Địch → Ta → Địch</p>
+        <p>Chuỗi giả định luân phiên hai bên, tối đa 5 hành động. Đối thủ có thể chọn phương án khác.</p>
         <ol>{forecast.prediction.variation.map((action, index) => <li key={index}>{forecastLabel(action)}</li>)}</ol>
         <p>Phương án nguy hiểm của địch</p>
         <ol>{forecast.prediction.threats.map((action, index) => <li key={index}>{forecastLabel(action)}</li>)}</ol>
@@ -438,6 +457,7 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog, l
           <span>Bước {replayStep?.sequenceNo ?? 0}/{replayEnd}</span>
           <button className="secondary" disabled={replayIndex === replay.length - 1} onClick={() => { setReplayPlaying(false); setReplayIndex(replayIndex + 1); }}>→</button>
           <button className="secondary" onClick={() => { setReplayPlaying(false); setReplayIndex(0); }}>⏮</button></div>}</section>
+      {replay&&!publicReplayPath&&<section className="card"><h2>Phân tích nước đi</h2><p>Chỉ sau trận. Bộ tìm kiếm có giới hạn; không phải xác suất thắng. Hỗ trợ nước di chuyển và kỹ năng Quang Trung.</p><button disabled={analysing||replayIndex===0||replayPlaying} onClick={analyseMove}>{analysing?'Đang phân tích…':'Phân tích bước đang xem'}</button>{analysisError&&<p role="alert">{analysisError}</p>}{analysis&&<><p>Điểm nước đã đi: {analysis.played?.score??'Chưa đủ ngân sách'} · đề xuất: {analysis.recommended?.score??'Chưa đủ ngân sách'}</p><p>{analysis.nodes} node · {analysis.comparedOptions} ứng viên{analysis.budgetExhausted?' · Hết ngân sách mềm':''}</p><ol>{analysis.recommended?.variation?.map((step,i)=><li key={i}>{sideLabel(step.side)} · {step.heroName||step.action?.type}{step.from&&' ('+step.from.x+','+step.from.y+')'}{step.to&&' → ('+step.to.x+','+step.to.y+')'}</li>)}</ol><small>{analysis.profileVersion}</small></>}</section>}
       <section className="card"><h2>Lịch sử nước đi</h2><p className="muted">Bước 0 là bàn cờ ban đầu. Skill, hết giờ và hoàn tác cũng là một bước.</p><div className="history-list">{history.length > 1 ? history.slice(1).map((entry, index) => <button key={entry.sequenceNo} type="button" className={`history-row ${replayStep?.sequenceNo === entry.sequenceNo ? 'active' : ''}`} onClick={() => replay && setReplayIndex(index + 1)} disabled={!replay}><strong>#{entry.sequenceNo}</strong><span>{actionLabel(entry, history[index], catalog)}</span></button>) : <p className="muted">Chưa có nước đi.</p>}</div></section>
       <section className="card"><h2>Hiệu ứng trên bàn</h2><p className="muted">{effects.length} hiệu ứng · {obstacles.length} vật cản</p>{effects.map(effect => <p key={effect.effectId}>{effect.code || effect.effectId} · còn {effect.remainingDuration} lượt</p>)}{obstacles.map(obstacle => <p key={obstacle.obstacleId || `${obstacle.position?.x}-${obstacle.position?.y}`}>{obstacle.kind} · ô {obstacle.position?.x},{obstacle.position?.y}</p>)}<details className="event-debug"><summary>Sự kiện kỹ thuật (API)</summary><p>turn.started: bắt đầu lượt; piece.moved: quân đã di chuyển. Đây là log server, không phải ký hiệu nước cờ.</p><div className="event-list">{events.map((event, index) => <div key={index}>{event.type || JSON.stringify(event)}</div>)}</div></details></section>
     </aside></div>}

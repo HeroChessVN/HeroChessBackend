@@ -10,14 +10,17 @@ export default function MatchSelection({ selection, catalog, lineups, ownSide, p
   const [now, setNow] = useState(() => Date.now());
 
   // Đếm ngược hạn chọn đội hình; mốc tạo trận do server trả qua /matches.
-  const deadline = selectionDeadline(matchCreatedAt);
+  const deadline = selectionDeadline(matchCreatedAt,selection?.selectionExpiresAt);
   useEffect(() => {
     if (deadline == null) return;
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
   }, [deadline]);
 
-  const left = remainingSeconds(deadline, now);
+  const serverOffset=selection?.serverNow?Date.parse(selection.serverNow)-Date.now():0;
+  const offset=React.useRef(0);
+  useEffect(()=>{offset.current=serverOffset;},[selection?.serverNow]);
+  const left = remainingSeconds(deadline, now+offset.current);
   const ready = sides.length > 0 && sides.every(side => side.confirmed);
   const ownLineup = own?.selectedLineup ? lineupView(own.selectedLineup, catalog) : null;
   const enemyLineup = opponent?.selectedLineup ? lineupView(opponent.selectedLineup, catalog) : null;
@@ -39,7 +42,7 @@ export default function MatchSelection({ selection, catalog, lineups, ownSide, p
         <label>Đội hình của bạn
           <select value={selectedLineupId} onChange={event => onPickLineup(event.target.value)} disabled={busy}>
             {(lineups || []).length === 0 && <option value="">Chưa có đội hình</option>}
-            {(lineups || []).map(lineup => <option key={lineup.id} value={lineup.id}>{lineup.name} · {lineup.totalSp} SP</option>)}
+            {(lineups || []).map(lineup => <option key={lineup.id} value={lineup.id} disabled={!lineup.isValid||lineup.isDraft}>{lineup.name} · {lineup.totalSp} SP{!lineup.isValid||lineup.isDraft?' · chưa sẵn sàng':''}</option>)}
           </select>
         </label>
         <div className="actions">
@@ -50,14 +53,14 @@ export default function MatchSelection({ selection, catalog, lineups, ownSide, p
       </div>}
       {isOwn
         ? (lineup ? renderLineup(lineup) : <p className="muted">Bạn chưa chọn đội hình cho trận này.</p>)
-        : (lineup ? renderLineup(lineup) : <p className="muted">Đối thủ chưa chọn đội hình.</p>)}
+        : (lineup ? renderLineup(lineup) : <p className="muted">Đội hình đối thủ được giữ kín trước khi bắt đầu. Kỹ năng được lộ theo xác nhận của server.</p>)}
     </section>;
   }
 
   // renderLineup: Lưới hero theo slot và danh sách command skill của đội hình đã chọn.
   function renderLineup(lineup) {
     return <div className="wait-lineup">
-      <h3>{lineup.name} <small>· {lineup.totalSp} SP</small></h3>
+      <h3>{lineup.heroes.length?<>{lineup.name} <small>· {lineup.totalSp} SP</small></>:<>Kỹ năng đối thủ đã công bố</>}</h3>
       <div className="lineup-grid">{lineup.heroes.map(hero => <div className="lineup-cell" key={hero.slotNo}>
         <span className="slot-no">#{hero.slotNo}</span>
         <strong>{hero.name}</strong>

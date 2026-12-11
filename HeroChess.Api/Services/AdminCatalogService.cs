@@ -16,7 +16,7 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
     // HeroOptionsAsync: Tải nhân vật lịch sử, loại quân và model dùng cho form Hero; không tạo Hero hoặc tự bật model mới.
     public async Task<AdminHeroOptionsDto> HeroOptionsAsync(CancellationToken ct) => new(
         await db.HistoricalCharacters.AsNoTracking().OrderBy(c => c.Name).Select(c => new AdminHistoricalCharacterDto(c.Id, c.Code, c.Name)).ToArrayAsync(ct),
-        AdminHeroModels.Keys);
+        AdminHeroModels.Keys, await HeroSpMaximumAsync(ct));
 
     // ListHeroesAsync: Danh sách hero cho admin, bao gồm cả hero đang tắt; lọc theo lớp/phe/trạng thái và tìm theo tên hoặc mã.
     public async Task<AdminHeroPageDto> ListHeroesAsync(string? query, string? classCode, string? factionCode, bool? enabled,
@@ -83,7 +83,7 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
             throw new ApiException(422, "CLASS_NOT_FOUND", "The chess class does not exist.");
         if (await db.Heroes.AsNoTracking().AnyAsync(x => x.Code == code, ct))
             throw new ApiException(409, "HERO_CODE_EXISTS", "A hero with this code already exists.");
-        var setupPoints = AdminValidation.RequireSetupPoints(classCode, request.SetupPoints);
+        var setupPoints = AdminValidation.RequireSetupPoints(classCode, request.SetupPoints, await HeroSpMaximumAsync(ct));
         if (classCode != "SOLDIER" && request.CharacterId is null)
             throw new ApiException(400, "CHARACTER_REQUIRED", "Choose the historical character for this hero variant.");
         if (request.CharacterId.HasValue && !await db.HistoricalCharacters.AnyAsync(c => c.Id == request.CharacterId, ct))
@@ -116,7 +116,7 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
         var before = new { hero.Name, hero.SetupPoints, hero.IsEnabled, hero.AssetKey, hero.Description, hero.TraitId, hero.IsStarter, hero.IsInShop, hero.CharacterId };
         if (request.Name is not null) hero.Name = AdminValidation.RequireName(request.Name);
         if (request.SetupPoints.HasValue)
-            hero.SetupPoints = AdminValidation.RequireSetupPoints(hero.ClassCode, request.SetupPoints.Value);
+            hero.SetupPoints = AdminValidation.RequireSetupPoints(hero.ClassCode, request.SetupPoints.Value, await HeroSpMaximumAsync(ct));
         if (request.IsEnabled.HasValue) hero.IsEnabled = request.IsEnabled.Value;
         if (request.AssetKey is not null) hero.AssetKey = EmptyToNull(request.AssetKey);
         if (request.Description is not null) hero.Description = EmptyToNull(request.Description);
@@ -143,7 +143,15 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
         return (await BuildHeroesAsync([hero], ct))[0];
     }
 
-    // SetHeroFactionAsync: Gán phe cho hero; thiết kế chốt tối đa một phe mỗi hero nên gán mới thay thế phe cũ.
+    // SP tối đa theo bản gameplay hiện hành; catalog chưa phát hành dùng mức mặc định.
+    private async Task<int> HeroSpMaximumAsync(CancellationToken ct)
+    {
+        var config = await db.GameReleases.AsNoTracking()
+            .Where(x => x.Status == "published" && db.Rulesets.Any(r => r.Id == x.RulesetId && r.IsActive))
+            .Select(x => x.RuntimeConfig).SingleOrDefaultAsync(ct);
+        return config is null ? 10 : GameJson.Read<GameplayConfiguration>(config).HeroSpMaximum;
+    }
+
     public async Task<AdminHeroDto> SetHeroFactionAsync(Guid actorId, Guid heroId, AdminHeroFactionRequest request, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);

@@ -15,11 +15,13 @@ namespace HeroChess.Api.Controllers;
 [Route("api/v1/lineups")]
 public sealed class LineupsController(LineupService service, ICurrentUser current) : ControllerBase
 {
+    [HttpPost("{id:guid}/copy-to-current")]
+    public Task<LineupDto> CopyToCurrent(Guid id, CancellationToken ct) => service.CopyToCurrentAsync(current.UserId, id, ct);
     // API: GET /api/v1/lineups.
     // Luồng: LineupsController.List → LineupService.ListAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
     [HttpGet]
     // List: GET danh sách lineup của actor.
-    public async Task<ActionResult<IReadOnlyList<LineupDto>>> List(CancellationToken cancellationToken) => Ok(await service.ListAsync(current.UserId, cancellationToken));
+    public async Task<ActionResult<IReadOnlyList<LineupDto>>> List(CancellationToken cancellationToken, [FromQuery] Guid? matchId = null) => Ok(await service.ListAsync(current.UserId, cancellationToken, matchId));
 
     // API: POST /api/v1/lineups.
     // Luồng: LineupsController.Create → LineupService.CreateAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.

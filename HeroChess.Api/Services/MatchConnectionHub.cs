@@ -23,6 +23,14 @@ public sealed class MatchConnectionHub
         public CancellationTokenSource Lifetime { get; } = new();
     }
     private readonly ConcurrentDictionary<Guid, Connection> _connections = new();
+    /// <summary>Gửi metadata công khai khi phát hành luật; client tải lại, không thay state trận đang chơi.</summary>
+    public Task BroadcastAllAsync(object value, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, GameJson.Options);
+        foreach (var pair in _connections) Enqueue(pair.Key, pair.Value, bytes);
+        return Task.CompletedTask;
+    }
     // Add: Đăng ký socket và khởi chạy send pump riêng.
     public Guid Add(WebSocket socket)
     {

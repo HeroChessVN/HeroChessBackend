@@ -5,6 +5,7 @@ namespace HeroChess.Api.Services;
 
 public sealed partial class BotEngine
 {
+    public const string ReplayAnalysisProfile = "selective-replay-three-ply-v1";
     public ReplayMoveAnalysis AnalyseReplayMove(GameState original, JsonElement played, RulesetSnapshot rules,
         IReadOnlyDictionary<Side, FrozenLineup> lineups, CancellationToken ct)
     {
@@ -116,4 +117,4 @@ public sealed partial class BotEngine
 
 public sealed record ReplayVariationStep(Side Side, JsonElement Action, Guid? PieceId, string? HeroName, BoardPoint? From, BoardPoint? To, Guid[] CapturedPieceIds);
 public sealed record ReplayMoveOption(int? Score, ReplayVariationStep[] Variation, bool EscapedCapture, Guid[] ThreatenedPieceIds, bool Completed);
-public sealed record ReplayMoveAnalysis(ReplayMoveOption Played, ReplayMoveOption? Recommended, int ComparedOptions, int Nodes, bool BudgetExhausted);
+public sealed record ReplayMoveAnalysis(ReplayMoveOption Played, ReplayMoveOption? Recommended, int ComparedOptions, int Nodes, bool BudgetExhausted, string ProfileVersion = BotEngine.ReplayAnalysisProfile);

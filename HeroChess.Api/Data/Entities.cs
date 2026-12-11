@@ -86,9 +86,9 @@ public sealed class PlayerHero { public Guid PlayerId { get; set; } public Guid 
 // PlayerCosmetic: Ownership skin; không phải bản định nghĩa skin.
 public sealed class PlayerCosmetic { public Guid PlayerId { get; set; } public Guid CosmeticId { get; set; } public DateTimeOffset AcquiredAt { get; set; } }
 // SavedLineup: Đội hình có thể sửa của player, gồm revision và entry/skill con.
-public sealed class SavedLineup { public Guid Id { get; set; } public Guid PlayerId { get; set; } public Guid RulesetId { get; set; } public string Name { get; set; } = ""; public int Revision { get; set; } public DateTimeOffset CreatedAt { get; set; } public DateTimeOffset UpdatedAt { get; set; } public List<SavedLineupEntry> Entries { get; set; } = new(); public List<SavedLineupSkill> Skills { get; set; } = new(); }
+public sealed class SavedLineup { public bool IsDraft { get; set; } public Guid Id { get; set; } public Guid PlayerId { get; set; } public Guid RulesetId { get; set; } public string Name { get; set; } = ""; public int Revision { get; set; } public DateTimeOffset CreatedAt { get; set; } public DateTimeOffset UpdatedAt { get; set; } public List<SavedLineupEntry> Entries { get; set; } = new(); public List<SavedLineupSkill> Skills { get; set; } = new(); }
 // SavedLineupEntry: Một slot chọn hero và cosmetic trong đội hình lưu.
-public sealed class SavedLineupEntry { public Guid LineupId { get; set; } public short SlotNo { get; set; } public string ClassCode { get; set; } = ""; public Guid HeroId { get; set; } public Guid? CosmeticId { get; set; } }
+public sealed class SavedLineupEntry { public short? StartX { get; set; } public short? StartY { get; set; } public Guid LineupId { get; set; } public short SlotNo { get; set; } public string ClassCode { get; set; } = ""; public Guid HeroId { get; set; } public Guid? CosmeticId { get; set; } }
 // SavedLineupSkill: Một slot skill đã chọn trong đội hình lưu.
 public sealed class SavedLineupSkill { public Guid LineupId { get; set; } public short SlotNo { get; set; } public Guid TeamSkillId { get; set; } }
 // GameMatch: Metadata trận và ruleset frozen; không chứa trực tiếp danh sách quân hiện tại.

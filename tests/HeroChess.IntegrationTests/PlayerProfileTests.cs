@@ -98,7 +98,7 @@ public sealed class PlayerProfileTests : IClassFixture<HeroChessFactory>
     }
 
     [Fact]
-    // Selection_exposes_both_sides_profile_and_selected_lineup: /selection trả hồ sơ và đội hình của cả hai phe.
+    // Selection trả hồ sơ hai phe; đội hình đối thủ được ẩn, chỉ lộ skill sau khi cả hai xác nhận.
     public async Task Selection_exposes_both_sides_profile_and_selected_lineup()
     {
         var red = await CreatePlayerWithLineup(); var black = await CreatePlayerWithLineup();
@@ -126,12 +126,25 @@ public sealed class PlayerProfileTests : IClassFixture<HeroChessFactory>
         // ownLineupId chỉ ở phe người gọi API.
         Assert.NotNull(redSide.OwnLineupId);
         Assert.Null(blackSide.OwnLineupId);
-        // Đội hình đã chọn của cả hai phe đều hiện.
+        // Chỉ chủ đội được thấy Hero trước khi bắt đầu; không lộ qua API selection.
         Assert.NotNull(redSide.SelectedLineup);
-        Assert.NotNull(blackSide.SelectedLineup);
+        Assert.Null(blackSide.SelectedLineup);
+        Assert.NotNull(selection.SelectionExpiresAt);
+        Assert.NotNull(selection.ServerNow);
+        Assert.True(selection.SelectionExpiresAt > selection.ServerNow);
         Assert.Equal(3, redSide.SelectedLineup!.Skills.Count);
         Assert.NotEmpty(redSide.SelectedLineup.Entries);
         Assert.Equal("Hero fixture", redSide.SelectedLineup.Name);
+        using var redConfirm = await red.Client.PostAsync($"/api/v1/matches/{matchId}/confirm", null);
+        redConfirm.EnsureSuccessStatusCode();
+        var partial = (await red.Client.GetFromJsonAsync<MatchSelectionDto>($"/api/v1/matches/{matchId}/selection", Json))!;
+        Assert.Null(partial.Sides.Single(x => !x.IsSelf).SelectedLineup);
+        using var blackConfirm = await black.Client.PostAsync($"/api/v1/matches/{matchId}/confirm", null);
+        blackConfirm.EnsureSuccessStatusCode();
+        var locked = (await red.Client.GetFromJsonAsync<MatchSelectionDto>($"/api/v1/matches/{matchId}/selection", Json))!;
+        var opponent = locked.Sides.Single(x => !x.IsSelf).SelectedLineup!;
+        Assert.Empty(opponent.Entries); Assert.Equal(Guid.Empty, opponent.Id); Assert.Equal("", opponent.Name);
+        Assert.Equal(3, opponent.Skills.Count);
     }
 
     [Fact]
