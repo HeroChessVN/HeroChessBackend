@@ -214,6 +214,7 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
         // ponytail: Kiểm lần lượt và dừng ở đội hợp lệ đầu tiên; gom truy vấn catalog nếu đo tải thấy admission chậm.
         foreach (var lineup in lineups)
         {
+            LineupValidator.UpgradeSoldiers(lineup);
             var input = new SaveLineupRequest(lineup.Name, lineup.RulesetId,
                 lineup.Entries.Select(x => new LineupEntryInput(x.SlotNo, x.HeroId, x.CosmeticId, x.StartX, x.StartY)).ToArray(),
                 lineup.Skills.Select(x => new LineupSkillInput(x.SlotNo, x.TeamSkillId)).ToArray(), lineup.Revision);
@@ -237,7 +238,7 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
         {
             Id = Guid.NewGuid(), Mode = mode, Status = "selecting", RulesetId = ruleset.Id,
             RulesetSnapshot = GameJson.Document(new RulesetSnapshot(ruleset.Code, ruleset.SetupBudget, ruleset.TurnSeconds, ruleset.ActionLimit,
-                ruleset.Config.RootElement.Clone(), ratings.Version, rewards.Version, configuration?.EloKFactor ?? runtime.Value.EloKFactor,
+                LineupValidator.CurrentConfig(ruleset.Config.RootElement), ratings.Version, rewards.Version, configuration?.EloKFactor ?? runtime.Value.EloKFactor,
                 configuration?.WinnerCoinReward ?? runtime.Value.WinnerCoinReward, configuration?.DrawCoinReward ?? runtime.Value.DrawCoinReward, runtime.Value.HeroTraitsEnabled,
                 release is null ? "remaining_sp" : "draw", configuration?.SelectionSeconds ?? runtime.Value.SelectionSeconds)), ContentVersion = contentVersion, CreatedAt = DateTimeOffset.UtcNow
         };

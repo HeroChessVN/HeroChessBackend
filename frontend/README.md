@@ -39,7 +39,7 @@ Runner thực hiện:
 - Build frontend vào `HeroChess.Api/wwwroot/react` và build/chạy BE trên `127.0.0.1:5014`.
 - Dùng container có nhãn riêng `herochess-web-test`, PostgreSQL ở `127.0.0.1:55438`, volume `herochess-web-test-data`. Không đọc `.env` dự án, không kết nối Azure/Supabase.
 - Bootstrap schema/catalog/fixture Development; tắt skill placeholder chưa có handler. Bật Hero Trait và ba skill phe đã có handler.
-- Chỉ khi DB test chưa có release, tạo và publish `web-test-army-v2`: 6–20 quân, 50 SP, trần Hero 10 SP, giới hạn 150 hành động. Không tự thay bản đã publish hoặc cấu hình đã chỉnh trong DB test.
+- Runner chỉ khởi tạo `web-test-army-v3` khi DB local chưa có release. BE mới tự áp dụng bốn hàng với release Army v2 sẵn có. Đội cùng ruleset dùng được ngay, không cần tạo bản sao.
 - Tạo hai player và một admin nếu chưa có. Player mới nhận 100.000 Xu, Hero starter và fixture; Hero khác có thể mua ở cửa hàng. Không đăng nhập lại player mỗi lần chạy để tránh đá phiên đang test.
 - Gift Code local `WEBTEST100`: nhận 100 Xu, mỗi player một lần.
 - SMTP tắt trong runner này: thử màn đăng ký/gửi lại/quên mật khẩu được, nhưng không nhận thư thật. Để kiểm email end-to-end cần API có SMTP hợp lệ.
@@ -80,6 +80,10 @@ npm run dev
 Mở URL `/react/` mà Vite in ra (thường `http://127.0.0.1:5173/react/`). Khởi động lại Vite khi đổi API URL. Proxy gồm API, WebSocket, avatar và trang email. Nếu trỏ tới API khác, mọi thao tác sẽ ghi vào DB mà API đó dùng.
 
 Client khai capability `army-v2`, version `2.0.0`; bản release đòi version cao hơn sẽ trả 426. Không lấy minClientVersion server rồi tự giả mạo version để vượt chặn.
+
+## Vùng triển khai
+
+Đọc `ruleset.config.armyDeploymentVersion` từ catalog. V2 dùng ba hàng. V3 dùng bốn hàng, Tốt ở hàng 4 với một Tốt bắt buộc tại cột 5. Pháo dùng hàng 1–3, Xe/Mã/Tượng dùng hàng 1–2. Đội mới ưu tiên mẫu 16 quân truyền thống khi đủ Hero, SP và kỹ năng, nếu thiếu dùng mẫu 6 quân. Sau khi deploy BE, tải lại trang để lấy catalog mới. Tốt cũ được chuyển khi đọc và ghi lại khi lưu. Trận cũ giữ nguyên snapshot.
 
 ## Build và kiểm thử
 

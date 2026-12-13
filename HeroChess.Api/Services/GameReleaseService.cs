@@ -139,7 +139,7 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
             throw new ApiException(409, "CUTOVER_MATCHES_REMAIN", "Finish or cancel legacy matches before the first asymmetric release.");
         ruleset.SetupBudget = (short)config.SetupBudget; ruleset.TurnSeconds = (short)config.TurnSeconds; ruleset.ActionLimit = config.ActionLimit;
         var settings = System.Text.Json.Nodes.JsonNode.Parse(ruleset.Config.RootElement.GetRawText())!.AsObject();
-        settings["armyDeploymentVersion"] = 2;
+        settings["armyDeploymentVersion"] = 3;
         ruleset.Config = System.Text.Json.JsonDocument.Parse(settings.ToJsonString());
         await db.Rulesets.Where(x => x.IsActive).ExecuteUpdateAsync(s => s.SetProperty(x => x.IsActive, false), ct);
         ruleset.IsActive = true;

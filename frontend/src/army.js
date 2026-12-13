@@ -17,16 +17,17 @@ export const classLimits = {
   HORSE: [0, 4],
   SOLDIER: [3, 7],
 };
-export const isArmyV2 = (catalog) =>
-  catalog?.ruleset?.config?.armyDeploymentVersion === 2;
-export function deployable(type, x, y) {
+export const deploymentVersion = (catalog) =>
+  catalog?.ruleset?.config?.armyDeploymentVersion;
+export const soldierY = (catalog) => deploymentVersion(catalog) === 2 ? 2 : 3;
+export function deployable(type, x, y, catalog) {
   if (!Number.isInteger(x) || x < 0 || x > 8 || !Number.isInteger(y))
     return false;
   if (type === "GENERAL") return x === 4 && y === 0;
   if (type === "ADVISOR") return (x === 3 || x === 5) && y === 0;
   return type === "SOLDIER"
-    ? y === 2
-    : (y === 0 || y === 1) && !(y === 0 && [3, 4, 5].includes(x));
+    ? y === soldierY(catalog)
+    : (y === 0 || y === 1 || (type === "CANNON" && y === 2 && soldierY(catalog) === 3)) && !(y === 0 && [3, 4, 5].includes(x));
 }
 export function availableHeroes(catalog, entries, slotNo) {
   return catalog.heroes.filter(
@@ -51,16 +52,22 @@ export function nextEntry(catalog, entries, heroId) {
     (n) => !entries.some((e) => e.slotNo === n),
   );
   if (!slotNo) return null;
-  for (let y = 0; y < 3; y++)
+  for (let y = 0; y <= soldierY(catalog); y++)
     for (let x = 0; x < 9; x++)
       if (
-        deployable(hero.classCode, x, y) &&
+        deployable(hero.classCode, x, y, catalog) &&
         !entries.some((e) => e.startX === x && e.startY === y)
       )
         return { slotNo, heroId, cosmeticId: null, startX: x, startY: y };
   return { slotNo, heroId, cosmeticId: null, startX: null, startY: null };
 }
-export function armyPreset(catalog, full = false) {
+export function armyPreset(catalog, full) {
+  if (full === undefined && deploymentVersion(catalog) === 3) {
+    const standard = armyPreset(catalog, true);
+    if (standard.entries.length === 16 &&
+        !armyIssues(catalog, standard.entries, standard.skills).length)
+      return standard;
+  }
   const entries = [];
   const wanted = full
     ? [
@@ -87,21 +94,18 @@ export function armyPreset(catalog, full = false) {
       .filter((h) => h.classCode === type)
       .sort((a, b) => a.setupPoints - b.setupPoints)[0];
     if (!hero) continue;
-    let entry = nextEntry(catalog, entries, hero.id);
-    if (type === "SOLDIER") {
-      const cols = full ? [4, 0, 2, 6, 8] : [4, 2, 6];
-      entry = {
-        ...entry,
-        startX:
-          cols[
-            entries.filter(
-              (e) =>
-                catalog.heroes.find((h) => h.id === e.heroId)?.classCode ===
-                "SOLDIER",
-            ).length
-          ],
-        startY: 2,
-      };
+    const entry = nextEntry(catalog, entries, hero.id);
+    const cols = {
+      SOLDIER: full ? [4, 0, 2, 6, 8] : [4, 2, 6],
+      ROOK: [0, 8], HORSE: [1, 7], ELEPHANT: [2, 6], CANNON: [1, 7],
+    }[type];
+    if (cols) {
+      const index = entries.filter((e) =>
+        catalog.heroes.find((h) => h.id === e.heroId)?.classCode === type
+      ).length;
+      entry.startX = cols[index];
+      entry.startY = type === "SOLDIER" ? soldierY(catalog)
+        : type === "CANNON" ? soldierY(catalog) - 1 : 0;
     }
     entries.push(entry);
   }
@@ -158,7 +162,7 @@ export function armyIssues(catalog, entries, skills, isDraft = false) {
       if (!isDraft) errors.push("Quân #" + e.slotNo + " chưa đặt vị trí.");
       return;
     }
-    if (!deployable(h?.classCode, e.startX, e.startY))
+    if (!deployable(h?.classCode, e.startX, e.startY, catalog))
       errors.push("Quân #" + e.slotNo + " nằm ngoài vùng triển khai.");
     if (
       entries.some(
@@ -172,10 +176,10 @@ export function armyIssues(catalog, entries, skills, isDraft = false) {
     !isDraft &&
     !entries.some(
       (e, i) =>
-        chosen[i]?.classCode === "SOLDIER" && e.startX === 4 && e.startY === 2,
+        chosen[i]?.classCode === "SOLDIER" && e.startX === 4 && e.startY === soldierY(catalog),
     )
   )
-    errors.push("Cần một Tốt tại cột 5, hàng 3 để chắn trước Tướng.");
+    errors.push(`Cần một Tốt tại cột 5, hàng ${soldierY(catalog) + 1} để chắn trước Tướng.`);
   const selected = skills.filter(Boolean);
   if (
     new Set(selected).size !== selected.length ||

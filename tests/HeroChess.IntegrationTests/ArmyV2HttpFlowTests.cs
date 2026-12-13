@@ -54,7 +54,7 @@ public sealed partial class UserMigrationTests
                     await scope.ServiceProvider.GetRequiredService<AppDbContext>().TeamSkills.Where(x => x.IsTestFixture)
                         .ExecuteUpdateAsync(x => x.SetProperty(s => s.IsEnabled, false));
                 var draft = await Send<AdminGameReleaseDto>(admin, HttpMethod.Post, "/admin/game-releases", new CreateGameReleaseRequest("http-v2"));
-                var update = new UpdateGameReleaseRequest(draft.Revision, new(), GameplayParameterDefaults.Create(), "Army v2", "Deployment test", "2.0.0");
+                var update = new UpdateGameReleaseRequest(draft.Revision, new(), GameplayParameterDefaults.Create(), "Army v3", "Deployment test", "2.0.0");
                 using var invalid = await admin.PutAsJsonAsync("/api/v1/admin/game-releases/" + draft.Release.Id, update with { Configuration = new() { SetupBudget = 1000000 } });
                 Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
                 var validation = await invalid.Content.ReadFromJsonAsync<JsonElement>(json);
@@ -72,10 +72,11 @@ public sealed partial class UserMigrationTests
                     client.DefaultRequestHeaders.Add("X-HeroChess-Client-Version", "2.0.0");
                 }
                 var catalog = await Send<CatalogDto>(first, HttpMethod.Get, "/catalog");
+                Assert.Equal(3, catalog.Ruleset.Config.GetProperty("armyDeploymentVersion").GetInt32());
                 HeroDto Hero(string code) => catalog.Heroes.Single(x => x.Code == code);
                 var entries = new List<LineupEntryInput> {
                     new(1, Hero("dev-slot-5").Id, null, 4, 0), new(2, Hero("dev-slot-4").Id, null, 3, 0), new(3, Hero("dev-slot-6").Id, null, 5, 0),
-                    new(4, Hero("dev-slot-12").Id, null, 4, 2), new(5, Hero("dev-slot-12").Id, null, 0, 2), new(6, Hero("dev-slot-12").Id, null, 8, 2) };
+                    new(4, Hero("dev-slot-12").Id, null, 4, 3), new(5, Hero("dev-slot-12").Id, null, 0, 3), new(6, Hero("dev-slot-12").Id, null, 8, 3) };
                 var skills = catalog.TeamSkills.Where(x => x.FactionId is null).Take(3).Select((x, i) => new LineupSkillInput(i + 1, x.Id)).ToArray();
                 var input = new SaveLineupRequest("Six pieces", catalog.Ruleset.Id, entries, skills);
                 var incomplete = await Send<LineupDto>(first, HttpMethod.Post, "/lineups", input with { IsDraft = true, Entries = entries.Take(2).ToArray(), Skills = [] });
@@ -84,8 +85,16 @@ public sealed partial class UserMigrationTests
                 Assert.Equal(HttpStatusCode.UnprocessableEntity, admission.StatusCode);
                 using var collision = await first.PostAsJsonAsync("/api/v1/lineups", input with { Entries = entries.Select(x => x.SlotNo == 6 ? x with { StartX = 4 } : x).ToArray() });
                 Assert.Equal(HttpStatusCode.UnprocessableEntity, collision.StatusCode);
+                using var oldRow = await first.PostAsJsonAsync("/api/v1/lineups", input with { Entries = entries.Select(x => x.SlotNo >= 4 ? x with { StartY = 2 } : x).ToArray() });
+                Assert.Equal(HttpStatusCode.UnprocessableEntity, oldRow.StatusCode);
                 var redArmy = await Send<LineupDto>(first, HttpMethod.Post, "/lineups", input);
                 Assert.True(redArmy.IsValid); Assert.Equal(2, redArmy.ArmyVersion);
+                // Dữ liệu cũ trong DB phải dùng được ngay, không yêu cầu người chơi lưu lại.
+                await Execute(connection, $"UPDATE hero_chess.lineup_entry SET start_y=2 WHERE lineup_id='{redArmy.Id}' AND class_code='SOLDIER'");
+                var loaded = (await Send<LineupDto[]>(first, HttpMethod.Get, "/lineups")).Single(x => x.Id == redArmy.Id);
+                Assert.True(loaded.IsValid);
+                Assert.Equal(3, loaded.Entries.Count(e => e.StartY == 3));
+                Assert.Equal(redArmy.Revision, loaded.Revision);
                 var blackArmy = await Send<LineupDto>(second, HttpMethod.Post, "/lineups", input with { Name = "Seven pieces", Entries = entries.Append(new(7, Hero("dev-slot-1").Id, null, 0, 1)).ToArray() });
                 await Send<MatchmakingTicketDto>(first, HttpMethod.Post, "/matchmaking/tickets", new CreateMatchmakingTicketRequest("ranked"));
                 var pair = await Send<MatchmakingTicketDto>(second, HttpMethod.Post, "/matchmaking/tickets", new CreateMatchmakingTicketRequest("ranked"));
@@ -114,6 +123,8 @@ public sealed partial class UserMigrationTests
                 var state = await Send<MatchStateDto>(first, HttpMethod.Get, "/matches/" + matchId + "/state");
                 Assert.Equal("active", state.Status); Assert.Equal(13, state.State.GetProperty("pieces").GetArrayLength());
                 var pieces = state.State.GetProperty("pieces").EnumerateArray().ToArray();
+                Assert.Equal(3, pieces.Count(x => x.GetProperty("position").GetProperty("y").GetInt32() == 3));
+                Assert.Equal(3, pieces.Count(x => x.GetProperty("position").GetProperty("y").GetInt32() == 6));
                 Assert.Equal(13, pieces.Select(x => x.GetProperty("pieceId").GetGuid()).Distinct().Count());
                 using var blockedNew = await first.PostAsJsonAsync("/api/v1/matchmaking/tickets", new CreateMatchmakingTicketRequest("ranked"));
                 Assert.Equal((HttpStatusCode)426, blockedNew.StatusCode);
@@ -133,7 +144,7 @@ public sealed partial class UserMigrationTests
                     var copy = await Send<LineupDto>(client, HttpMethod.Post, "/lineups/" + source.Id + "/copy-to-current");
                     Assert.True(copy.IsDraft);
                     return await Send<LineupDto>(client, HttpMethod.Put, "/lineups/" + copy.Id,
-                        new SaveLineupRequest(copy.Name, copy.RulesetId, source.Entries, source.Skills, copy.Revision));
+                        new SaveLineupRequest(copy.Name, copy.RulesetId, copy.Entries, copy.Skills, copy.Revision));
                 }
                 redArmy = await CopyReady(first, redArmy); blackArmy = await CopyReady(second, blackArmy);
                 var botTicket = await Send<MatchmakingTicketDto>(first, HttpMethod.Post, "/matchmaking/tickets", new CreateMatchmakingTicketRequest("bot", "hard"));

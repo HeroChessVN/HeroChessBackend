@@ -28,7 +28,7 @@ public sealed partial class UserMigrationTests
                 new FactionSkillHandler(FactionSkillHandler.Trap), new FactionSkillHandler(FactionSkillHandler.Forecast), new FactionSkillHandler(FactionSkillHandler.Rally) });
             var service = new GameReleaseService(db, new AdminAuditWriter(db, TimeProvider.System), TimeProvider.System, new MatchConnectionHub(), registry);
             var draft = await service.CreateAsync(actor, new("publish-test"), default);
-            draft = await service.UpdateAsync(actor, draft.Release.Id, new(draft.Revision, new(), GameplayParameterDefaults.Create(), "Army v2", "Test release", "2.0.0"), default);
+            draft = await service.UpdateAsync(actor, draft.Release.Id, new(draft.Revision, new(), GameplayParameterDefaults.Create(), "Army v3", "Test release", "2.0.0"), default);
             var legacy = new GameMatch { Id = Guid.NewGuid(), Mode = "bot", RulesetId = await db.Rulesets.Where(x => x.IsActive).Select(x => x.Id).SingleAsync(), CreatedAt = DateTimeOffset.UtcNow };
             db.Matches.Add(legacy); await db.SaveChangesAsync();
             var blocked = await Assert.ThrowsAsync<ApiException>(() => service.PublishAsync(actor, draft.Release.Id, new(draft.Revision), default));
@@ -49,8 +49,10 @@ public sealed partial class UserMigrationTests
         });
     }
 
-    [Fact]
-    public async Task CopyPreservesOverBudgetLegacyArmyAsUnreadyDraft()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task CopyPreservesOverBudgetLegacyArmyAsUnreadyDraft(int deployment)
     {
         await WithLegacyDatabase(async (connection, connectionString) =>
         {
@@ -63,6 +65,7 @@ public sealed partial class UserMigrationTests
             var balance = await ReleaseBalance.CaptureAsync(db, default);
             await db.Rulesets.ExecuteUpdateAsync(x => x.SetProperty(r => r.IsActive, false));
             var rules = new Ruleset { Id = Guid.NewGuid(), Code = "copy-test", Name = "Copy test", IsActive = true,
+                Config = GameJson.Document(new { armyDeploymentVersion = deployment }),
                 SetupBudget = 40, TurnSeconds = 90, ActionLimit = 150 };
             db.Rulesets.Add(rules);
             db.GameReleases.Add(new GameRelease { Id = Guid.NewGuid(), RulesetId = rules.Id, Version = "copy-test",
@@ -75,8 +78,58 @@ public sealed partial class UserMigrationTests
             Assert.True(copy.IsDraft); Assert.False(copy.IsValid); Assert.NotEqual(sourceId, copy.Id);
             Assert.Equal(16, copy.Entries.Count); Assert.Equal(3, copy.Skills.Count);
             Assert.Contains(copy.ValidationErrors, e => e.Code == "SP_BUDGET_EXCEEDED");
-            Assert.Equal(3, copy.Entries.Count(e => e.StartX != null));
+            Assert.Equal(16, copy.Entries.Count(e => e.StartX != null));
+            Assert.Equal(5, copy.Entries.Count(e => e.StartY == 3));
             Assert.False((await db.Lineups.SingleAsync(x => x.Id == sourceId)).IsDraft);
+        });
+    }
+
+    [Fact]
+    public async Task CopyMovesOnlyPlacedV2SoldiersAndPreservesOriginal()
+    {
+        await WithLegacyDatabase(async (connection, connectionString) =>
+        {
+            await Execute(connection, "DROP SCHEMA hero_chess CASCADE; DROP SCHEMA identity CASCADE");
+            await SqlFile(connection, "00_install_fresh_database.sql");
+            await SqlFile(connection, "03_seed_dev_only.sql");
+            await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connectionString).Options);
+            var source = await db.Lineups.Include(x => x.Entries).SingleAsync(x => x.Id == Guid.Parse("80000000-0000-4000-8000-000000000001"));
+            var old = await db.Rulesets.SingleAsync(x => x.Id == source.RulesetId);
+            old.Config = GameJson.Document(new { armyDeploymentVersion = 2 });
+            var effective = LineupValidator.CurrentConfig(old.Config.RootElement);
+            Assert.Equal(3, effective.GetProperty("armyDeploymentVersion").GetInt32());
+            Assert.Equal(2, old.Config.RootElement.GetProperty("armyDeploymentVersion").GetInt32());
+            old.IsActive = false;
+            source.IsDraft = true;
+            await db.SaveChangesAsync();
+            var entries = source.Entries.OrderBy(x => x.SlotNo).ToArray();
+            var slots = await db.LineupSlots.ToDictionaryAsync(x => x.SlotNo);
+            foreach (var e in entries)
+            {
+                e.StartX = slots[e.SlotNo].StartX;
+                e.StartY = e.ClassCode == "SOLDIER" ? (short)2 : slots[e.SlotNo].StartY;
+            }
+            var unplaced = entries.Last(x => x.ClassCode == "SOLDIER");
+            unplaced.StartX = unplaced.StartY = null;
+            var rules = new Ruleset { Id = Guid.NewGuid(), Code = "four-rows", Name = "Four rows", IsActive = true,
+                Config = GameJson.Document(new { armyDeploymentVersion = 3 }), SetupBudget = 50, TurnSeconds = 90, ActionLimit = 150 };
+            db.Rulesets.Add(rules);
+            db.GameReleases.Add(new GameRelease { Id = Guid.NewGuid(), RulesetId = rules.Id, Version = "four-rows",
+                RuntimeConfig = GameJson.Document(new GameplayConfiguration()),
+                ParameterPolicy = GameJson.Document(GameplayParameterDefaults.Create()), BalanceSnapshot = GameJson.Document(await ReleaseBalance.CaptureAsync(db, default)),
+                Status = "published", PublishedAt = DateTimeOffset.UtcNow, CreatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+            var service = new LineupService(db, new LineupValidator(db, Options.Create(new MatchRuntimeOptions())));
+            var copy = await service.CopyToCurrentAsync(source.PlayerId, source.Id, default);
+            Assert.True(copy.IsDraft);
+            Assert.Equal(entries.Length, copy.Entries.Count);
+            foreach (var (original, moved) in entries.Zip(copy.Entries))
+            {
+                Assert.Equal((int?)original.StartX, moved.StartX);
+                Assert.Equal(original.ClassCode == "SOLDIER" && original.StartY == 2 ? 3 : (int?)original.StartY, moved.StartY);
+            }
+            Assert.Equal(4, await db.Lineups.AsNoTracking().Where(x => x.Id == source.Id).SelectMany(x => x.Entries)
+                .CountAsync(x => x.ClassCode == "SOLDIER" && x.StartY == 2));
         });
     }
 

@@ -5,6 +5,7 @@ using HeroChess.Contracts;
 using HeroChess.Rules.Skills;
 using HeroChess.Rules;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 using Microsoft.Extensions.Options;
 
 namespace HeroChess.Api.Services;
@@ -21,8 +22,28 @@ public sealed record LineupValidationResult(int TotalSp, int Budget, IReadOnlyLi
 /// </summary>
 public sealed class LineupValidator(AppDbContext db, IOptions<MatchRuntimeOptions> runtime)
 {
+    // Ruleset đã phát hành là bất biến. Catalog và trận mới dùng bốn hàng ngay cả khi DB còn ghi v2.
+    public static JsonElement CurrentConfig(JsonElement config)
+    {
+        if (!UsesThreeRows(config))
+            return config.Clone();
+        var settings = System.Text.Json.Nodes.JsonNode.Parse(config.GetRawText())!.AsObject();
+        settings["armyDeploymentVersion"] = 3;
+        return JsonSerializer.SerializeToElement(settings);
+    }
+
+    // Chỉ chuyển tọa độ từ đội đã lưu. Không sửa request do client gửi hay snapshot trận.
+    internal static void UpgradeSoldiers(SavedLineup lineup)
+    {
+        foreach (var entry in lineup.Entries)
+            if (entry.ClassCode == "SOLDIER" && entry.StartY == 2) entry.StartY = 3;
+    }
+
+    internal static bool UsesThreeRows(JsonElement config) =>
+        config.TryGetProperty("armyDeploymentVersion", out var version) && version.GetInt32() == 2;
+
     // ValidateAsync: Đọc catalog/ownership và gom tất cả lỗi validation, tổng SP và ánh xạ slot; không ghi DB.
-    public async Task<LineupValidationResult> ValidateAsync(Guid playerId, SaveLineupRequest request, CancellationToken cancellationToken, bool allowInactive = false)
+    public async Task<LineupValidationResult> ValidateAsync(Guid playerId, SaveLineupRequest request, CancellationToken cancellationToken, bool allowInactive = false, bool threeRows = false)
     {
         var errors = new List<LineupValidationError>();
         if (request.Entries is null || request.Skills is null || request.Entries.Any(x => x is null) || request.Skills.Any(x => x is null))
@@ -59,8 +80,9 @@ public sealed class LineupValidator(AppDbContext db, IOptions<MatchRuntimeOption
                     entry.StartX is int x && entry.StartY is int y ? new BoardPoint(x,y) : null));
             }
             var config = GameJson.Read<GameplayConfiguration>(release!.RuntimeConfig);
-            errors.AddRange(ArmyDeployment.Validate(army, config.SetupBudget, config.HeroSpMaximum, request.IsDraft)
-                .Select(e => new LineupValidationError(e.Code, DeploymentMessage(e.Code), e.EntryNo)));
+            var deployment = threeRows ? 2 : 3;
+            errors.AddRange(ArmyDeployment.Validate(army, config.SetupBudget, config.HeroSpMaximum, request.IsDraft, deployment)
+                .Select(e => new LineupValidationError(e.Code, DeploymentMessage(e.Code, deployment), e.EntryNo)));
         }
         var timing = ruleset is null ? 1 : SkillTiming.Version(ruleset.Config.RootElement);
         if (timing == 0) errors.Add(new("INVALID_SKILL_CONFIG", "The ruleset timing version is unsupported."));
@@ -128,12 +150,12 @@ public sealed class LineupValidator(AppDbContext db, IOptions<MatchRuntimeOption
 
         return new(totalSp, budget, errors, slots);
     }
-    private static string DeploymentMessage(string code) => code switch
+    private static string DeploymentMessage(string code, int deployment) => code switch
     {
         "POSITION_REQUIRED" => "Place every piece before marking the army ready.",
         "INVALID_DEPLOYMENT" => "This piece is outside its deployment zone.",
         "DUPLICATE_POSITION" => "Only one piece may occupy an intersection.",
-        "GENERAL_SCREEN_REQUIRED" => "Place a Soldier at column 5, row 3 in front of the General.",
+        "GENERAL_SCREEN_REQUIRED" => $"Place a Soldier at column 5, row {deployment + 1} in front of the General.",
         "ENTRY_COUNT" => "An army requires 6 to 20 pieces.",
         "DUPLICATE_HERO" or "DUPLICATE_CHARACTER" => "Only Soldiers may repeat a Hero or historical character.",
         "SP_BUDGET_EXCEEDED" => "The army exceeds the release SP budget.",

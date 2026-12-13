@@ -11,17 +11,26 @@ namespace HeroChess.Api.Services;
 /// </summary>
 public sealed class LineupService(AppDbContext db, LineupValidator validator)
 {
-    /// <summary>Giữ nguyên đội hình cũ, tạo nháp ở luật hiện hành; chỉ đặt Tướng/Sĩ để người chơi tự bố trí phần còn lại.</summary>
+    /// <summary>Giữ nguyên đội hình cũ, tạo nháp ở luật hiện hành; giữ bố trí và chuyển Tốt theo phiên bản triển khai.</summary>
     public async Task<LineupDto> CopyToCurrentAsync(Guid playerId, Guid id, CancellationToken ct)
     {
         var source = await db.Lineups.AsNoTracking().Include(x => x.Entries).Include(x => x.Skills)
             .SingleOrDefaultAsync(x => x.Id == id && x.PlayerId == playerId, ct)
             ?? throw new ApiException(404, "LINEUP_NOT_FOUND", "The army was not found.");
         var rulesetId = await db.Rulesets.Where(x => x.IsActive).Select(x => x.Id).SingleAsync(ct);
-        var advisor = 0;
-        var entries = source.Entries.OrderBy(x => x.SlotNo).Select((x, i) => new LineupEntryInput(i + 1, x.HeroId, x.CosmeticId,
-            x.ClassCode == "GENERAL" ? 4 : x.ClassCode == "ADVISOR" ? (++advisor == 1 ? 3 : 5) : null,
-            x.ClassCode is "GENERAL" or "ADVISOR" ? 0 : null)).ToArray();
+        var sourceConfig = await db.Rulesets.Where(x => x.Id == source.RulesetId).Select(x => x.Config).SingleAsync(ct);
+        if (!sourceConfig.RootElement.TryGetProperty("armyDeploymentVersion", out _))
+        {
+            var slots = await db.LineupSlots.AsNoTracking().ToDictionaryAsync(x => x.SlotNo, ct);
+            foreach (var entry in source.Entries)
+            {
+                entry.StartX = slots[entry.SlotNo].StartX;
+                entry.StartY = slots[entry.SlotNo].StartY;
+            }
+        }
+        else LineupValidator.UpgradeSoldiers(source);
+        var entries = source.Entries.OrderBy(x => x.SlotNo).Select((x, i) =>
+            new LineupEntryInput(i + 1, x.HeroId, x.CosmeticId, x.StartX, x.StartY)).ToArray();
         var name = source.Name.Length > 70 ? source.Name[..70] : source.Name;
         if (!await db.GameReleases.AnyAsync(x => x.RulesetId == rulesetId && x.Status == "published" && x.SchemaVersion >= 2, ct))
             throw new ApiException(409, "DRAFT_UNSUPPORTED", "Publish the asymmetric ruleset before copying an army.");
@@ -42,14 +51,19 @@ public sealed class LineupService(AppDbContext db, LineupValidator validator)
     public async Task<IReadOnlyList<LineupDto>> ListAsync(Guid playerId, CancellationToken cancellationToken, Guid? matchId = null)
     {
         Guid? rulesetId = null;
+        var threeRows = false;
         if (matchId is not null)
-            rulesetId = await db.Matches.Where(x => x.Id == matchId && db.MatchParticipants.Any(p => p.MatchId == x.Id && p.PlayerId == playerId))
-                .Select(x => (Guid?)x.RulesetId).SingleOrDefaultAsync(cancellationToken)
+        {
+            var match = await db.Matches.Where(x => x.Id == matchId && db.MatchParticipants.Any(p => p.MatchId == x.Id && p.PlayerId == playerId))
+                .Select(x => new { x.RulesetId, x.RulesetSnapshot }).SingleOrDefaultAsync(cancellationToken)
                 ?? throw new ApiException(404, "MATCH_NOT_FOUND", "The match was not found.");
+            rulesetId = match.RulesetId;
+            threeRows = LineupValidator.UsesThreeRows(GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot).Config);
+        }
         var lineups = await db.Lineups.AsNoTracking().Include(x => x.Entries).Include(x => x.Skills)
             .Where(x => x.PlayerId == playerId && (rulesetId == null || x.RulesetId == rulesetId)).OrderBy(x => x.Name).ToListAsync(cancellationToken);
         var output = new List<LineupDto>();
-        foreach (var lineup in lineups) output.Add(await ToDto(lineup, playerId, cancellationToken, matchId != null));
+        foreach (var lineup in lineups) output.Add(await ToDto(lineup, playerId, cancellationToken, matchId != null, threeRows));
         return output;
     }
 
@@ -117,12 +131,13 @@ public sealed class LineupService(AppDbContext db, LineupValidator validator)
     }
 
     // ToDto: Tính lại validation và chuyển entity sang DTO; không tin cờ hợp lệ do client gửi.
-    private async Task<LineupDto> ToDto(SavedLineup lineup, Guid playerId, CancellationToken cancellationToken, bool allowInactive = false)
+    private async Task<LineupDto> ToDto(SavedLineup lineup, Guid playerId, CancellationToken cancellationToken, bool allowInactive = false, bool threeRows = false)
     {
+        if (!threeRows) LineupValidator.UpgradeSoldiers(lineup);
         var request = new SaveLineupRequest(lineup.Name, lineup.RulesetId,
             lineup.Entries.OrderBy(x => x.SlotNo).Select(x => new LineupEntryInput(x.SlotNo, x.HeroId, x.CosmeticId, x.StartX, x.StartY)).ToArray(),
             lineup.Skills.OrderBy(x => x.SlotNo).Select(x => new LineupSkillInput(x.SlotNo, x.TeamSkillId)).ToArray(), lineup.Revision);
-        var validation = await validator.ValidateAsync(playerId, request, cancellationToken, allowInactive);
+        var validation = await validator.ValidateAsync(playerId, request, cancellationToken, allowInactive, threeRows);
         var armyVersion = await db.GameReleases.AsNoTracking().Where(x => x.RulesetId == lineup.RulesetId)
             .Select(x => (int?)x.SchemaVersion).SingleOrDefaultAsync(cancellationToken) ?? 1;
         return new(lineup.Id, lineup.Name, lineup.Revision, lineup.RulesetId, request.Entries, request.Skills,

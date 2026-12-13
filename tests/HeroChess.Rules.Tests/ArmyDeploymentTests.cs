@@ -11,15 +11,15 @@ public sealed class ArmyDeploymentTests
         return [new(1, Guid.NewGuid(), null, PieceClass.General, 0, new(4, 0)),
             new(2, Guid.NewGuid(), null, PieceClass.Advisor, 1, new(3, 0)),
             new(3, Guid.NewGuid(), null, PieceClass.Advisor, 1, new(5, 0)),
-            new(4, pawn, null, PieceClass.Soldier, 1, new(4, 2)),
-            new(5, pawn, null, PieceClass.Soldier, 1, new(0, 2)),
-            new(6, pawn, null, PieceClass.Soldier, 1, new(8, 2))];
+            new(4, pawn, null, PieceClass.Soldier, 1, new(4, 3)),
+            new(5, pawn, null, PieceClass.Soldier, 1, new(0, 3)),
+            new(6, pawn, null, PieceClass.Soldier, 1, new(8, 3))];
     }
 
     [Fact] public void RepeatedSoldierIsCountedAsSeparatePiece() => Assert.Empty(ArmyDeployment.Validate(Minimum(), 50, 10));
     [Fact] public void MissingScreenIsRejected()
     {
-        var entries = Minimum(); entries[3] = entries[3] with { Position = new(2, 2) };
+        var entries = Minimum(); entries[3] = entries[3] with { Position = new(2, 3) };
         Assert.Contains(ArmyDeployment.Validate(entries, 50, 10), x => x.Code == "GENERAL_SCREEN_REQUIRED");
     }
     [Fact] public void DuplicateHistoricalCharacterAcrossClassesIsRejected()
@@ -43,7 +43,22 @@ public sealed class ArmyDeploymentTests
         for (var i = 3; i < 6; i++) entries[i] = entries[i] with { SetupPoints = 10 };
         Assert.Contains(ArmyDeployment.Validate(entries, 30, 10), x => x.Code == "SP_BUDGET_EXCEEDED");
     }
+    [Fact]
+    public void FourRowsAllowForwardCannonsAndKeepLegacyRulesSeparate()
+    {
+        var entries = Minimum();
+        entries.Add(new(7, Guid.NewGuid(), null, PieceClass.Cannon, 6, new(1, 2)));
+        Assert.Empty(ArmyDeployment.Validate(entries, 50, 10));
+        Assert.Contains(ArmyDeployment.Validate(entries, 50, 10, deploymentVersion: 2), e => e.Code == "INVALID_DEPLOYMENT");
+        var legacy = Minimum().Select(e => e.Class == PieceClass.Soldier
+            ? e with { Position = new(e.Position!.Value.X, 2) } : e).ToArray();
+        Assert.Empty(ArmyDeployment.Validate(legacy, 50, 10, deploymentVersion: 2));
+        Assert.Contains(ArmyDeployment.Validate(legacy, 50, 10), e => e.Code == "GENERAL_SCREEN_REQUIRED");
+    }
     [Theory]
+    [InlineData(PieceClass.Soldier, 1, 2)]
+    [InlineData(PieceClass.Soldier, 1, 4)]
+    [InlineData(PieceClass.Cannon, 1, 3)]
     [InlineData(PieceClass.Rook, 0, 2)]
     [InlineData(PieceClass.Elephant, 3, 3)]
     [InlineData(PieceClass.General, 4, 1)]

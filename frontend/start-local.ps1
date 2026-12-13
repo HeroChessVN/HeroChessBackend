@@ -79,8 +79,8 @@ try {
   }
   $taskAdmin=(Invoke-TestApi '/auth/login?useCookies=false' 'POST' @{email='web-admin@herochess.local';password='HeroTest2026!'}).accessToken
   if(!(Invoke-TestApi '/game-release')){
-    $taskDraft=Invoke-TestApi '/admin/game-releases' 'POST' @{version='web-test-army-v2'} $taskAdmin
-    $taskDraft=Invoke-TestApi ('/admin/game-releases/'+$taskDraft.release.id) 'PUT' @{expectedRevision=$taskDraft.revision;configuration=$taskDraft.release.configuration;parameterPolicy=$taskDraft.parameterPolicy;changelogTitle='Army v2 local test';changelogBody='Isolated local test: 6-20 pieces, 50 SP, configurable deployment. No production data.';minClientVersion='2.0.0'} $taskAdmin
+    $taskDraft=Invoke-TestApi '/admin/game-releases' 'POST' @{version='web-test-army-v3'} $taskAdmin
+    $taskDraft=Invoke-TestApi ('/admin/game-releases/'+$taskDraft.release.id) 'PUT' @{expectedRevision=$taskDraft.revision;configuration=$taskDraft.release.configuration;parameterPolicy=$taskDraft.parameterPolicy;changelogTitle='Army v3 local test';changelogBody='Isolated local test: 6-20 pieces, 50 SP, four deployment rows. No production data.';minClientVersion='2.0.0'} $taskAdmin
     Invoke-TestApi ('/admin/game-releases/'+$taskDraft.release.id+'/publish') 'POST' @{expectedRevision=$taskDraft.revision} $taskAdmin | Out-Null
   }
   $taskCodes=Invoke-TestApi '/admin/gift-codes?query=WEBTEST100' 'GET' $null $taskAdmin

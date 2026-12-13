@@ -31,13 +31,15 @@ public sealed class MatchSelectionService(AppDbContext db, LineupValidator valid
             var lineup = await db.Lineups.AsNoTracking().Include(x => x.Entries).Include(x => x.Skills)
                 .SingleOrDefaultAsync(x => x.Id == request.LineupId && x.PlayerId == playerId, ct)
                 ?? throw new ApiException(404, "LINEUP_NOT_FOUND", "The lineup was not found.");
+            var threeRows = LineupValidator.UsesThreeRows(GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot).Config);
+            if (!threeRows) LineupValidator.UpgradeSoldiers(lineup);
             if (lineup.IsDraft) throw new ApiException(422, "LINEUP_IS_DRAFT", "Complete and save the army as ready first.");
             if (lineup.Revision != request.ExpectedRevision) throw new ApiException(409, "STALE_REVISION", "The lineup revision has changed.");
             if (lineup.RulesetId != match.RulesetId) throw new ApiException(422, "RULESET_MISMATCH", "The lineup uses a different ruleset.");
             var input = new SaveLineupRequest(lineup.Name, lineup.RulesetId,
                 lineup.Entries.Select(x => new LineupEntryInput(x.SlotNo, x.HeroId, x.CosmeticId, x.StartX, x.StartY)).ToArray(),
                 lineup.Skills.Select(x => new LineupSkillInput(x.SlotNo, x.TeamSkillId)).ToArray(), lineup.Revision);
-            var validation = await validator.ValidateAsync(playerId, input, ct, allowInactive: true);
+            var validation = await validator.ValidateAsync(playerId, input, ct, allowInactive: true, threeRows: threeRows);
             if (validation.Errors.Count > 0) throw new ApiException(422, "INVALID_LINEUP", "The lineup is no longer valid.", validation.Errors);
             var timing = await CheckTimingAsync(match, ct);
             var frozen = await Freeze(lineup, validation.TotalSp, GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot).HeroTraitsEnabled, timing, ct);
@@ -80,12 +82,14 @@ public sealed class MatchSelectionService(AppDbContext db, LineupValidator valid
             var lineup = await db.Lineups.AsNoTracking().Include(x => x.Entries).Include(x => x.Skills)
                 .SingleOrDefaultAsync(x => x.Id == participant.SourceLineupId && x.PlayerId == playerId, ct)
                 ?? throw new ApiException(422, "SELECTED_LINEUP_MISSING", "The selected lineup no longer exists.");
+            var threeRows = LineupValidator.UsesThreeRows(GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot).Config);
+            if (!threeRows) LineupValidator.UpgradeSoldiers(lineup);
             if (lineup.IsDraft) throw new ApiException(422, "LINEUP_IS_DRAFT", "Complete the army before confirming.");
             if (lineup.Revision != participant.SourceLineupRevision) throw new ApiException(409, "STALE_REVISION", "The selected lineup revision has changed.");
             var input = new SaveLineupRequest(lineup.Name, lineup.RulesetId,
                 lineup.Entries.Select(x => new LineupEntryInput(x.SlotNo, x.HeroId, x.CosmeticId, x.StartX, x.StartY)).ToArray(),
                 lineup.Skills.Select(x => new LineupSkillInput(x.SlotNo, x.TeamSkillId)).ToArray(), lineup.Revision);
-            var validation = await validator.ValidateAsync(playerId, input, ct, allowInactive: true);
+            var validation = await validator.ValidateAsync(playerId, input, ct, allowInactive: true, threeRows: threeRows);
             if (validation.Errors.Count > 0) throw new ApiException(422, "INVALID_LINEUP", "The selected lineup is no longer valid.", validation.Errors);
             participant.LineupSnapshot = GameJson.Document(await Freeze(lineup, validation.TotalSp, heroTraitsEnabled, timing, ct));
             if (match.Mode == "bot")

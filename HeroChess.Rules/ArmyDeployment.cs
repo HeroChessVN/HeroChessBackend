@@ -7,13 +7,15 @@ public sealed record ArmyEntry(int EntryNo, Guid HeroId, Guid? CharacterId, Piec
 /// <summary>Lỗi bố trí, có thể gắn với một quân cụ thể.</summary>
 public sealed record ArmyDeploymentError(string Code, int? EntryNo = null);
 
-/// <summary>Luật triển khai bất đối xứng v1, dùng chung cho BE và kiểm tra giao diện Unity.</summary>
+/// <summary>Luật triển khai bất đối xứng, dùng chung cho BE và kiểm tra giao diện Unity.</summary>
 public static class ArmyDeployment
 {
     /// <summary>Kiểm số quân, vị trí, SP và trùng nhân vật. Draft được thiếu quân/vị trí nhưng không được vượt giới hạn.</summary>
     public static IReadOnlyList<ArmyDeploymentError> Validate(IReadOnlyList<ArmyEntry> entries,
-        int budget, int heroSpMaximum, bool draft = false)
+        int budget, int heroSpMaximum, bool draft = false, int deploymentVersion = 3)
     {
+        if (deploymentVersion is not (2 or 3)) throw new ArgumentOutOfRangeException(nameof(deploymentVersion));
+        var soldierY = deploymentVersion == 3 ? 3 : 2;
         if (budget <= 0 || heroSpMaximum <= 0) throw new ArgumentOutOfRangeException(nameof(budget));
         var errors = new List<ArmyDeploymentError>();
         if (entries.Count > 20 || (!draft && entries.Count < 6)) errors.Add(new("ENTRY_COUNT"));
@@ -44,7 +46,8 @@ public static class ArmyDeployment
             {
                 PieceClass.General => position == new BoardPoint(4, 0),
                 PieceClass.Advisor => position.Y == 0 && position.X is 3 or 5,
-                PieceClass.Soldier => position.Y == 2,
+                PieceClass.Soldier => position.Y == soldierY,
+                PieceClass.Cannon when deploymentVersion == 3 => position.Y is 0 or 1 or 2,
                 _ => position.Y is 0 or 1
             });
             if (!allowed) errors.Add(new("INVALID_DEPLOYMENT", entry.EntryNo));
@@ -56,7 +59,7 @@ public static class ArmyDeployment
         foreach (var group in entries.Where(x => x.CharacterId.HasValue).GroupBy(x => x.CharacterId)
                      .Where(x => x.Count() > 1 && x.Any(e => e.Class != PieceClass.Soldier)))
             foreach (var entry in group) errors.Add(new("DUPLICATE_CHARACTER", entry.EntryNo));
-        if (!draft && !entries.Any(x => x.Class == PieceClass.Soldier && x.Position == new BoardPoint(4, 2)))
+        if (!draft && !entries.Any(x => x.Class == PieceClass.Soldier && x.Position == new BoardPoint(4, soldierY)))
             errors.Add(new("GENERAL_SCREEN_REQUIRED"));
         if (entries.Sum(x => (long)x.SetupPoints) > budget) errors.Add(new("SP_BUDGET_EXCEEDED"));
         return errors;

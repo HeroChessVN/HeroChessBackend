@@ -10,7 +10,7 @@ import {
 } from "./army.js";
 import { selectionDeadline } from "./waiting.js";
 const catalog = {
-  ruleset: { id: "v2", setupBudget: 50 },
+  ruleset: { id: "v3", config: { armyDeploymentVersion: 3 }, setupBudget: 50 },
   heroes: [
     ["g", "GENERAL"],
     ["a1", "ADVISOR"],
@@ -33,9 +33,40 @@ test("six-piece preset screens General and allows repeated historical Soldier wi
   assert.equal(new Set(p.entries.map((e) => e.slotNo)).size, 6);
   assert.deepEqual(armyIssues(catalog, p.entries, p.skills), []);
   assert.equal(
-    p.entries.find((e) => e.startX === 4 && e.startY === 2).heroId,
+    p.entries.find((e) => e.startX === 4 && e.startY === 3).heroId,
     "s",
   );
+});
+test("four-row preset restores all traditional intersections and validates deployment boundaries", () => {
+  const book = { ...catalog, heroes: [...catalog.heroes,
+    ...["ROOK", "HORSE", "HORSE", "ELEPHANT", "ELEPHANT", "CANNON", "CANNON"]
+      .map((classCode, i) => ({ id: "extra" + i, classCode, setupPoints: 1, isOwned: true }))] };
+  const p = armyPreset(book, true);
+  assert.equal(p.entries.length, 16);
+  assert.deepEqual(armyPreset(book), p);
+  assert.equal(armyPreset(book, false).entries.length, 6);
+  assert.deepEqual(armyIssues(book, p.entries, p.skills), []);
+  const rows = [0, 1, 2, 3].map(y => Array.from({ length: 9 }, (_, x) => {
+    const entry = p.entries.find(e => e.startX === x && e.startY === y);
+    return book.heroes.find(h => h.id === entry?.heroId)?.classCode ?? "-";
+  }).join(" "));
+  assert.deepEqual(rows, [
+    "ROOK HORSE ELEPHANT ADVISOR GENERAL ADVISOR ELEPHANT HORSE ROOK",
+    "- - - - - - - - -",
+    "- CANNON - - - - - CANNON -",
+    "SOLDIER - SOLDIER - SOLDIER - SOLDIER - SOLDIER",
+  ]);
+  assert.equal(deployable("SOLDIER", 4, 2, book), false);
+  assert.equal(deployable("CANNON", 4, 3, book), false);
+  assert.equal(deployable("ROOK", 4, 2, book), false);
+  assert.equal(nextEntry(book, [], "s").startY, 3);
+});
+test("a pinned v2 catalog keeps three rows", () => {
+  const book = { ...catalog, ruleset: { setupBudget: 50, config: { armyDeploymentVersion: 2 } } };
+  const p = armyPreset(book);
+  assert.equal(p.entries[3].startY, 2);
+  assert.equal(deployable("CANNON", 1, 2, book), false);
+  assert.deepEqual(armyIssues(book, p.entries, p.skills), []);
 });
 test("draft may omit pieces, skills and coordinates; ready cannot", () => {
   assert.deepEqual(armyIssues(catalog, [], [], true), []);
@@ -48,7 +79,7 @@ test("draft may omit pieces, skills and coordinates; ready cannot", () => {
 });
 test("duplicate cells, wrong deployment and over-budget are reported", () => {
   const p = armyPreset(catalog);
-  p.entries[4] = { ...p.entries[4], startX: 4, startY: 2 };
+  p.entries[4] = { ...p.entries[4], startX: 4, startY: 3 };
   assert.match(
     armyIssues(catalog, p.entries, p.skills).join(" "),
     /trùng vị trí/,
@@ -85,7 +116,7 @@ test("non-Soldier character cannot be reused and removed entry number is safely 
   assert.equal(payload.expectedRevision, 9);
   assert.equal(payload.isDraft, true);
   assert.equal(payload.skills.length, 1);
-  assert.equal(payload.rulesetId, "v2");
+  assert.equal(payload.rulesetId, "v3");
   assert.equal(payload.name, "Draft");
 });
 test("server selection deadline takes precedence over legacy 120-second fallback", () => {

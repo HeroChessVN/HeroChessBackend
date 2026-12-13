@@ -9,14 +9,16 @@ import {
   classLimits,
   classNames,
   deployable,
-  isArmyV2,
+  deploymentVersion,
+  soldierY,
   nextEntry,
 } from "./army.js";
 
 export default function LineupEditor(props) {
   // Không thay catalog dưới editor đang có nội dung chưa lưu khi Admin publish.
   const [book, setBook] = useState(props.catalog);
-  const outdated = book.ruleset.id !== props.catalog.ruleset.id;
+  const outdated = book.ruleset.id !== props.catalog.ruleset.id ||
+    deploymentVersion(book) !== deploymentVersion(props.catalog);
   return (
     <>
       {outdated && (
@@ -37,8 +39,8 @@ export default function LineupEditor(props) {
         </div>
       )}
       <fieldset disabled={outdated} className="editor-lock">
-        {isArmyV2(book) ? (
-          <ArmyEditor key={book.ruleset.id} {...props} catalog={book} />
+        {[2, 3].includes(deploymentVersion(book)) ? (
+          <ArmyEditor key={book.ruleset.id + ":" + deploymentVersion(book)} {...props} catalog={book} />
         ) : (
           <LegacyLineupEditor key={book.ruleset.id} {...props} catalog={book} />
         )}
@@ -111,7 +113,9 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
     setSkills(p.skills);
     setSelected(null);
     setNotice(
-      "Đội gợi ý dùng Hero đã sở hữu. Có thể thêm, bỏ hoặc chuyển quân trước khi lưu.",
+      full && p.entries.length < 16
+        ? `Chỉ xếp được ${p.entries.length}/16 quân từ các Hero đã sở hữu. Bạn có thể chỉnh lại trước khi lưu.`
+        : "Đội gợi ý dùng Hero đã sở hữu. Có thể thêm, bỏ hoặc chuyển quân trước khi lưu.",
     );
   }
   function save(isDraft) {
@@ -144,7 +148,7 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
   }
   function place(x, y) {
     if (!active || readOnly) return;
-    if (!deployable(heroOf(active)?.classCode, x, y)) {
+    if (!deployable(heroOf(active)?.classCode, x, y, catalog)) {
       setErrors(["Ô này không thuộc vùng triển khai của quân đang chọn."]);
       return;
     }
@@ -309,7 +313,7 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
                   role="group"
                   aria-label="Vùng triển khai quân hướng Đỏ"
                 >
-                  {[2, 1, 0].flatMap((y) =>
+                  {(soldierY(catalog) === 3 ? [3, 2, 1, 0] : [2, 1, 0]).flatMap((y) =>
                     Array.from({ length: 9 }, (_, x) => {
                       const e = entries.find(
                         (e) => e.startX === x && e.startY === y,
@@ -322,8 +326,8 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
                           className={
                             "deploy-cell " +
                             (e?.slotNo === selected ? "chosen " : "") +
-                            (active &&
-                            deployable(heroOf(active)?.classCode, x, y)
+                            (active && !e &&
+                            deployable(heroOf(active)?.classCode, x, y, catalog)
                               ? "allowed"
                               : "")
                           }
@@ -361,8 +365,8 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
                   )}
                 </div>
                 <p className="muted">
-                  Hàng 1 sát người chơi. Tốt ở hàng 3; bắt buộc có Tốt tại cột
-                  5. Tướng/Sĩ cố định. Xe, Mã, Pháo, Tượng ở hàng 1–2.
+                  Hàng 1 sát người chơi. Tướng và Sĩ cố định. Xe, Mã, Tượng ở hàng 1–2.
+                  Pháo ở hàng 1–{soldierY(catalog)}. Tốt ở hàng {soldierY(catalog) + 1}, bắt buộc có một Tốt tại cột 5.
                 </p>
                 <div className="actions">
                   {active && (

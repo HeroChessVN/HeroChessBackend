@@ -83,8 +83,8 @@ public sealed class AsymmetricBotTests
         foreach (int x in new[] { 0, 2, 6, 8 }) Add(PieceClass.Elephant, Side.Red, x, 0, 2);
         foreach (var point in new[] { (1, 0), (7, 0), (0, 1), (2, 1) }) Add(PieceClass.Horse, Side.Red, point.Item1, point.Item2, 4);
         foreach (int x in new[] { 6, 8 }) Add(PieceClass.Cannon, Side.Red, x, 1, 6);
-        foreach (int x in Enumerable.Range(1, 7)) Add(PieceClass.Soldier, Side.Red, x, 2, 1);
-        foreach (int x in new[] { 2, 4, 6 }) Add(PieceClass.Soldier, Side.Black, x, 7, 1);
+        foreach (int x in Enumerable.Range(1, 7)) Add(PieceClass.Soldier, Side.Red, x, 3, 1);
+        foreach (int x in new[] { 2, 4, 6 }) Add(PieceClass.Soldier, Side.Black, x, 6, 1);
         return state;
     }
 }

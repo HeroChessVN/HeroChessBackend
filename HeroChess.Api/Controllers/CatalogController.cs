@@ -1,5 +1,6 @@
 // Vai trò file: Trả catalog nội dung hiện bật và ownership của actor; controller này đọc EF trực tiếp.
 using HeroChess.Api.Auth;
+using HeroChess.Api.Infrastructure;
 using HeroChess.Api.Data;
 using HeroChess.Api.Services;
 using HeroChess.Contracts;
@@ -39,8 +40,11 @@ public sealed class CatalogController(AppDbContext db, ICurrentUser current, IOp
         var biographies = await db.HistoricalCharacters.AsNoTracking().Where(x => x.Description != null)
             .ToDictionaryAsync(x => x.Id, x => x.Description, cancellationToken);
 
+        var config = matchId == null ? LineupValidator.CurrentConfig(ruleset.Config.RootElement)
+            : GameJson.Read<RulesetSnapshot>(await db.Matches.Where(m => m.Id == matchId)
+                .Select(m => m.RulesetSnapshot).SingleAsync(cancellationToken)).Config;
         return Ok(new CatalogDto(
-            new(ruleset.Id, ruleset.Code, ruleset.Name, ruleset.SetupBudget, ruleset.TurnSeconds, ruleset.ActionLimit, ruleset.Config.RootElement.Clone()),
+            new(ruleset.Id, ruleset.Code, ruleset.Name, ruleset.SetupBudget, ruleset.TurnSeconds, ruleset.ActionLimit, config),
             await db.ChessClasses.AsNoTracking().OrderBy(x => x.Code).Select(x => new ChessClassDto(x.Code, x.NameVi, x.BaseSp, x.RequiredCount, x.BaseMovementCode)).ToListAsync(cancellationToken),
             await db.LineupSlots.AsNoTracking().OrderBy(x => x.SlotNo).Select(x => new LineupSlotDto(x.SlotNo, x.ClassCode, x.StartX, x.StartY)).ToListAsync(cancellationToken),
             heroes.Select(x => new HeroDto(x.Id, x.Code, x.Name, x.CharacterId, x.ClassCode, x.SetupPoints,
