@@ -6,7 +6,7 @@ Cập nhật 14/12/2026. Chủ trì kỹ thuật là Codex. Thứ tự từ trê
 |---|---|---|---|
 | 01 | Đã đo tải và bật mặc định trong mã nguồn | Nâng cấp bot server, ưu tiên Hard | Xem checklist bên dưới. Giữ giới hạn 400 ms mềm, 256 node, 3 ply chính. |
 | 02 | Đã tính và đối chiếu | [SP 44 Hero](implementation/hero-workshop-sp-vi.md) | 42 mức khớp. Hai biến thể Xe tính tự động 9 SP. Bản đã phát hành vẫn là 8 SP. Đã chạy 8 ván đảo màu. |
-| 03 | Chờ | Viết Business Rule cho Sĩ | Phân biệt ô xuất phát, nước thường, Lê Lợi đi 8 hướng và Lê Lai đổi chỗ. Có ví dụ sau đổi chỗ và kiểm tra an toàn Tướng. |
+| 03 | Đã viết và đối chiếu code | [Business Rule cho Sĩ](implementation/business-rules-si-vi.md) | BR-ADV-01–06 phân biệt bố trí, nước thường, đặc tính tám hướng và đổi chỗ. Có ví dụ sau đổi chỗ và kiểm tra an toàn Tướng. |
 | 04 | Đã đo 500 ván cơ bản | Đo lợi thế đi trước | Ghép đội hợp lệ khác thành phần, đảo màu cùng seed, ghi thắng/hòa/thua, tỷ lệ điểm theo màu và khoảng bất định. |
 | 05 | Chờ | Tách giá trị chiến thuật khỏi SP | Thử thay giá khi giữ nguyên thế cờ, so quyết định bot, đánh giá ăn lại và dự báo Lam Sơn. Bản local còn 20% SP. |
 | 06 | Đã đọc code, chờ demo | Kiểm tra Unity xử lý INVALID_OPENING | Xác minh HTTP 422, thông báo, bỏ xác nhận hai bên, chọn lại và vào trận. Ghi hướng dẫn cho Unity nếu thiếu. |
@@ -71,7 +71,7 @@ Giữ nguyên Xu và Elo, không tự phạt. Trận cũ có thể làm căn c�
 
 ## 08–09 · Phạm vi tra cứu
 
-Đã thử tìm kiếm không dấu, lọc nhóm và tra mã lỗi. 158 mục chức năng gồm 117 endpoint. 502 mục validation gồm giải thích, cấu hình, trường nhập và tham chiếu mã lỗi có thể lặp theo nguồn. Chỉ mục tĩnh có thể thiếu lỗi sinh động. Số dòng tham chiếu có thể thay đổi khi cập nhật source.
+Đã thử tìm kiếm không dấu, lọc nhóm và tra mã lỗi. 54 mục chức năng và 124 endpoint trong controller. 502 mục validation gồm giải thích, cấu hình, trường nhập và tham chiếu mã lỗi có thể lặp theo nguồn. Chỉ mục tĩnh có thể thiếu lỗi sinh động. Số dòng tham chiếu có thể thay đổi khi cập nhật source.
 
 ## 10–11 · Rà soát ngày 14/12/2026
 

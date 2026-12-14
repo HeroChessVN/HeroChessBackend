@@ -63,7 +63,7 @@ public sealed class BotTurnScheduler(IServiceScopeFactory scopes, ILogger<BotTur
                     var config = BotConfiguration.Read(participant.BotConfig);
                     var started = Stopwatch.GetTimestamp();
                     var legacyNeedsTraitSearch = state.PublicRiverStakes && state.Pieces.Any(p => p.TraitImplementationKey is not null);
-                    if (config != BotConfiguration.Legacy || legacyNeedsTraitSearch)
+                    if (config != BotConfiguration.Legacy || legacyNeedsTraitSearch || state.SkillStates[state.SideToMove].Any(MatchTurnRules.IsSupport))
                     {
                         var allParticipants = await db.MatchParticipants.AsNoTracking().Where(x => x.MatchId == work.MatchId).ToListAsync(stoppingToken);
                         var lineups = allParticipants.ToDictionary(p => p.Side == "red" ? Side.Red : Side.Black, p => GameJson.Read<FrozenLineup>(p.LineupSnapshot));

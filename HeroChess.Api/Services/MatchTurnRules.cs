@@ -8,7 +8,21 @@ namespace HeroChess.Api.Services;
 // Pure transitions shared by authoritative commands and bot simulation. No DB, clocks or broadcasting.
 public static class MatchTurnRules
 {
-    // Prepare: Chạy lifecycle một lần cho lượt hiện tại trước command hoặc mô phỏng; ProcessedTurns ngăn tick trùng.
+    public static bool IsSupport(SkillState skill) => skill.ImplementationKey == FactionSkillHandler.Forecast &&
+        SkillTiming.Positive(skill.Parameters, "supportTurns", out _);
+
+    public static int SupportRemaining(GameState state, Side owner)
+    {
+        foreach (var skill in state.SkillStates[owner])
+            if (IsSupport(skill) && skill.CooldownStartedAtTurn is int start && start <= state.TurnIndex &&
+                SkillTiming.Positive(skill.Parameters, "supportTurns", out var turns))
+                return Math.Max(0, turns - (state.TurnIndex - start));
+        return 0;
+    }
+
+    public static bool MoveOnly(GameState state) => state.SkillStates[state.SideToMove]
+        .Any(skill => IsSupport(skill) && skill.CooldownStartedAtTurn == state.TurnIndex);
+
     public static GameState Prepare(GameState state)
     {
         if (TurnLifecycle.IsTurnProcessed(state, state.SideToMove, state.TurnIndex)) return state;
@@ -17,14 +31,23 @@ public static class MatchTurnRules
         return result;
     }
 
-    // ApplySkill: Dùng dispatcher và kiểm an toàn Tướng sau expiry; Lam Sơn của người chơi giữ review, skill khác chuyển lượt ngay.
+    // Lam Sơn mới giữ lượt để đi quân. Trận cũ giữ quy trình xem dự báo.
     public static CommandSkillResult ApplySkill(GameState state, Side actor, FrozenSkillSnapshot skill,
         JsonElement action, CommandSkillDispatcher dispatcher, bool reviewForecast = false)
     {
         if (state.ForecastReview is not null)
             return CommandSkillResult.Failure(state, "TURN_ALREADY_COMMITTED", "Finish reviewing the forecast before ending this turn.");
+        if (MoveOnly(state)) return CommandSkillResult.Failure(state, "LAM_SON_MOVE_ONLY", "Play a normal move after Lam Son.");
         var result = dispatcher.Dispatch(state, actor, skill, action);
         if (!result.Accepted) return result;
+        if (skill.ImplementationKey == FactionSkillHandler.Forecast && SkillTiming.Positive(skill.Parameters, "supportTurns", out _))
+        {
+            // A free activation cannot consume the last way out of check or create a turn by itself.
+            if (new XiangqiRulesEngine().GenerateLegalActions(state).Count == 0)
+                return CommandSkillResult.Failure(state, "LAM_SON_NO_MOVE", "A normal move must be available.");
+            result.State.Version++;
+            return result;
+        }
         if (!new XiangqiRulesEngine().IsSafeAfterPublicExpiry(result.State, actor))
             return CommandSkillResult.Failure(state, "KING_IN_CHECK", "The skill must resolve check before ending the turn.");
         if (reviewForecast && skill.ImplementationKey == FactionSkillHandler.Forecast)
@@ -53,6 +76,7 @@ public static class MatchTurnRules
         if (state.ForecastReview is not null)
             return CommandSkillResult.Failure(state, "TURN_ALREADY_COMMITTED", "Finish reviewing the forecast before ending this turn.");
         var actor = state.SideToMove;
+        if (MoveOnly(state)) return CommandSkillResult.Failure(state, "LAM_SON_MOVE_ONLY", "Play a normal move after Lam Son.");
         var pieceId = action.GetProperty("pieceId").GetGuid();
         var key = action.GetProperty("skillCode").GetString();
         var target = action.GetProperty("target");
@@ -106,7 +130,7 @@ public static class MatchTurnRules
     // HeroCandidates: Sinh ứng viên active Hero có thể thử cho bot và phép kiểm còn hành động; mỗi ứng viên vẫn cần được mô phỏng xác thực.
     public static IEnumerable<JsonElement> HeroCandidates(GameState state, XiangqiRulesEngine engine)
     {
-        if (!state.PublicRiverStakes || state.Result is not null) yield break;
+        if (MoveOnly(state) || !state.PublicRiverStakes || state.Result is not null) yield break;
         foreach (var hero in state.Pieces.Where(p => p.Side == state.SideToMove && p.Status == PieceStatus.Alive && p.Position is not null))
         {
             if (AdvisorHeroSkills.IsActive(hero.TraitImplementationKey) &&

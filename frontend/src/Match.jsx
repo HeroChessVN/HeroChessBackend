@@ -304,16 +304,25 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog: l
   // ownSide: Phe của người đang chơi; /matches trả sẵn nên dùng khi chưa chọn đội hình.
   const ownSide = matchInfo?.side || snapshot?.sides?.find(side=>side.isSelf)?.side || selection?.sides?.find(side => side.isSelf || side.player?.playerId===playerId || side.ownLineupId)?.side;
   const reviewingForecast = snapshot?.status === 'active' && ownSide && snapshot?.state?.forecastReview?.owner === ownSide;
-  const forecastActivation = reviewingForecast ? snapshot.state.forecastReview.activationSequence : null;
+  const lamSon = snapshot?.state?.skillStates?.[ownSide]?.find(s => s.implementationKey === forecastSkill && s.parameters?.supportTurns);
+  const elapsed = lamSon?.cooldownStartedAtTurn == null ? Infinity : snapshot.turnIndex - lamSon.cooldownStartedAtTurn;
+  const moveOnly = elapsed === 0;
+  const assisted = !replay && snapshot?.status === 'active' && ownSide && snapshot.sideToMove === ownSide &&
+    elapsed >= 0 && elapsed < lamSon?.parameters.supportTurns;
+  const forecastActivation = assisted ? snapshot.version : reviewingForecast ? snapshot.state.forecastReview.activationSequence : null;
+  const advice = assisted && forecast?.matchId === matchId && forecast.version === snapshot.version ? forecast.prediction : null;
+  const [retryAdvice, setRetryAdvice] = useState(0);
+  const [adviceError, setAdviceError] = useState('');
   const ourTurn = ownSide && snapshot?.sideToMove === ownSide && !snapshot?.state?.forecastReview;
   useEffect(() => {
+    setAdviceError('');
     if (!forecastActivation) return;
     let live = true;
     api(token, `/matches/${matchId}/forecast?version=${forecastActivation}`)
       .then(data => { if (live) setForecast({ matchId, ...data }); })
-      .catch(error => { if (live) setActionError(error.message); });
+      .catch(error => { if (live) (assisted ? setAdviceError : setActionError)(error.message); });
     return () => { live = false; };
-  }, [token, matchId, forecastActivation]);
+  }, [token, matchId, forecastActivation, assisted, retryAdvice]);
   useEffect(() => {
     if (heroTargetMode !== 'quangtrung' || !selectedPiece || !ourTurn) { setHeroMoves([]); return; }
     let live = true;
@@ -331,6 +340,10 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog: l
   const sideSkills = ownSide ? view?.skillStates?.[ownSide] || [] : [];
   const enemySide = ownSide === 'red' ? 'black' : 'red';
   const enemySkills = view?.skillStates?.[enemySide] || [];
+  function describeMove(move) {
+    const piece = pieces.find(p => p.pieceId === move.pieceId);
+    return forecastLabel({ side: ownSide, action: move, from: move.from, pieceName: piece?.heroName, pieceClass: piece?.class });
+  }
   const inspectedPiece = pieces.find(piece => piece.pieceId === selectedPiece);
   const inspectedHero = catalog?.heroes?.find(hero => hero.id === inspectedPiece?.heroId);
   const heroCooldown = inspectedPiece?.traitState?.heroCooldownRemaining || 0;
@@ -397,16 +410,21 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog: l
       const inEffect = effects.some(effect => effect.targetPositions?.some(position => position.x === x && position.y === y));
       const ownTrap = snares.some(trap => trap.position?.x === x && trap.position?.y === y);
       const picked = (targetPoint?.x === x && targetPoint?.y === y) || trapTargets.some(p => p.x === x && p.y === y);
-      return <button type="button" role="gridcell" key={`${x}-${y}`} className={`cell ${legalMove ? 'legal' : ''} ${inEffect || ownTrap ? 'effect-cell' : ''} ${(selectingTrap || heroTargetMode === 'stake') && (y === 4 || y === 5) && !piece && !obstacle && !ownTrap ? 'hero-target' : ''} ${picked ? 'target-cell' : ''}`} title={`(${x},${y})${piece ? ` · ${piece.side} ${piece.class}` : ''}${obstacle ? ` · ${obstacle.kind}` : ''}${ownTrap ? ' · Bẫy Bạch Đằng' : ''}`} onClick={() => clickCell(x, y, piece)}>
+      const at = m => m.pieceId === selectedPiece && m.to.x === x && m.to.y === y;
+      const mark = !advice ? '' : legalMove && advice.checkRisks.some(at) ? 'check' :
+        legalMove && advice.risks.some(at) ? 'risk' :
+        legalMove && advice.captures.some(at) ? 'gain' : legalMove && advice.suggestions.some(at) ? 'suggest' :
+        piece && advice.threats.some(t => t.pieceId === piece.pieceId) ? 'threat' : '';
+      return <button data-advice={mark} type="button" role="gridcell" key={`${x}-${y}`} className={`cell ${legalMove ? 'legal' : ''} ${inEffect || ownTrap ? 'effect-cell' : ''} ${(selectingTrap || heroTargetMode === 'stake') && (y === 4 || y === 5) && !piece && !obstacle && !ownTrap ? 'hero-target' : ''} ${picked ? 'target-cell' : ''}`} title={`(${x},${y})${piece ? ` · ${piece.side} ${piece.class}` : ''}${obstacle ? ` · ${obstacle.kind}` : ''}${ownTrap ? ' · Bẫy Bạch Đằng' : ''}`} onClick={() => clickCell(x, y, piece)}>
         <span className="coord">{x},{y}</span>{obstacle && obstacle !== stake && <span className="obstacle" title={obstacle.kind}>▣</span>}{stake && <span className={`river-stake ${stakeOwner || ''}`} title={`Bạch Đằng Giang · ${sideLabel(stakeOwner)}`}>Cọc</span>}{piece && <span className={`piece ${piece.side} ${selectedPiece === piece.pieceId ? 'selected' : ''}`}><span>{classes[piece.class] || piece.class}{piece.effects?.some(effect => effect.code === 'shield') ? ' 🛡' : ''}</span><small>{piece.heroName || catalog?.heroes?.find(hero => hero.id === piece.heroId)?.name || ''}</small></span>}
         {legalMove && <span className="move-dot" />}</button>;
     }))}</div><p className="board-note">Chọn quân của bạn rồi chọn ô sáng. Viền vàng: ô có hiệu ứng; ▣: vật cản. Nước hợp lệ do API tính.</p>
       {inspectedPiece && <div className="card hero-card"><h2>{inspectedPiece.heroName || inspectedHero?.name || classes[inspectedPiece.class]}</h2><p>{inspectedPiece.side} · {classes[inspectedPiece.class]} · {inspectedPiece.traitDescription || 'Nước đi cơ bản'}</p>
         {inspectedPiece.effects?.filter(effect => ['bach_dang_rooted', 'hich_xuat_quan'].includes(effect.code)).map(effect => <p key={effect.code}>{effect.code === 'bach_dang_rooted' ? 'Khóa chân' : 'Hịch Xuất Quân'} · còn {effect.remainingTurns} lượt</p>)}
         {inspectedPiece.effects?.some(effect => effect.code === 'shield') && <p>🛡 Khiên: còn {inspectedPiece.effects.find(effect => effect.code === 'shield')?.remainingTurns} lượt</p>}
-        {inspectedPiece.traitImplementationKey === 'tran_hung_dao_tuong.coc' && <><p>{inspectedPiece.traitName || inspectedHero?.trait?.name} · CD {heroCooldown}{hasPlacedStake ? ' · Cọc còn trên bàn' : ''}</p><button disabled={!ourTurn || inspectedPiece.side !== ownSide || heroCooldown > 0 || hasPlacedStake || !!pending || busy} onClick={() => { setHeroTargetMode('stake'); setSkillSlot(null); setTargetPoint(null); }}>Dùng {inspectedPiece.traitName || inspectedHero?.trait?.name}</button></>}
-        {isQuangTrung && <><p>Di chuyển đặc biệt 1–3 ô · CD {quangTrungCooldown}</p><button disabled={!ourTurn || inspectedPiece.side !== ownSide || quangTrungCooldown > 0 || inspectedPiece.traitState?.cooldownReady !== 1 || !!pending || busy} onClick={() => { setHeroTargetMode('quangtrung'); setSkillSlot(null); setTargetPoint(null); }}>Dùng di chuyển đặc biệt</button></>}
-        {['le_lai.swap_general','tran_thu_do.general_shield'].includes(inspectedPiece.traitImplementationKey)&&<><p>{inspectedPiece.traitName} · hồi chiêu {heroCooldown}</p><button disabled={!ourTurn||inspectedPiece.side!==ownSide||heroCooldown>0||!!pending||busy} onClick={()=>{const general=pieces.find(p=>p.side===ownSide&&p.class==='general');if(general)command({type:'hero_active',pieceId:inspectedPiece.pieceId,skillCode:inspectedPiece.traitImplementationKey,target:{pieceId:general.pieceId}});}}>Dùng {inspectedPiece.traitName||'kỹ năng lên Tướng'}</button></>}
+        {inspectedPiece.traitImplementationKey === 'tran_hung_dao_tuong.coc' && <><p>{inspectedPiece.traitName || inspectedHero?.trait?.name} · CD {heroCooldown}{hasPlacedStake ? ' · Cọc còn trên bàn' : ''}</p><button disabled={moveOnly || !ourTurn || inspectedPiece.side !== ownSide || heroCooldown > 0 || hasPlacedStake || !!pending || busy} onClick={() => { setHeroTargetMode('stake'); setSkillSlot(null); setTargetPoint(null); }}>Dùng {inspectedPiece.traitName || inspectedHero?.trait?.name}</button></>}
+        {isQuangTrung && <><p>Di chuyển đặc biệt 1–3 ô · CD {quangTrungCooldown}</p><button disabled={moveOnly || !ourTurn || inspectedPiece.side !== ownSide || quangTrungCooldown > 0 || inspectedPiece.traitState?.cooldownReady !== 1 || !!pending || busy} onClick={() => { setHeroTargetMode('quangtrung'); setSkillSlot(null); setTargetPoint(null); }}>Dùng di chuyển đặc biệt</button></>}
+        {['le_lai.swap_general','tran_thu_do.general_shield'].includes(inspectedPiece.traitImplementationKey)&&<><p>{inspectedPiece.traitName} · hồi chiêu {heroCooldown}</p><button disabled={moveOnly||!ourTurn||inspectedPiece.side!==ownSide||heroCooldown>0||!!pending||busy} onClick={()=>{const general=pieces.find(p=>p.side===ownSide&&p.class==='general');if(general)command({type:'hero_active',pieceId:inspectedPiece.pieceId,skillCode:inspectedPiece.traitImplementationKey,target:{pieceId:general.pieceId}});}}>Dùng {inspectedPiece.traitName||'kỹ năng lên Tướng'}</button></>}
         {inspectedPiece.traitImplementationKey === 'rook.hoanh_soc' && <p>Hoành Sóc Giang Sơn: {inspectedPiece.traitState?.hoanhSocCharged === 1 ? 'sẵn sàng xuyên 1 quân đồng minh ở nước đi kế tiếp' : 'chưa tích điện'}</p>}
         {heroTargetMode && <div className="target-panel"><p>{heroTargetMode === 'stake' ? 'Chọn ô trống ở hàng sông y=4 hoặc y=5.' : 'Chọn ô sáng cho nước đi kỹ năng.'}</p><button disabled={!targetPoint || !!pending || busy} onClick={() => command({ type: 'hero_active', pieceId: inspectedPiece.pieceId, skillCode: heroTargetMode === 'stake' ? inspectedPiece.traitImplementationKey : 'quang_trung.special_move', target: heroTargetMode === 'stake' ? { position: targetPoint } : { to: targetPoint } })}>Xác nhận {targetPoint && `(${targetPoint.x},${targetPoint.y})`}</button><button className="secondary" onClick={() => { setHeroTargetMode(null); setTargetPoint(null); }}>Hủy</button></div>}
       </div>}</section>
@@ -424,20 +442,32 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog: l
       })}
       {!snapshot?.sides?.length && !selection?.sides?.length && <p className="muted">Chưa có dữ liệu người chơi.</p>}
     </section><section className="card"><h2>Command skill</h2>{!ownSide && <p className="muted">Chọn đội hình để hiện skill của bạn.</p>}
+      {assisted && <section className="target-panel" aria-live="polite">
+        <strong>Lam Sơn · còn {lamSon.parameters.supportTurns - elapsed} lượt chung</strong>
+        {moveOnly && <p>Đi một nước thường hoặc ăn quân. Đồng hồ vẫn chạy.</p>}
+        {adviceError ? <p>{adviceError} <button onClick={() => setRetryAdvice(n => n + 1)}>Thử lại</button></p> :
+          !advice ? <p>Đang phân tích… Bạn vẫn có thể đi quân.</p> : <>
+          {advice.inCheck && <strong>Tướng đang bị chiếu</strong>}
+          <p>Đỏ · quân bị đe dọa ({new Set(advice.threats.map(t => t.pieceId)).size}). Chọn quân để xem ô vàng có nguy cơ bị chiếu, ô cam có thể bị ăn, ô xanh lá có cơ hội ăn quân và ô xanh dương được gợi ý.</p>
+          {advice.suggestions.length > 0 && <><strong>Gợi ý</strong><ol>{advice.suggestions.map(m => <li key={describeMove(m)}>{describeMove(m)}</li>)}</ol></>}
+          {advice.captures.length > 0 && <><strong>Cơ hội ăn quân</strong><ul>{advice.captures.map(m => <li key={describeMove(m)}>{describeMove(m)}</li>)}</ul></>}
+          <small>{advice.partial && 'Chỉ phân tích một phần. '}Chỉ xét nước thường và thông tin công khai. Ô không đánh dấu vẫn có thể gặp nguy hiểm.</small>
+        </>}
+      </section>}
       {sideSkills.map(skill => {
         const info = catalog?.teamSkills?.find(item => item.id === skill.skillId);
         const turnAlreadyProcessed = view?.processedTurns?.[ownSide]?.includes(snapshot?.turnIndex);
         const shownCooldown = (snapshot?.state?.skillTimingVersion ?? 1) < 2 && ourTurn && !turnAlreadyProcessed ? Math.max(0, skill.cooldownRemaining - 1) : skill.cooldownRemaining;
-        const allowed = ourTurn && status === 'active' && !pending && shownCooldown === 0 && skill.usesRemaining !== 0 && knownSkills.has(skill.implementationKey);
+        const allowed = !moveOnly && ourTurn && status === 'active' && !pending && shownCooldown === 0 && skill.usesRemaining !== 0 && knownSkills.has(skill.implementationKey);
         return <button key={skill.slotNo} className={`skill-button ${skillSlot === skill.slotNo ? 'active' : ''}`} disabled={!allowed} onClick={() => { setSkillSlot(skill.slotNo); setTargetPoint(null); setTargetPieceId(null); setHeroTargetMode(null); setSelectedPiece(null); setActionError(''); }}><strong>#{skill.slotNo} · {skill.name || info?.name || skill.implementationKey}</strong><small>{shownCooldown ? `Hồi chiêu: ${shownCooldown}` : `Lượt dùng: ${skill.usesRemaining ?? '∞'}`} · {skill.implementationKey}</small>{skill.cooldownTurns != null && <small>CD cấu hình: {skill.cooldownTurns} lượt chung tiếp theo</small>}{skill.parameters?.durationTurns != null && <small>Hiệu lực: {skill.parameters.durationTurns} lượt chung tiếp theo{skill.parameters.rootDurationTurns != null ? ` · Khóa chân: ${skill.parameters.rootDurationTurns}` : ''}</small>}</button>;
       })}
-      {activeInfo && <div className="target-panel"><strong>{activeInfo.name}</strong><p>{selectingTrap ? `Chọn 3 ô trống trên sông (${trapTargets.length}/3).` : untargetedSkills.has(activeInfo.implementationKey) ? 'Dùng kỹ năng sẽ kết thúc lượt.' : pointSkills.has(activeInfo.implementationKey) ? 'Chọn ô trống bên sông mình trên bàn cờ.' : activeInfo.implementationKey === 'khien' ? 'Chọn một quân đồng minh trên bàn cờ.' : 'Kỹ năng không được hỗ trợ.'}</p>
+      {activeInfo && !moveOnly && <div className="target-panel"><strong>{activeInfo.name}</strong><p>{selectingTrap ? `Chọn 3 ô trống trên sông (${trapTargets.length}/3).` : activeInfo.parameters?.supportTurns ? `Hỗ trợ ${activeInfo.parameters.supportTurns} lượt chung, tính từ bây giờ. Sau khi kích hoạt, đi một nước thường trước khi hết giờ.` : untargetedSkills.has(activeInfo.implementationKey) ? 'Dùng kỹ năng sẽ kết thúc lượt.' : pointSkills.has(activeInfo.implementationKey) ? 'Chọn ô trống bên sông mình trên bàn cờ.' : activeInfo.implementationKey === 'khien' ? 'Chọn một quân đồng minh trên bàn cờ.' : 'Kỹ năng không được hỗ trợ.'}</p>
         {targetPoint && <small>Ô: ({targetPoint.x}, {targetPoint.y})</small>}
         <button disabled={!target || pending || busy} onClick={() => command({ type: 'team_skill', slot: skillSlot, target })}>Dùng skill</button></div>}
       {reviewingForecast && !replay && <div className="target-panel"><strong>Đang xem Lam Sơn · còn {timeLeft ?? '—'} giây</strong>
         <p>Skill đã dùng. Bấm Đi để chốt lượt; hết giờ máy chủ tự chuyển lượt.</p>
         <button disabled={!!pending || busy} onClick={() => command({ type: 'end_turn' })}>Đi · kết thúc lượt</button></div>}
-      {forecast?.matchId === matchId && !replay && <div className="target-panel">
+      {forecast?.matchId === matchId && forecast.prediction?.variation && !replay && <div className="target-panel">
         <strong>Lam Sơn Quân Lược · Dự đoán riêng</strong>
         {forecast.version !== snapshot?.version && <p>Dự báo tại bước {forecast.version}; bàn thật đã thay đổi.</p>}
         <p>Chuỗi giả định luân phiên hai bên, tối đa 5 hành động. Đối thủ có thể chọn phương án khác.</p>

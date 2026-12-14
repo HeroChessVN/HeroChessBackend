@@ -137,7 +137,7 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
                     {
                         next = StateSchemaUpgrade.UpgradeToCurrent(GameJson.Read<GameState>(snapshot));
                     }
-                    if (next.ForecastReview is not null)
+                    if (next.ForecastReview is not null || MatchTurnRules.MoveOnly(next))
                         throw new ApiException(422, "INVALID_UNDO_TARGET", "Undo must restore a completed turn, not a pending forecast review.");
                     next.Version = row.Version + 1; next.Result = null; next.EndReason = null;
                     events = new object[] { new { type = "match.undone", targetSequence = target } }; break;
@@ -162,7 +162,7 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
                     events = new object[]
                     {
                         new { type = "team_skill.activated", code = frozen.ImplementationKey, slot = slotNo, side = participant.Side,
-                            skillName = actorSkill.Name ?? lineupSkill.Name ?? frozen.ImplementationKey }
+                            support = MatchTurnRules.IsSupport(actorSkill), skillName = actorSkill.Name ?? lineupSkill.Name ?? frozen.ImplementationKey }
                     }.Concat(skillResult.Events).ToArray();
                     break;
                 case "end_turn":
@@ -186,7 +186,7 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
             var rules = GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot);
             row.Version = next.Version; row.SideToMove = next.SideToMove.ToString().ToLowerInvariant(); row.TurnIndex = next.TurnIndex;
             row.CountedActions = next.CountedActions; row.StateSchemaVersion = next.StateSchemaVersion; row.State = GameJson.Document(next);
-            row.TurnDeadlineAt = next.Result is not null ? null : next.ForecastReview is not null
+            row.TurnDeadlineAt = next.Result is not null ? null : next.ForecastReview is not null || MatchTurnRules.MoveOnly(next)
                 ? row.TurnDeadlineAt ?? now.AddSeconds(rules.TurnSeconds) : now.AddSeconds(rules.TurnSeconds);
             row.UpdatedAt = now;
             if (next.Result is not null) CompleteMatch(match, next, now);
@@ -237,7 +237,16 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
                 .SingleOrDefaultAsync(ct)
                 ?? throw new ApiException(422, "INVALID_UNDO_TARGET", "The match history is missing a snapshot.");
             if (action.ActorSide == humanSide && action.Kind is "move" or "team_skill" or "hero_active")
+            {
+                if (action.Kind == "move" && version > 1)
+                {
+                    var prior = await db.MatchActions.AsNoTracking().Where(a => a.MatchId == matchId &&
+                        a.SequenceNo == version - 1 && a.Kind == "team_skill" && a.ActorSide == humanSide)
+                        .Select(a => a.StateAfter).SingleOrDefaultAsync(ct);
+                    if (prior != null && MatchTurnRules.MoveOnly(GameJson.Read<GameState>(prior))) return version - 2;
+                }
                 return version - 1;
+            }
             if (action.Kind != "undo")
             {
                 version--;
@@ -440,7 +449,7 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
             if (applied.State.Result != loss) return action;
             losingHeroAction ??= action;
         }
-        foreach (var skill in state.SkillStates[side].Where(s => s.CooldownRemaining == 0 && s.UsesRemaining != 0))
+        foreach (var skill in state.SkillStates[side].Where(s => !MatchTurnRules.IsSupport(s) && s.CooldownRemaining == 0 && s.UsesRemaining != 0))
         {
             IEnumerable<object> targets = skill.ImplementationKey switch
             {

@@ -33,6 +33,9 @@ public static class SkillTiming
     public static bool ValidCommand(string key, int cooldown, JsonElement? parameters) => FitsTurn(0, cooldown) &&
         (key is not (SkillKeys.Thanh or SkillKeys.Rao or SkillKeys.Khien or FactionSkillHandler.Trap or FactionSkillHandler.Rally) ||
          Positive(parameters, "durationTurns", out var duration) && FitsTurn(0, duration)) &&
+        (key != FactionSkillHandler.Forecast || parameters is not { ValueKind: JsonValueKind.Object } obj ||
+         !obj.TryGetProperty("supportTurns", out _) ||
+         Positive(parameters, "supportTurns", out var turns) && turns <= 15 && cooldown > turns) &&
         (key != FactionSkillHandler.Trap || Positive(parameters, "rootDurationTurns", out var root) && FitsTurn(0, root));
 
     // ValidHero: Xác thực timer của active Hero theo key để catalog và runtime thống nhất điều kiện cấu hình.

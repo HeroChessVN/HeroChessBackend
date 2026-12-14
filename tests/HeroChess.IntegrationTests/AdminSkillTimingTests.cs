@@ -21,6 +21,13 @@ public sealed partial class AdminModuleTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await _factory.CreateClient().GetAsync(path)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await player.GetAsync(path)).StatusCode);
         var list = (await admin.GetFromJsonAsync<AdminSkillTimingDto[]>(path, Json))!;
+        var support = list.Single(s => s.Code == "lam_son_quan_luoc");
+        Assert.Equal(5, support.Timers.Single(t => t.Key == "supportTurns").Value);
+        Assert.Equal(3, support.Timers.Single(t => t.Key == "maxUses").Value);
+        foreach (var invalidValues in new[] { new Dictionary<string, int> { ["supportTurns"] = 5, ["cooldownTurns"] = 5 },
+            new Dictionary<string, int> { ["maxUses"] = 0 } })
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync($"{path}/team/{support.Id}",
+                new AdminSkillTimingUpdateRequest(support.Revision, invalidValues, "invalid support"), Json)).StatusCode);
         var trap = list.Single(s => s.Kind == "team" && s.Code == "bach_dang_tran_phap");
         Assert.Equal(3, trap.Timers.Count);
         var thuDo = list.Single(s => s.Kind == "hero" && s.Code == "tran-thu-do-tran-quoc-ho-quan");

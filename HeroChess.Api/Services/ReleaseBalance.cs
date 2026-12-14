@@ -46,10 +46,28 @@ public sealed record ReleaseBalance(IReadOnlyList<Hero> Heroes, IReadOnlyList<Te
         return release is null ? await CaptureAsync(db, ct) : GameJson.Read<ReleaseBalance>(release.BalanceSnapshot);
     }
 
+    // Chuyển cấu hình cũ khi nhập catalog. Không thay snapshot đang được chơi.
+    internal static void PrepareLamSon(TeamSkill skill)
+    {
+        if (skill.ImplementationKey != HeroChess.Rules.Skills.FactionSkillHandler.Forecast ||
+            skill.Parameters.RootElement.TryGetProperty("supportTurns", out _)) return;
+        var values = System.Text.Json.Nodes.JsonNode.Parse(skill.Parameters.RootElement.GetRawText())!.AsObject();
+        values["supportTurns"] = 5;
+        skill.Parameters = System.Text.Json.JsonDocument.Parse(values.ToJsonString());
+        skill.MaxUses ??= 3;
+        skill.CooldownTurns ??= 15;
+        skill.Description = "Phân tích riêng nguy cơ và cơ hội ăn quân. Sau khi kích hoạt, đi một nước thường trong thời gian còn lại.";
+    }
+
     /// <summary>Sao chép catalog để tạo bản nháp đầu tiên hoặc đưa nội dung mới vào bản nháp.</summary>
-    public static async Task<ReleaseBalance> CaptureAsync(AppDbContext db, CancellationToken ct) => new(
+    public static async Task<ReleaseBalance> CaptureAsync(AppDbContext db, CancellationToken ct)
+    {
+        var skills = await db.TeamSkills.AsNoTracking().OrderBy(x => x.Id).ToArrayAsync(ct);
+        foreach (var skill in skills) PrepareLamSon(skill);
+        return new(
         await db.Heroes.AsNoTracking().Include(x => x.Trait).OrderBy(x => x.Id).ToArrayAsync(ct),
-        await db.TeamSkills.AsNoTracking().OrderBy(x => x.Id).ToArrayAsync(ct),
+        skills,
         await db.HeroFactions.AsNoTracking().OrderBy(x => x.HeroId).ThenBy(x => x.FactionId).ToArrayAsync(ct),
         await db.Factions.AsNoTracking().OrderBy(x => x.Id).ToArrayAsync(ct));
+    }
 }

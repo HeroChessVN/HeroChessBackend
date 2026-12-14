@@ -115,6 +115,13 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
             throw new InvalidDataException("Tactical bot cannot search legacy hidden or trait states.");
         var state = MatchTurnRules.Prepare(original.Clone());
         state.RiverSnares.RemoveAll(trap => trap.Owner != state.SideToMove);
+        var support = state.SkillStates[state.SideToMove].FirstOrDefault(s => MatchTurnRules.IsSupport(s) &&
+            s.CooldownRemaining == 0 && s.UsesRemaining != 0);
+        if (support != null && _rules.GenerateLegalActions(state).Count > 0)
+        {
+            var cast = GameJson.Element(new { type = "team_skill", slot = support.SlotNo, target = new { } });
+            if (Simulate(state, cast, rules, lineups) != null) return new(cast, 1, 0, false);
+        }
         if (config.IsUpgrade)
             return ChooseUpgraded(matchId, state, config, rules, lineups, history ?? [], ct);
         if (config.StrategyVersion == BotConfiguration.PositionalStrategy)
@@ -339,7 +346,7 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
     {
         // Round-robin slots: a structure's 90 targets must not hide later ready skills.
         var streams = state.SkillStates[state.SideToMove]
-            .Where(s => s.CooldownRemaining == 0 && s.UsesRemaining != 0).OrderBy(s => s.SlotNo)
+            .Where(s => !MatchTurnRules.MoveOnly(state) && !MatchTurnRules.IsSupport(s) && s.CooldownRemaining == 0 && s.UsesRemaining != 0).OrderBy(s => s.SlotNo)
             .Select(skill => ForSkill(skill).GetEnumerator()).ToArray();
         try
         {

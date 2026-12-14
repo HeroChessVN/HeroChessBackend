@@ -179,6 +179,7 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
     public async Task<IReadOnlyList<AdminSkillDto>> ListSkillsAsync(CancellationToken ct)
     {
         var skills = await db.TeamSkills.AsNoTracking().OrderBy(x => x.Code).ToListAsync(ct);
+        foreach (var item in skills) ReleaseBalance.PrepareLamSon(item);
         return await SkillDtosAsync(skills, ct);
     }
 
@@ -188,14 +189,16 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var skill = await db.TeamSkills.FromSqlInterpolated($"SELECT * FROM hero_chess.team_skill WHERE id={skillId} FOR UPDATE")
             .SingleOrDefaultAsync(ct) ?? throw new ApiException(404, "SKILL_NOT_FOUND", "The team skill was not found.");
+        ReleaseBalance.PrepareLamSon(skill);
         var before = new { skill.Name, skill.Description, skill.IsEnabled, skill.MaxUses, skill.CooldownTurns };
         if (request.Name is not null) skill.Name = AdminValidation.RequireName(request.Name);
         if (request.Description is not null) skill.Description = request.Description;
         if (request.IsEnabled.HasValue) skill.IsEnabled = request.IsEnabled.Value;
         if (request.MaxUses.HasValue)
         {
-            if (request.MaxUses.Value is < 1 or > short.MaxValue)
-                throw new ApiException(400, "INVALID_MAX_USES", $"maxUses must be between 1 and {short.MaxValue}.");
+            var max = skill.ImplementationKey == Rules.Skills.FactionSkillHandler.Forecast ? 10 : short.MaxValue;
+            if (request.MaxUses.Value < 1 || request.MaxUses.Value > max)
+                throw new ApiException(400, "INVALID_MAX_USES", $"maxUses must be between 1 and {max}.");
             skill.MaxUses = (short)request.MaxUses.Value;
         }
         if (request.CooldownTurns.HasValue)

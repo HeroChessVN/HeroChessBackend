@@ -133,9 +133,16 @@ public sealed partial class MatchReadService(AppDbContext db, TimeProvider clock
                 if (state.ForecastReview is not null)
                     state = MatchTurnRules.AfterAction(MatchTurnRules.CompleteForecastReview(state), rules, dispatcher).State;
                 var searchAt = Stopwatch.GetTimestamp();
-                var history = await BotSearchHistory.LoadAsync(db, matchId, version, ct);
+                var assisted = MatchTurnRules.SupportRemaining(state, side) > 0;
+                var history = assisted ? [] : await BotSearchHistory.LoadAsync(db, matchId, version, ct);
                 object prediction;
-                try { prediction = new BotEngine(dispatcher, clock).Forecast(state, rules, lineups, ct, side, history); }
+                try
+                {
+                    var engine = new BotEngine(dispatcher, clock);
+                    prediction = assisted
+                        ? engine.Advice(state, rules, lineups, ct)
+                        : engine.Forecast(state, rules, lineups, ct, side, history);
+                }
                 finally { BotTelemetry.ForecastSearch.Record(Stopwatch.GetElapsedTime(searchAt).TotalSeconds); }
                 result = GameJson.Element(new { version, prediction });
             }
@@ -168,13 +175,26 @@ public sealed partial class MatchReadService(AppDbContext db, TimeProvider clock
     {
         var actor = await db.MatchParticipants.AsNoTracking().SingleOrDefaultAsync(p => p.MatchId == matchId && p.PlayerId == playerId, ct)
             ?? throw new ApiException(404, "MATCH_NOT_FOUND", "The match was not found.");
+        var live = await db.MatchStates.AsNoTracking().Where(s => s.MatchId == matchId && s.Version == version)
+            .Select(s => s.State).SingleOrDefaultAsync(ct);
+        var side = actor.Side == "red" ? Side.Red : Side.Black;
+        if (live != null)
+        {
+            var current = GameJson.Read<GameState>(live);
+            if (current.SideToMove == side && current.Result is null && MatchTurnRules.SupportRemaining(current, side) > 0 &&
+                await db.Matches.AnyAsync(m => m.Id == matchId && m.Status == "active", ct))
+                return await db.MatchActions.Where(a => a.MatchId == matchId && a.SequenceNo == version).Select(a => (Guid?)a.Id)
+                    .SingleOrDefaultAsync(ct) ?? throw ForecastNotFound();
+        }
         var action = await db.MatchActions.AsNoTracking().Where(a => a.MatchId == matchId && a.SequenceNo == version &&
             a.Kind == "team_skill" && a.ActorSide == actor.Side).Select(a => new { a.Id, a.ResolvedEvents }).SingleOrDefaultAsync(ct);
         if (action is null || action.ResolvedEvents.RootElement.ValueKind != JsonValueKind.Array ||
             !action.ResolvedEvents.RootElement.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.Object &&
             e.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "team_skill.activated" &&
-            e.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String && code.GetString() == FactionSkillHandler.Forecast))
+            e.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String && code.GetString() == FactionSkillHandler.Forecast &&
+            !(e.TryGetProperty("support", out var support) && support.ValueKind == JsonValueKind.True)))
             throw ForecastNotFound();
+
         var head = await db.MatchStates.AsNoTracking().Where(s => s.MatchId == matchId).Select(s => (int?)s.Version).SingleOrDefaultAsync(ct);
         if (head is null || head < version) throw ForecastNotFound();
         // Only Undo entries can jump over the activation; ordinary moves need no per-action reads.
@@ -247,7 +267,7 @@ public sealed partial class MatchReadService(AppDbContext db, TimeProvider clock
         if (row is null || row.SideToMove != side) return [];
         var state = StateSchemaUpgrade.UpgradeToCurrent(GameJson.Read<GameState>(row.State));
         if (state.ForecastReview is not null) return [];
-        if (!state.PublicRiverStakes) return [];
+        if (MatchTurnRules.MoveOnly(state) || !state.PublicRiverStakes) return [];
         return new XiangqiRulesEngine().GenerateQuangTrungSpecialMoves(state, pieceId)
             .Select(x => new LegalMoveDto(x.PieceId, x.From.X, x.From.Y, x.To.X, x.To.Y, x.CapturedPieceId)).ToArray();
     }

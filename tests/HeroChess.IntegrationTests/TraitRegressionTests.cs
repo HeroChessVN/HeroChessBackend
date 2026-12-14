@@ -90,8 +90,11 @@ public sealed partial class MatchFlowTests
                 Assert.All(repeated, reply => Assert.True(JsonElement.DeepEquals(result, reply)));
                 using var hidden = await black.Client.GetAsync(forecast);
                 Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+                Assert.Equal("support", result.GetProperty("prediction").GetProperty("mode").GetString());
+                var move = (await red.Client.GetFromJsonAsync<LegalMoveDto[]>(url + "/legal-actions", Json))!.First();
                 played = await Post<MatchCommandResultDto>(red.Client, $"{url}/commands",
-                    new MatchCommandRequest(Guid.NewGuid(), played.SequenceNo, JsonSerializer.SerializeToElement(new { type = "end_turn" })));
+                    new MatchCommandRequest(Guid.NewGuid(), played.SequenceNo, JsonSerializer.SerializeToElement(
+                        new { type = "move", pieceId = move.PieceId, to = new { x = move.ToX, y = move.ToY } })));
                 Assert.Equal("black", played.Snapshot.SideToMove);
             }
             else

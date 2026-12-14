@@ -11,6 +11,40 @@ public sealed class ForecastReviewTests
     private readonly CommandSkillDispatcher _dispatcher = new(new CommandSkillRegistry([new FactionSkillHandler(FactionSkillHandler.Forecast)]));
 
     [Fact]
+    public void Support_bot_activates_once_then_moves_and_never_reads_enemy_traps()
+    {
+        var state = Position();
+        var skill = state.SkillStates[Side.Red][0] with { UsesRemaining = 3, CooldownTurns = 15,
+            Parameters = GameJson.Element(new { supportTurns = 5 }) };
+        state.SkillStates[Side.Red][0] = skill;
+        var lineups = BotDifficultyTests.Lineups();
+        lineups[Side.Red] = lineups[Side.Red] with
+        {
+            Skills = [new FrozenSkill(1, skill.SkillId, skill.ImplementationKey, 3, 15, Parameters: skill.Parameters)]
+        };
+        var rules = BotDifficultyTests.Rules();
+        var bot = new BotEngine(_dispatcher, new FixedClock());
+        var config = BotConfiguration.Upgraded("medium");
+        var cast = bot.Choose(Guid.Empty, state, config, rules, lineups, default).Action!.Value;
+        Assert.Equal("team_skill", cast.GetProperty("type").GetString());
+        var next = bot.Simulate(state, cast, rules, lineups)!;
+        Assert.True(MatchTurnRules.MoveOnly(next));
+        Assert.Equal("LAM_SON_MOVE_ONLY", MatchTurnRules.ApplyHeroSkill(next, GameJson.Element(new { }), new()).Error!.Code);
+        var move = bot.Choose(Guid.Empty, next, config, rules, lineups, default).Action!.Value;
+        Assert.Equal("move", move.GetProperty("type").GetString());
+        Assert.Equal(Side.Black, bot.Simulate(next, move, rules, lineups)!.SideToMove);
+        next.Pieces.Add(BotDifficultyTests.Piece(PieceClass.Rook, Side.Red, 0, 3, 8));
+        next.Pieces.Add(BotDifficultyTests.Piece(PieceClass.Horse, Side.Black, 0, 5, 3));
+        var before = GameJson.Element(bot.Advice(next, rules, lineups, default));
+        Assert.NotEmpty(before.GetProperty("captures").EnumerateArray());
+        next.RiverSnares.Add(new(Side.Black, new(0, 4), 6, 4));
+        Assert.True(System.Text.Json.JsonElement.DeepEquals(before, GameJson.Element(bot.Advice(next, rules, lineups, default))));
+        Assert.Single(next.RiverSnares);
+    }
+
+    private sealed class FixedClock : TimeProvider { public override long GetTimestamp() => 0; }
+
+    [Fact]
     public void Review_spends_the_skill_once_but_advances_the_turn_only_when_confirmed()
     {
         var state = Position();

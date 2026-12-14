@@ -155,7 +155,7 @@ Không gửi `targetSequence` cho nút Undo thông thường. BE tự tìm hành
 **Điều kiện và giao diện:**
 
 - Chỉ hiện nút cho `mode == "bot"` và `status == "active"`; không dùng trong Ranked/Custom PvP hoặc sau khi trận đã kết thúc, kể cả sau đầu hàng/chiếu bí.
-- Khóa khi `state.forecastReview` còn tồn tại, khi đang gửi command khác hoặc đang xem replay. Lam Sơn phải bấm kết thúc review/đợi timeout trước khi Undo.
+- Khóa khi `state.forecastReview` còn tồn tại, khi đang gửi command khác hoặc đang xem replay. Chỉ cơ chế Lam Sơn cũ cần kết thúc review trước khi Undo. Với chế độ hỗ trợ, khóa Undo trong lúc chờ nước đi ngay sau kích hoạt.
 - Chưa có hành động của mình thì không có gì để hoàn tác. Có thể khóa nút sau lỗi `NO_UNDO_AVAILABLE` ở version đó và mở lại khi bàn có version mới.
 - Không tự đảo tọa độ, cộng CD hoặc hồi sinh model bằng suy đoán. Thay toàn bộ bàn và UI theo `snapshot` trả về: quân sống/bị loại, vị trí hai quân khi Lê Lai đổi chỗ, Khiên, khóa chân, buff Tốt, Thành/Rào/Cọc/bẫy, CD/lượt dùng và trạng thái nội tại đều được khôi phục từ dữ liệu trận.
 - Sau Undo thành công, lấy lại legal actions nếu tới lượt mình. Đồng hồ dùng `snapshot.deadlineAt` và `serverNow` mới; không giữ deadline trước Undo.
@@ -214,11 +214,17 @@ FE đếm các `heroId` khác nhau trong đội hình có `classCode != "SOLDIER
 | Hậu Lê | `lam_son_quan_luoc` | `{}` | 15 |
 | Tây Sơn | `hich_xuat_quan` | `{}` | 11 |
 
-Cả ba lệnh tiêu một lượt. Riêng Lam Sơn giữ lượt ở giai đoạn xem dự báo cho đến khi xác nhận hoặc hết giờ, nhưng không được thực hiện thêm hành động. `state.riverSnares` chỉ có bẫy của phe người gọi, mỗi bẫy có `owner`, `position` và `expiresAt` theo `turnIndex`. Bẫy sống 6 lượt và mất sau lần khóa đầu tiên. Hiệu ứng trên quân xuất hiện trong `pieces[].effects` với mã `bach_dang_rooted` hoặc `hich_xuat_quan` và `remainingTurns`.
+Bạch Đằng và Hịch Xuất Quân tiêu một lượt. Lam Sơn có hai cơ chế tùy snapshot kỹ năng của trận. `state.riverSnares` chỉ có bẫy của phe người gọi, mỗi bẫy có `owner`, `position` và `expiresAt` theo `turnIndex`. Bẫy sống 6 lượt và mất sau lần khóa đầu tiên. Hiệu ứng trên quân xuất hiện trong `pieces[].effects` với mã `bach_dang_rooted` hoặc `hich_xuat_quan` và `remainingTurns`.
 
 Bẫy địch ẩn không chặn đặt Thành/Rào/Cọc/bẫy phe mình, không làm thiếu ô trong danh sách gợi ý. Các điều kiện công khai như quân, vật cản, nửa bàn vẫn áp dụng. Hai phe có thể đặt bẫy trùng ô; mỗi phe chỉ thấy bẫy của mình. Bẫy tạm ngưng kích hoạt dưới quân hoặc bất kỳ công trình nào, kể cả Cọc công khai.
 
 Unity lấy `slot` từ `state.skillStates[ownSide]` và gửi `action.type = "team_skill"`. Với Bạch Đằng Trận Pháp, xác nhận khi đã chọn đủ ba ô sông trống khác nhau. Quân đi qua bẫy địch còn hiệu lực đầu tiên dừng ngay tại ô bẫy rồi bị khóa 4 lượt, không ăn quân hay phá công trình phía sau. Mã xét chân trước ô đáp và có thể dừng tại chân; áp dụng cả Pháo thường và Lý Thường Kiệt. Ô đang có quân hoặc công trình chặn thì bẫy tạm không kích hoạt, không bị tiêu và vẫn có thể kích hoạt khi ô trống trước lúc hết hạn. Khiên không miễn khóa chân. Bẫy vẫn ẩn nên legal preview giữ đích dự định; khi xử lý xong, `pieces[].position` và sự kiện `piece.moved.to` trả đích thực tế. Không tự xóa quân tại đích request. Nếu dừng sớm làm Tướng mình còn bị chiếu hoặc lộ mặt hai Tướng thì thua ngay với `endReason: "river_snare"`. Với Hịch Xuất Quân, tô đích của Tốt theo `/legal-actions`. Nếu server cho đi hai ô thì gửi như một nước đi thường. `riverSnares` và vật cản Cọc `thd_tuong_coc` là hai dữ liệu riêng khi vẽ bàn.
+
+### Lam Sơn hỗ trợ trực tiếp (`parameters.supportTurns` > 0)
+
+Kích hoạt giữ nguyên phe, lượt và deadline. Dùng `move` để đi hoặc ăn quân ngay trong lượt kích hoạt. Gọi `GET /api/v1/matches/{matchId}/forecast?version={version}` với version hiện tại ở mỗi lượt của chủ kỹ năng còn hiệu lực. `prediction.mode` là `support`. Xem [hợp đồng dữ liệu, lỗi và cách hiển thị trên Unity](implementation/unity-lam-son-support-vi.md). Không gửi `end_turn` cho chế độ này.
+
+### Lam Sơn cũ (snapshot thiếu `supportTurns`)
 
 Sau khi nhận ACK dùng Lam Sơn Quân Lược, người kích hoạt gọi `GET /api/v1/matches/{matchId}/forecast?version=<sequenceNo của ACK>`. Phản hồi có `version`, `prediction.variation` (tối đa năm hành động địch → mình → địch → mình → địch, gồm ba hành động địch và hai hành động mình) và `prediction.threats` (tối đa hai phương án ở lượt địch đầu tiên). Mỗi mục có `side`, `action`, cùng `from`, `pieceClass`, `pieceName` hoặc `skillName` khi có; trường không áp dụng có thể null. Client duyệt toàn bộ mảng, không giới hạn ở ba bước. Kết quả thành công có đủ năm bước, trừ khi trận mô phỏng đã kết thúc (kể cả trạng thái đầu đã terminal). Ngân sách 1.000 ms mềm và 256 lần thử so sánh được chia theo số bước còn lại; hết phần so sánh vẫn tiếp tục bằng phương án hợp lệ đã kiểm chứng. Kết quả là gợi ý, không bảo đảm đối thủ sẽ đi theo chuỗi đó.
 
