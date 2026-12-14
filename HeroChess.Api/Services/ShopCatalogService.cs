@@ -14,15 +14,21 @@ public sealed class ShopCatalogService(AppDbContext db)
     // ListAsync: Hero đang bán: bật, có trong shop và giá > 0 (giá 0 nghĩa là miễn phí nên không hiện trong cửa hàng).
     public async Task<IReadOnlyList<HeroDto>> ListAsync(Guid playerId, CancellationToken ct)
     {
-        var heroes = await db.Heroes.AsNoTracking().Where(x => x.IsEnabled && x.IsInShop && x.CoinPrice > 0)
+        var balance = await ReleaseBalance.PublishedAsync(db, ct);
+        var heroes = await ReleaseBalance.Available(db, balance).Where(x => x.IsInShop && x.CoinPrice > 0)
             .OrderBy(x => x.ClassCode).ThenBy(x => x.Code).ToListAsync(ct);
         if (heroes.Count == 0) return [];
         var ids = heroes.Select(x => x.Id).ToArray();
-        var links = await db.HeroFactions.AsNoTracking().Where(x => ids.Contains(x.HeroId)).ToListAsync(ct);
+        var live = balance?.Heroes.ToDictionary(h => h.Id);
+        var links = balance?.Factions ?? await db.HeroFactions.AsNoTracking().Where(x => ids.Contains(x.HeroId)).ToListAsync(ct);
         var owned = await db.PlayerHeroes.AsNoTracking().Where(x => x.PlayerId == playerId && ids.Contains(x.HeroId))
             .Select(x => x.HeroId).ToHashSetAsync(ct);
-        return heroes.Select(x => new HeroDto(x.Id, x.Code, x.Name, x.CharacterId, x.ClassCode, x.SetupPoints, null,
-            links.Where(l => l.HeroId == x.Id).Select(l => l.FactionId).ToArray(), x.AssetKey, owned.Contains(x.Id), x.CoinPrice.ToString())).ToArray();
+        return heroes.Select(row =>
+        {
+            var x = live?[row.Id] ?? row;
+            return new HeroDto(x.Id, x.Code, x.Name, x.CharacterId, x.ClassCode, x.SetupPoints, null,
+                links.Where(l => l.HeroId == x.Id).Select(l => l.FactionId).ToArray(), x.AssetKey, owned.Contains(x.Id), row.CoinPrice.ToString());
+        }).ToArray();
     }
 
     // OwnedAsync: Hero người chơi đang sở hữu kèm nguồn nhận.

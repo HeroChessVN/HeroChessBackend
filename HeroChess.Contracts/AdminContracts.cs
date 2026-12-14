@@ -63,18 +63,23 @@ public sealed record AdminHeroDetailDto(AdminHeroDto Hero, IReadOnlyList<AdminCo
     int OwnerCount, long TotalRevenue, IReadOnlyList<AdminPriceChangeDto> PriceHistory);
 
 // AdminHeroUpsertRequest: Tạo hero mới; các trường null/optional được kiểm tra server-side.
-public sealed record AdminHeroUpsertRequest(string? Code, string Name, string ClassCode, int SetupPoints, string? CoinPrice,
+public sealed record AdminHeroUpsertRequest(string? Code, string Name, string ClassCode, int? SetupPoints, string? CoinPrice,
     bool? IsEnabled, bool? IsInShop, bool? IsStarter, string? AssetKey, string? Description, Guid? TraitId, string? Reason,
     Guid? CharacterId = null);
 
 // AdminHeroUpdateRequest: Sửa hero; trường null nghĩa là giữ nguyên.
 public sealed record AdminHeroUpdateRequest(string? Name, int? SetupPoints, bool? IsEnabled, string? AssetKey, string? Description,
-    Guid? TraitId, string? Reason, bool? IsStarter = null, bool? IsInShop = null, Guid? CharacterId = null);
+    Guid? TraitId, string? Reason, bool? IsStarter = null, bool? IsInShop = null, Guid? CharacterId = null, bool ClearTrait = false);
 
 /// <summary>
 /// ID, mã và tên nhân vật lịch sử để form Hero liên kết các biến thể về cùng nhân vật.
 /// </summary>
-public sealed record AdminHistoricalCharacterDto(Guid Id, string Code, string Name);
+public sealed record AdminHistoricalCharacterDto(Guid Id, string Code, string Name, string? Description = null);
+public sealed record CharacterEdit(string Code, string Name, string? Description, string Reason);
+public sealed record TraitField(string Key, string Label, int Min, int Max, int DefaultValue);
+public sealed record TraitTemplate(string Key, string ClassCode, string Label, string Kind, int Effect, int Condition, TraitField[] Fields);
+public sealed record HeroSpEstimate(int Basic, int Effect, int Range, int Duration, int Cooldown, int Condition, int Raw, int Suggested);
+public sealed record TraitEdit(string Code, string Name, string ImplementationKey, Dictionary<string,int> Values, string? Description, string Reason, string? Revision = null);
 /// <summary>
 /// Các nhân vật và model được phép chọn trong form tạo/sửa Hero của AdminWeb.
 /// </summary>

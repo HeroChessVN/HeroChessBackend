@@ -45,7 +45,7 @@ public sealed class UserStore(AppDbContext db, IHostEnvironment environment, IOp
             db.Wallets.Add(new PlayerWallet { PlayerId = user.Id, Balance = startingCoins });
             db.Ratings.Add(new PlayerRating { PlayerId = user.Id, Elo = options.Value.StartingElo });
     
-            var heroIds = await db.Heroes.AsNoTracking()
+            var heroIds = await (await HeroChess.Api.Services.ReleaseBalance.AvailableAsync(db, cancellationToken))
                 .Where(x => x.IsEnabled && (x.IsStarter || (environment.IsDevelopment() && options.Value.GrantDevelopmentFixtureHeroes && x.IsTestFixture)))
                 .Select(x => x.Id).ToListAsync(cancellationToken);
             foreach (var heroId in heroIds)

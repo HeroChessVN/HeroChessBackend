@@ -6,8 +6,39 @@ namespace HeroChess.Api.Services;
 
 /// <summary>Catalog gameplay tại thời điểm phát hành. Giá mua vẫn đọc trực tiếp từ cửa hàng.</summary>
 public sealed record ReleaseBalance(IReadOnlyList<Hero> Heroes, IReadOnlyList<TeamSkill> Skills,
-    IReadOnlyList<HeroFaction> Factions, IReadOnlyList<Faction>? FactionDefinitions = null)
+    IReadOnlyList<HeroFaction> Factions, IReadOnlyList<Faction>? FactionDefinitions = null,
+    Dictionary<Guid, short>? CatalogSpAtDraft = null, int SpFormulaVersion = 0)
 {
+    public static async Task<ReleaseBalance?> PublishedAsync(AppDbContext db, CancellationToken ct)
+    {
+        var snapshot = await db.GameReleases.AsNoTracking()
+            .Where(r => r.Status == "published" && db.Rulesets.Any(s => s.Id == r.RulesetId && s.IsActive))
+            .Select(r => r.BalanceSnapshot).SingleOrDefaultAsync(ct);
+        return snapshot == null ? null : GameJson.Read<ReleaseBalance>(snapshot);
+    }
+
+    /// <summary>Chỉ cho cấp hoặc mua Hero đang bật và đã có trong phiên bản hiện hành.</summary>
+    public static async Task<IQueryable<Hero>> AvailableAsync(AppDbContext db, CancellationToken ct)
+    {
+        return Available(db, await PublishedAsync(db, ct));
+    }
+
+    public static IQueryable<Hero> Available(AppDbContext db, ReleaseBalance? active)
+    {
+        var query = db.Heroes.AsNoTracking().Where(h => h.IsEnabled);
+        if (active == null) return query;
+        var ids = active.Heroes.Where(h => h.IsEnabled).Select(h => h.Id).ToArray();
+        return query.Where(h => ids.Contains(h.Id));
+    }
+
+    /// <summary>Loại bản đang soạn khỏi lần nhập catalog và phát hành mới, giữ nguyên snapshot cũ.</summary>
+    public ReleaseBalance ForPublication()
+    {
+        var heroes = Heroes.Where(h => h.IsEnabled && (h.IsTestFixture || AdminHeroModels.HasModel(h.Name, h.AssetKey))).ToArray();
+        var ids = heroes.Select(h => h.Id).ToHashSet();
+        return this with { Heroes = heroes, Factions = Factions.Where(f => ids.Contains(f.HeroId)).ToArray() };
+    }
+
     /// <summary>Đọc dữ liệu đóng băng của đúng ruleset; chỉ phiên bản cũ chưa có release mới đọc catalog trực tiếp.</summary>
     public static async Task<ReleaseBalance> ReadAsync(AppDbContext db, Guid rulesetId, CancellationToken ct)
     {

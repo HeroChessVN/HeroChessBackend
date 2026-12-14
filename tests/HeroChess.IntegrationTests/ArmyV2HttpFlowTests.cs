@@ -81,6 +81,17 @@ public sealed partial class UserMigrationTests
                 var catalog = await Send<CatalogDto>(first, HttpMethod.Get, "/catalog");
                 Assert.Equal(3, catalog.Ruleset.Config.GetProperty("armyDeploymentVersion").GetInt32());
                 Assert.Equal(2, catalog.ArmyVersion);
+                Assert.Equal(10, catalog.Ruleset.Config.GetProperty("minArmyPieces").GetInt32());
+                Assert.Equal(2, catalog.Ruleset.Config.GetProperty("minMajorAndSupportPieces").GetInt32());
+                var staged = await Send<AdminHeroDto>(admin, HttpMethod.Post, "/admin/heroes",
+                    new AdminHeroUpsertRequest(null, "Lê Lai", "ADVISOR", 2, "200", true, true, true, "lelai", null, null,
+                        "Check release boundary", (await Send<AdminHeroOptionsDto>(admin, HttpMethod.Get, "/admin/hero-options")).Characters.First().Id));
+                await using (var workshopScope = factory.Services.CreateAsyncScope())
+                {
+                    var context = workshopScope.ServiceProvider.GetRequiredService<AppDbContext>();
+                    Assert.False(await (await ReleaseBalance.AvailableAsync(context, default)).AnyAsync(h => h.Id == staged.Id));
+                }
+                Assert.DoesNotContain((await Send<CatalogDto>(first, HttpMethod.Get, "/catalog")).Heroes, h => h.Id == staged.Id);
                 Assert.Empty(catalog.Slots);
                 Assert.All(catalog.Classes, c => Assert.Null(c.RequiredCount));
                 var soldiers = catalog.Classes.Single(c => c.Code == "SOLDIER");
@@ -89,9 +100,11 @@ public sealed partial class UserMigrationTests
                 HeroDto Hero(string code) => catalog.Heroes.Single(x => x.Code == code);
                 var entries = new List<LineupEntryInput> {
                     new(1, Hero("dev-slot-5").Id, null, 4, 0), new(2, Hero("dev-slot-4").Id, null, 3, 0), new(3, Hero("dev-slot-6").Id, null, 5, 0),
-                    new(4, Hero("dev-slot-12").Id, null, 4, 3), new(5, Hero("dev-slot-12").Id, null, 0, 3), new(6, Hero("dev-slot-12").Id, null, 8, 3) };
+                    new(4, Hero("dev-slot-12").Id, null, 4, 3), new(5, Hero("dev-slot-12").Id, null, 0, 3), new(6, Hero("dev-slot-12").Id, null, 8, 3),
+                    new(7, Hero("dev-slot-3").Id, null, 2, 0), new(8, Hero("dev-slot-7").Id, null, 6, 0),
+                    new(9, Hero("dev-slot-2").Id, null, 1, 0), new(10, Hero("dev-slot-8").Id, null, 7, 0) };
                 var skills = catalog.TeamSkills.Where(x => x.FactionId is null).Take(3).Select((x, i) => new LineupSkillInput(i + 1, x.Id)).ToArray();
-                var input = new SaveLineupRequest("Six pieces", catalog.Ruleset.Id, entries, skills);
+                var input = new SaveLineupRequest("Ten pieces", catalog.Ruleset.Id, entries, skills);
                 var incomplete = await Send<LineupDto>(first, HttpMethod.Post, "/lineups", input with { IsDraft = true, Entries = entries.Take(2).ToArray(), Skills = [] });
                 Assert.True(incomplete.IsDraft); Assert.False(incomplete.IsValid);
                 Assert.Empty(incomplete.ValidationErrors);
@@ -100,17 +113,18 @@ public sealed partial class UserMigrationTests
                 var errors = (await guards.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("details").EnumerateArray()
                     .Select(e => e.GetProperty("code").GetString()).ToArray();
                 Assert.Contains("ENTRY_COUNT", errors);
+                Assert.Contains("MAJOR_SUPPORT_COUNT", errors);
                 Assert.Contains("CLASS_COUNT_SOLDIER", errors);
                 using var admission = await first.PostAsJsonAsync("/api/v1/matchmaking/tickets", new CreateMatchmakingTicketRequest("ranked"));
                 Assert.Equal(HttpStatusCode.UnprocessableEntity, admission.StatusCode);
                 using var center = await first.PostAsJsonAsync("/api/v1/lineups", input with
                 {
-                    Entries = entries.Append(new(7, Hero("dev-slot-1").Id, null, 4, 1)).ToArray()
+                    Entries = entries.Append(new(11, Hero("dev-slot-1").Id, null, 4, 1)).ToArray()
                 });
                 Assert.Equal(HttpStatusCode.UnprocessableEntity, center.StatusCode);
                 var centerError = Assert.Single((await center.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("details").EnumerateArray());
                 Assert.Equal("PALACE_CENTER_OCCUPIED", centerError.GetProperty("code").GetString());
-                Assert.Equal(7, centerError.GetProperty("slotNo").GetInt32());
+                Assert.Equal(11, centerError.GetProperty("slotNo").GetInt32());
                 using var collision = await first.PostAsJsonAsync("/api/v1/lineups", input with { Entries = entries.Select(x => x.SlotNo == 6 ? x with { StartX = 4 } : x).ToArray() });
                 Assert.Equal(HttpStatusCode.UnprocessableEntity, collision.StatusCode);
                 using var oldRow = await first.PostAsJsonAsync("/api/v1/lineups", input with { Entries = entries.Select(x => x.SlotNo >= 4 ? x with { StartY = 2 } : x).ToArray() });
@@ -123,7 +137,7 @@ public sealed partial class UserMigrationTests
                 Assert.True(loaded.IsValid);
                 Assert.Equal(3, loaded.Entries.Count(e => e.StartY == 3));
                 Assert.Equal(redArmy.Revision, loaded.Revision);
-                var blackArmy = await Send<LineupDto>(second, HttpMethod.Post, "/lineups", input with { Name = "Seven pieces", Entries = entries.Append(new(7, Hero("dev-slot-1").Id, null, 0, 1)).ToArray() });
+                var blackArmy = await Send<LineupDto>(second, HttpMethod.Post, "/lineups", input with { Name = "Eleven pieces", Entries = entries.Append(new(11, Hero("dev-slot-1").Id, null, 0, 1)).ToArray() });
                 await Send<MatchmakingTicketDto>(first, HttpMethod.Post, "/matchmaking/tickets", new CreateMatchmakingTicketRequest("ranked"));
                 var pair = await Send<MatchmakingTicketDto>(second, HttpMethod.Post, "/matchmaking/tickets", new CreateMatchmakingTicketRequest("ranked"));
                 var matchId = pair.MatchId!.Value;
@@ -149,11 +163,11 @@ public sealed partial class UserMigrationTests
                 await Send<MatchSelectionDto>(first, HttpMethod.Post, "/matches/" + matchId + "/confirm");
                 await Send<MatchSelectionDto>(second, HttpMethod.Post, "/matches/" + matchId + "/confirm");
                 var state = await Send<MatchStateDto>(first, HttpMethod.Get, "/matches/" + matchId + "/state");
-                Assert.Equal("active", state.Status); Assert.Equal(13, state.State.GetProperty("pieces").GetArrayLength());
+                Assert.Equal("active", state.Status); Assert.Equal(21, state.State.GetProperty("pieces").GetArrayLength());
                 var pieces = state.State.GetProperty("pieces").EnumerateArray().ToArray();
                 Assert.Equal(3, pieces.Count(x => x.GetProperty("position").GetProperty("y").GetInt32() == 3));
                 Assert.Equal(3, pieces.Count(x => x.GetProperty("position").GetProperty("y").GetInt32() == 6));
-                Assert.Equal(13, pieces.Select(x => x.GetProperty("pieceId").GetGuid()).Distinct().Count());
+                Assert.Equal(21, pieces.Select(x => x.GetProperty("pieceId").GetGuid()).Distinct().Count());
                 using var blockedNew = await first.PostAsJsonAsync("/api/v1/matchmaking/tickets", new CreateMatchmakingTicketRequest("ranked"));
                 Assert.Equal((HttpStatusCode)426, blockedNew.StatusCode);
                 var ended = await Send<MatchCommandResultDto>(second, HttpMethod.Post, "/matches/" + matchId + "/commands",
@@ -188,7 +202,7 @@ public sealed partial class UserMigrationTests
                 await Send<MatchSelectionDto>(first, HttpMethod.Put, "/matches/" + botId + "/selection", new SelectLineupRequest(redArmy.Id, redArmy.Revision));
                 await Send<MatchSelectionDto>(first, HttpMethod.Post, "/matches/" + botId + "/confirm");
                 var mirrored = await Send<MatchStateDto>(first, HttpMethod.Get, "/matches/" + botId + "/state");
-                Assert.Equal(12, mirrored.State.GetProperty("pieces").GetArrayLength());
+                Assert.Equal(20, mirrored.State.GetProperty("pieces").GetArrayLength());
                 await Send<MatchCommandResultDto>(first, HttpMethod.Post, "/matches/" + botId + "/commands",
                     new MatchCommandRequest(Guid.NewGuid(), mirrored.Version, JsonSerializer.SerializeToElement(new { type = "resign" }, json)));
                 const string rooms = "/matchmaking/rooms";

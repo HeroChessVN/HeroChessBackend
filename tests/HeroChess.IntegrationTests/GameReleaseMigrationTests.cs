@@ -29,6 +29,19 @@ public sealed partial class UserMigrationTests
             var service = new GameReleaseService(db, new AdminAuditWriter(db, TimeProvider.System), TimeProvider.System, new MatchConnectionHub(), registry);
             var draft = await service.CreateAsync(actor, new("publish-test"), default);
             draft = await service.UpdateAsync(actor, draft.Release.Id, new(draft.Revision, new(), GameplayParameterDefaults.Create(), "Army v3", "Test release", "2.0.0"), default);
+            var preview = await service.BalanceAsync(draft.Release.Id, default);
+            var rook = preview.Heroes.First(h => !h.IsTestFixture && h.ClassCode == "ROOK" && h.TraitId == null);
+            var special = preview.Heroes.Where(h => h.Code is "ly-thuong-kiet-rook" or "pham-ngu-lao-rook").ToArray();
+            Assert.Equal(2, special.Length);
+            Assert.All(special, h => Assert.Equal(9, h.SetupPoints));
+            Assert.Equal(8, rook.SetupPoints);
+            Assert.Equal(7, await db.Heroes.Where(h => h.Id == rook.Id).Select(h => h.SetupPoints).SingleAsync());
+            var draftHero = draft.Heroes.Single(h => h.Id == rook.Id);
+            var missingReason = await Assert.ThrowsAsync<ApiException>(() => service.HeroSpAsync(actor, draft.Release.Id, draftHero.Id,
+                new(draft.Revision, 8), default));
+            Assert.Equal("REASON_REQUIRED", missingReason.Code);
+            draft = await service.HeroSpAsync(actor, draft.Release.Id, draftHero.Id, new(draft.Revision, 8, "Confirm base rook price"), default);
+            Assert.Equal(8, draft.Heroes.Single(h => h.Id == draftHero.Id).SetupPoints);
             var legacy = new GameMatch { Id = Guid.NewGuid(), Mode = "bot", RulesetId = await db.Rulesets.Where(x => x.IsActive).Select(x => x.Id).SingleAsync(), CreatedAt = DateTimeOffset.UtcNow };
             db.Matches.Add(legacy); await db.SaveChangesAsync();
             var blocked = await Assert.ThrowsAsync<ApiException>(() => service.PublishAsync(actor, draft.Release.Id, new(draft.Revision), default));
@@ -39,6 +52,10 @@ public sealed partial class UserMigrationTests
             Assert.Equal(1, await db.Rulesets.CountAsync(x => x.IsActive));
             Assert.Equal(published.Release.RulesetId, await db.Rulesets.Where(x => x.IsActive).Select(x => x.Id).SingleAsync());
             Assert.Equal(published.Release.Id, (await service.CurrentAsync(default))!.Id);
+            Assert.Equal(8, await db.Heroes.Where(h => h.Id == rook.Id).Select(h => h.SetupPoints).SingleAsync());
+            Assert.Equal(8, await db.ChessClasses.Where(c => c.Code == "ROOK").Select(c => c.BaseSp).SingleAsync());
+            foreach (var unit in special)
+                Assert.Equal(9, await db.Heroes.Where(h => h.Id == unit.Id).Select(h => h.SetupPoints).SingleAsync());
             var frozen = await service.BalanceAsync(published.Release.Id, default);
             var hero = frozen.Heroes.First(x => x.IsEnabled && !x.IsTestFixture);
             var oldSp = hero.SetupPoints;
@@ -46,6 +63,24 @@ public sealed partial class UserMigrationTests
             Assert.Equal(oldSp, (await service.BalanceAsync(published.Release.Id, default)).Heroes.Single(x => x.Id == hero.Id).SetupPoints);
             var immutable = await Assert.ThrowsAsync<ApiException>(() => service.HeroSpAsync(actor, published.Release.Id, hero.Id, new(published.Revision, oldSp), default));
             Assert.Equal("RELEASE_IMMUTABLE", immutable.Code);
+
+            db.ChangeTracker.Clear();
+            var second = await service.CreateAsync(actor, new("price-test"), default);
+            second = await service.UpdateAsync(actor, second.Release.Id,
+                new(second.Revision, new(), GameplayParameterDefaults.Create(), "Price", "Review", "2.0.0"), default);
+            var conflict = await Assert.ThrowsAsync<ApiException>(() => service.PublishAsync(actor, second.Release.Id, new(second.Revision), default));
+            Assert.Equal("SP_CATALOG_CHANGED", conflict.Code);
+            Assert.Equal(oldSp + 1, await db.Heroes.Where(x => x.Id == hero.Id).Select(x => x.SetupPoints).SingleAsync());
+            Assert.Equal(published.Release.Id, (await service.CurrentAsync(default))!.Id);
+            db.ChangeTracker.Clear();
+            second = await service.ImportCatalogAsync(actor, second.Release.Id, second.Revision, default);
+            second = await service.HeroSpAsync(actor, second.Release.Id, special[0].Id, new(second.Revision, 8, "Override trait"), default);
+            await service.PublishAsync(actor, second.Release.Id, new(second.Revision), default);
+            Assert.Equal(8, await db.Heroes.Where(h => h.Id == special[0].Id).Select(h => h.SetupPoints).SingleAsync());
+            var third = await service.CreateAsync(actor, new("price-copy"), default);
+            third = await service.ImportCatalogAsync(actor, third.Release.Id, third.Revision, default);
+            Assert.Equal(8, third.Heroes.Single(h => h.Id == special[0].Id).SetupPoints);
+            Assert.Equal(9, (await service.BalanceAsync(published.Release.Id, default)).Heroes.Single(h => h.Id == special[0].Id).SetupPoints);
         });
     }
 

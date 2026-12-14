@@ -4,6 +4,9 @@ namespace HeroChess.Contracts;
 public sealed record GameplayConfiguration
 {
     public int SetupBudget { get; init; } = 50;
+    public int MinArmyPieces { get; init; } = 10;
+    public int MaxArmyPieces { get; init; } = 20;
+    public int MinMajorAndSupportPieces { get; init; } = 2;
     public int HeroSpMaximum { get; init; } = 10;
     public int TurnSeconds { get; init; } = 90;
     public int ActionLimit { get; init; } = 150;
@@ -25,7 +28,7 @@ public sealed record UpdateGameReleaseRequest(int ExpectedRevision, GameplayConf
     IReadOnlyDictionary<string, IntegerParameterPolicy> ParameterPolicy, string ChangelogTitle,
     string ChangelogBody, string MinClientVersion);
 public sealed record PublishGameReleaseRequest(int ExpectedRevision);
-public sealed record ReleaseHeroSpRequest(int ExpectedRevision, int SetupPoints);
+public sealed record ReleaseHeroSpRequest(int ExpectedRevision, int SetupPoints, string? Reason = null);
 /// <summary>Metadata công khai; không chứa catalog nháp hoặc audit nội bộ.</summary>
 public sealed record PublicGameReleaseDto(Guid Id, Guid RulesetId, string Version, int SchemaVersion,
     string MinClientVersion, GameplayConfiguration Configuration, string ChangelogTitle,
@@ -33,7 +36,7 @@ public sealed record PublicGameReleaseDto(Guid Id, Guid RulesetId, string Versio
 public sealed record AdminGameReleaseDto(PublicGameReleaseDto Release, string Status, int Revision,
     IReadOnlyDictionary<string, IntegerParameterPolicy> ParameterPolicy,
     IReadOnlyList<ReleaseHeroSpDto> Heroes);
-public sealed record ReleaseHeroSpDto(Guid Id, string Name, string ClassCode, int SetupPoints, bool IsEnabled);
+public sealed record ReleaseHeroSpDto(Guid Id, string Name, string ClassCode, int SetupPoints, bool IsEnabled, HeroSpEstimate? Estimate = null);
 
 public sealed record GameplayParameterMetadataDto(IReadOnlyDictionary<string, IntegerParameterPolicy> TechnicalLimits,
     IReadOnlyList<int> EloKFactors);
@@ -44,6 +47,7 @@ public static class GameplayParameterDefaults
     /// <summary>Biên kỹ thuật của engine/storage; miền nghiệp vụ của mỗi nháp phải nằm bên trong.</summary>
     public static GameplayParameterMetadataDto Metadata() => new(new Dictionary<string, IntegerParameterPolicy>(StringComparer.Ordinal)
     {
+        ["minArmyPieces"] = new(8, 14), ["maxArmyPieces"] = new(16, 20), ["minMajorAndSupportPieces"] = new(0, 4),
         ["setupBudget"] = new(1, 200), ["heroSpMaximum"] = new(1, 100), ["turnSeconds"] = new(1, 3600),
         ["actionLimit"] = new(1, 2000), ["queueSeconds"] = new(1, 3600), ["selectionSeconds"] = new(1, 600),
         ["eloWindow"] = new(1, 1000), ["eloKFactor"] = new(16, 48, 8),
@@ -53,6 +57,7 @@ public static class GameplayParameterDefaults
     public static IReadOnlyDictionary<string, IntegerParameterPolicy> Create() =>
         new Dictionary<string, IntegerParameterPolicy>(StringComparer.Ordinal)
         {
+            ["minArmyPieces"] = new(8, 14), ["maxArmyPieces"] = new(16, 20), ["minMajorAndSupportPieces"] = new(0, 4),
             ["setupBudget"] = new(40, 60), ["heroSpMaximum"] = new(1, 20),
             ["turnSeconds"] = new(30, 120), ["actionLimit"] = new(100, 200),
             ["queueSeconds"] = new(60, 300), ["selectionSeconds"] = new(30, 120),

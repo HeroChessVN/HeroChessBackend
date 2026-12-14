@@ -12,6 +12,89 @@ namespace HeroChess.IntegrationTests;
 public sealed partial class AdminModuleTests
 {
     [Fact]
+    public async Task Workshop_validates_traits_and_keeps_unmodelled_heroes_in_admin()
+    {
+        using var admin = await AdminClient();
+        const string root = "/api/v1/admin/";
+        var tag = Guid.NewGuid().ToString("N").ToUpperInvariant();
+        async Task<Guid> Save(string path, object body)
+        {
+            var res = await admin.PostAsJsonAsync(root + path, body, Json);
+            Assert.True(res.IsSuccessStatusCode, path + " " + await res.Content.ReadAsStringAsync());
+            return await res.Content.ReadFromJsonAsync<Guid>(Json);
+        }
+        var character = new CharacterEdit(tag, "Nhân vật " + tag, "Tiểu sử", "Test draft");
+        var characterId = await Save("characters", character);
+        var trait = new TraitEdit(tag, "Đi chéo", "elephant.diagonal_range", new() { ["maxSteps"] = 3 }, null, "Test trait");
+        var traitId = await Save("hero-traits", trait);
+        var traitPath = root + "hero-traits/" + traitId;
+        var charPath = root + "characters/" + characterId;
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        try
+        {
+            (await admin.PutAsJsonAsync(charPath, character with { Description = "Updated" }, Json)).EnsureSuccessStatusCode();
+            var catalog = await admin.GetFromJsonAsync<System.Text.Json.JsonElement>(root + "hero-workshop", Json);
+            var entry = catalog.GetProperty("traits").EnumerateArray().Single(t => t.GetProperty("id").GetGuid() == traitId);
+            var edit = trait with { Revision = entry.GetProperty("revision").GetString() };
+            Assert.Equal(4, entry.GetProperty("estimate").GetProperty("suggested").GetInt32());
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await admin.PutAsJsonAsync(traitPath,
+                edit with { Values = new() { ["maxSteps"] = 5 } }, Json)).StatusCode);
+            (await admin.PutAsJsonAsync(traitPath, edit with { Values = new() { ["maxSteps"] = 4 } }, Json)).EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.Conflict, (await admin.PutAsJsonAsync(traitPath, edit, Json)).StatusCode);
+            var hero = new AdminHeroUpsertRequest(null, "Nhân vật " + tag, "ELEPHANT", null, "100", false, true, true,
+                "missing-model", null, traitId, "Draft only", characterId);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await admin.PostAsJsonAsync(root + "heroes", hero with { ClassCode = "ROOK" }, Json)).StatusCode);
+            var res = await admin.PostAsJsonAsync(root + "heroes", hero, Json);
+            Assert.True(res.IsSuccessStatusCode, await res.Content.ReadAsStringAsync());
+            var created = (await res.Content.ReadFromJsonAsync<AdminHeroDto>(Json))!;
+            Assert.Equal(traitId, created.TraitId);
+            Assert.Equal(5, created.SetupPoints);
+            var workshop = await admin.GetFromJsonAsync<System.Text.Json.JsonElement>(root + "hero-workshop", Json);
+            var current = workshop.GetProperty("traits").EnumerateArray().Single(t => t.GetProperty("id").GetGuid() == traitId);
+            var change = trait with { Revision = current.GetProperty("revision").GetString() };
+            (await admin.PutAsJsonAsync(traitPath, change, Json)).EnsureSuccessStatusCode();
+            Assert.Equal(4, await db.Heroes.Where(h => h.Id == created.Id).Select(h => h.SetupPoints).SingleAsync());
+            Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync(root + "heroes", hero, Json)).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await admin.DeleteAsync(traitPath + "?reason=test")).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await admin.DeleteAsync(charPath + "?reason=test")).StatusCode);
+            var patch = new AdminHeroUpdateRequest(null, null, true, null, null, null, "Enable draft");
+            var path = root + "heroes/" + created.Id;
+            var blocked = await admin.PatchAsJsonAsync(path, patch, Json);
+            Assert.Contains("HERO_MODEL_REQUIRED", await blocked.Content.ReadAsStringAsync());
+            Assert.False(await (await ReleaseBalance.AvailableAsync(db, default)).AnyAsync(h => h.Id == created.Id));
+            Assert.DoesNotContain((await ReleaseBalance.CaptureAsync(db, default)).ForPublication().Heroes, h => h.Id == created.Id);
+            var cleared = await admin.PatchAsJsonAsync(path, patch with { IsEnabled = false, ClearTrait = true }, Json);
+            cleared.EnsureSuccessStatusCode();
+            var basic = (await cleared.Content.ReadFromJsonAsync<AdminHeroDto>(Json))!;
+            Assert.Null(basic.TraitId);
+            Assert.Equal(2, basic.SetupPoints);
+            async Task<int> ChangePrice(object body)
+            {
+                using var response = await admin.PatchAsJsonAsync(path, body, Json);
+                response.EnsureSuccessStatusCode();
+                return (await response.Content.ReadFromJsonAsync<AdminHeroDto>(Json))!.SetupPoints;
+            }
+            Assert.Equal(4, await ChangePrice(new { traitId, reason = "Assign" }));
+            Assert.Equal(7, await ChangePrice(new { traitId, setupPoints = 7, reason = "Manual" }));
+            Assert.Equal(7, await ChangePrice(new { traitId, description = "Updated", reason = "Keep override" }));
+            Assert.Equal(6, await ChangePrice(new { clearTrait = true, setupPoints = 6, reason = "Manual on detach" }));
+            var autoRook = await admin.PostAsJsonAsync(root + "heroes", new { name = "Xe thử", classCode = "ROOK", characterId, reason = "Base price" }, Json);
+            autoRook.EnsureSuccessStatusCode();
+            Assert.Equal(8, (await autoRook.Content.ReadFromJsonAsync<AdminHeroDto>(Json))!.SetupPoints);
+            (await admin.DeleteAsync(traitPath + "?reason=test")).EnsureSuccessStatusCode();
+            await db.Heroes.Where(h => h.CharacterId == characterId).ExecuteDeleteAsync();
+            (await admin.DeleteAsync(charPath + "?reason=test")).EnsureSuccessStatusCode();
+        }
+        finally
+        {
+            await db.Heroes.Where(h => h.CharacterId == characterId).ExecuteDeleteAsync();
+            await db.HeroTraits.Where(t => t.Id == traitId).ExecuteDeleteAsync();
+            await db.HistoricalCharacters.Where(c => c.Id == characterId).ExecuteDeleteAsync();
+        }
+    }
+
+    [Fact]
     public async Task Hero_editor_requires_identity_checks_models_and_saves_flags_sp_and_explicit_clears()
     {
         var admin = await AdminClient();

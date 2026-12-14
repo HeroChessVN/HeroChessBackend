@@ -63,7 +63,11 @@ public sealed partial class AdminCatalogService
         if (!(kind == "team" ? SkillTiming.ValidCommand(key, cooldown, changed.RootElement) : SkillTiming.ValidHero(key, changed.RootElement)))
             throw new ApiException(400, "INVALID_SKILL_CONFIG", "Invalid timers. Tran Thu Do requires duration >= 2 and cooldown > duration.");
         if (skill is not null) { skill.CooldownTurns = (short)cooldown; skill.Parameters = changed; }
-        else trait!.Parameters = changed;
+        else
+        {
+            trait!.Parameters = changed;
+            await RepriceTraitAsync(actorId, trait, parameters, request.Reason.Trim(), ct);
+        }
         var after = TimingDto(id, kind, before.Code, before.Name, key, changed, skill?.CooldownTurns, null, []);
         audit.Write(actorId, "skill.timing.update", kind == "team" ? "team_skill" : "hero_trait", id.ToString("D"),
             new { before.Timers, before.Revision }, new { after.Timers, after.Revision }, request.Reason.Trim());

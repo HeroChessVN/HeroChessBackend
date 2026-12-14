@@ -8,7 +8,7 @@ Mở **https://herochessbe.eastasia.cloudapp.azure.com/react/** và đăng nhậ
 
 BE Azure và DB Supabase thật đã nâng lên `army-v2-2026.12.11` ngày 11/12/2026. Frontend được đóng gói trong cùng image BE và gọi API cùng địa chỉ. Mua hàng dùng Xu thật của tài khoản; Ranked cập nhật Elo và lịch sử thật.
 
-Đội hình cũ vẫn giữ nguyên. Vào Đội hình, sao chép sang luật mới, bố trí quân và chọn đủ kỹ năng, sau đó lưu sẵn sàng để chơi. Có thể tạo đội mới 6–20 quân trong 50 SP. Dùng hai profile/trình duyệt riêng nếu thử Ranked hoặc Custom với hai tài khoản.
+Đội hình cũ vẫn giữ nguyên. Vào Đội hình, sao chép sang luật mới, bố trí quân và chọn đủ kỹ năng, sau đó lưu sẵn sàng để chơi. Bản local mặc định cần 10–20 quân trong 50 SP, trong đó có ít nhất 2 Xe, Pháo, Mã hoặc Tượng cộng lại. Đội ít hơn có thể lưu nháp. Giao diện đọc các giới hạn từ catalog của BE. Dùng hai profile/trình duyệt riêng nếu thử Ranked hoặc Custom với hai tài khoản.
 
 Unity cũ chưa hỗ trợ Army v2 cần được cập nhật theo tài liệu tích hợp; dùng frontend 2D này để thử trước. Không dùng tài khoản/mật khẩu fixture local bên dưới cho Azure.
 

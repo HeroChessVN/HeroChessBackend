@@ -5,16 +5,29 @@ Cập nhật 14/12/2026. Chủ trì kỹ thuật là Codex. Thứ tự từ trê
 | Thứ tự | Trạng thái | Việc cần làm | Điều kiện hoàn tất |
 |---|---|---|---|
 | 01 | Đã đo tải và bật mặc định trong mã nguồn | Nâng cấp bot server, ưu tiên Hard | Xem checklist bên dưới. Giữ giới hạn 400 ms mềm, 256 node, 3 ply chính. |
-| 02 | Chờ | Lập bảng tính SP cho từng Hero | Tách điểm gốc, tác dụng, điều kiện và hồi chiêu. Đối chiếu catalog, giải thích từng chênh lệch và kiểm tra bằng đấu thử. |
+| 02 | Đã tính và đối chiếu | [SP 44 Hero](implementation/hero-workshop-sp-vi.md) | 42 mức khớp. Hai biến thể Xe tính tự động 9 SP. Bản đã phát hành vẫn là 8 SP. Đã chạy 8 ván đảo màu. |
 | 03 | Chờ | Viết Business Rule cho Sĩ | Phân biệt ô xuất phát, nước thường, Lê Lợi đi 8 hướng và Lê Lai đổi chỗ. Có ví dụ sau đổi chỗ và kiểm tra an toàn Tướng. |
 | 04 | Đã đo 500 ván cơ bản | Đo lợi thế đi trước | Ghép đội hợp lệ khác thành phần, đảo màu cùng seed, ghi thắng/hòa/thua, tỷ lệ điểm theo màu và khoảng bất định. |
 | 05 | Chờ | Tách giá trị chiến thuật khỏi SP | Thử thay giá khi giữ nguyên thế cờ, so quyết định bot, đánh giá ăn lại và dự báo Lam Sơn. Bản local còn 20% SP. |
 | 06 | Đã đọc code, chờ demo | Kiểm tra Unity xử lý INVALID_OPENING | Xác minh HTTP 422, thông báo, bỏ xác nhận hai bên, chọn lại và vào trận. Ghi hướng dẫn cho Unity nếu thiếu. |
-| 07 | Chờ | Gợi ý SP trong Admin | Sau khi chốt 02, hiển thị công thức, SP đề xuất, giá áp dụng, lý do chỉnh và lịch sử. Kiểm tra cả API và UI. |
+| 07 | Xong local | SP tự động trong Admin | Tự điền khi tạo hoặc đổi Trait, cho ghi đè kèm lý do. Đồng bộ catalog trong giao dịch phát hành. Chặn ghi đè khi xung đột. |
 | 08 | Đã có bản tra cứu | [Chức năng](features.html) | Liệt kê BE, Admin Web, Unity, có bộ lọc và nguồn kiểm tra. |
 | 09 | Đã cập nhật theo đợt rà soát 10–11 | [Validation và ngoại lệ](validation.html) | Tra theo thao tác, dữ liệu sai, mã lỗi, phản hồi, cách phục hồi và nguồn. |
 | 10 | Đã rà BE và Web, chờ demo Unity 4 hàng | Rà soát toàn bộ code và xử lý ngoại lệ | Kiểm BE, Admin, Unity theo luồng, tái hiện lỗi, phân mức, sửa nguyên nhân, thêm test hồi quy. Unity chỉ ghi hướng dẫn sửa theo phạm vi đã thống nhất. |
 | 11 | Đã rà form và API, đã thử các biên quan trọng trên trình duyệt | Kiểm tra mọi tham số Admin có thể sửa | Lập danh sách trường theo màn hình và API, kiểu, min/max, null, định dạng, quan hệ chéo, quyền, trạng thái, đồng thời. Kiểm tra biên, gửi trực tiếp API, thông báo và dữ liệu sau lỗi. |
+| 12 | Xong local | BR-DEP-12–14 | 10–20 quân, ít nhất 2 Xe/Pháo/Mã/Tượng cộng lại, cho phép thiếu khi lưu nháp. Áp dụng mọi chế độ. |
+| 13 | Xong local | BR-HERO-01–07 | Quản lý nhân vật lịch sử và biến thể. Hero thiếu model chỉ ở Admin. Kiểm tra mua, cấp, tặng, đội hình, phát hành và snapshot cũ. |
+| 14 | Xong local | Trait cấp 2 | Tạo, sao chép, chỉnh tham số có hỗ trợ, gán độc quyền theo hệ quân, gỡ, xóa khi không còn tham chiếu. |
+| 15 | Đã kiểm thử local, chờ tích hợp Unity | Nghiệm thu | [Hướng dẫn Unity](implementation/unity-entry-count-vi.md) và [quy trình Admin](implementation/hero-workshop-sp-vi.md). Chưa push hoặc phát hành. |
+
+## 02, 07, 12–15 · Kiểm tra ngày 14/12/2026
+
+- [x] SP tự động. PostgreSQL tạm kiểm tra tạo, gán và gỡ Trait, đổi tham số, ghi đè, phát hành, bảo toàn snapshot và từ chối khi dữ liệu xung đột. Trên Chrome với API mô phỏng, Xe đổi giữa 8 và 9 SP, nhập tay 10 rồi khôi phục được giá tự động.
+- [ ] Khi nhóm quyết định phát hành, tạo nháp mới để xem trước các mức 8/9/3. [Cách chuyển từ bản cũ và xử lý xung đột](implementation/hero-workshop-sp-vi.md).
+
+- Rules 481 đạt, API 410 đạt với PostgreSQL tạm. Bộ mặc định bỏ qua 5 phép đo dài. Đã bật riêng PriceTrial và hoàn tất 8 ván. Chưa chạy lại các phép đo tải và đối kháng quy mô lớn.
+- Frontend 53 và Admin Web 16 bài đạt, cả hai build thành công. Chrome với API giả lập đã tạo nhân vật và Trait, xem Hero thiếu model, chọn Trait và điền SP gợi ý.
+- [ ] Nhóm Unity kiểm tra client trên bản tích hợp, kiểm tra model thật và chạy lại luồng Admin → nhập nháp → phát hành → mua → xếp đội trên môi trường thử. Chưa đụng dữ liệu thật.
 
 ## 01 · Bot
 

@@ -16,6 +16,39 @@ namespace HeroChess.Api.Controllers;
 [Route("api/v1/admin")]
 public sealed class AdminCatalogController(AdminCatalogService catalog, ICurrentUser current) : ControllerBase
 {
+    [HttpGet("hero-workshop"), Authorize(Policy = AccountPolicies.HeroRead)]
+    public Task<object> Workshop(CancellationToken ct) => catalog.WorkshopAsync(ct);
+
+    [HttpPost("characters"), Authorize(Policy = AccountPolicies.HeroWrite)]
+    public Task<Guid> CreateCharacter(CharacterEdit request, CancellationToken ct) =>
+        catalog.SaveCharacterAsync(current.UserId, null, request, ct);
+
+    [HttpPut("characters/{id:guid}"), Authorize(Policy = AccountPolicies.HeroWrite)]
+    public Task<Guid> EditCharacter(Guid id, CharacterEdit request, CancellationToken ct) =>
+        catalog.SaveCharacterAsync(current.UserId, id, request, ct);
+
+    [HttpDelete("characters/{id:guid}"), Authorize(Policy = AccountPolicies.HeroWrite)]
+    public async Task<IActionResult> DeleteCharacter(Guid id, [FromQuery] string reason, CancellationToken ct)
+    {
+        await catalog.RemoveContentAsync(current.UserId, id, false, reason, ct);
+        return NoContent();
+    }
+
+    [HttpPost("hero-traits"), Authorize(Policy = AccountPolicies.HeroWrite)]
+    public Task<Guid> CreateTrait(TraitEdit request, CancellationToken ct) =>
+        catalog.SaveTraitAsync(current.UserId, null, request, ct);
+
+    [HttpPut("hero-traits/{id:guid}"), Authorize(Policy = AccountPolicies.HeroWrite)]
+    public Task<Guid> EditTrait(Guid id, TraitEdit request, CancellationToken ct) =>
+        catalog.SaveTraitAsync(current.UserId, id, request, ct);
+
+    [HttpDelete("hero-traits/{id:guid}"), Authorize(Policy = AccountPolicies.HeroWrite)]
+    public async Task<IActionResult> DeleteTrait(Guid id, [FromQuery] string reason, CancellationToken ct)
+    {
+        await catalog.RemoveContentAsync(current.UserId, id, true, reason, ct);
+        return NoContent();
+    }
+
     // HeroOptions: Trả nhân vật lịch sử, class và model hợp lệ để AdminWeb dựng form tạo/sửa Hero.
     // API: GET /api/v1/admin/hero-options.
     // Luồng: AdminCatalogController.HeroOptions → AdminCatalogService.HeroOptionsAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.

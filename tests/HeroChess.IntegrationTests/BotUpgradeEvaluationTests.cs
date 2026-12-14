@@ -208,9 +208,39 @@ public sealed class BotUpgradeEvaluationTests
     private static readonly (string A, string B)[] Pairs =
         [("classic", "3R"), ("classic", "4C"), ("3R", "4H"), ("4C", "7S"), ("3R", "3R")];
 
-    private static GameState Deployment(ArmyEntry[] a, ArmyEntry[] b, int swap)
+    // So 2 mức giá của cùng một Trait trên cùng thế khai cuộc, cùng seed và đổi bên.
+    [BotEvaluation]
+    public void PriceTrial()
     {
-        var state = new GameState { SideToMove = Side.Red, SkillTimingVersion = 2 };
+        var rules = BotDifficultyTests.Rules() with { SetupBudget = 50, ActionLimitPolicy = "draw" };
+        var medium = BotConfiguration.Upgraded("medium");
+        var games = new List<object>();
+        foreach (var key in new[] { "rook.hoanh_soc", "rook.ly_thuong_kiet" })
+        {
+            var suggested = HeroBalance.Estimate("ROOK", key, null, 10)!.Suggested;
+            Assert.Equal(9, suggested);
+            foreach (var price in new[] { 8, suggested })
+            foreach (var swap in new[] { 0, 1 })
+            {
+                var army = Army("classic", new Random(0)).Select(e => e with
+                {
+                    SetupPoints = HeroBalance.Base[e.Class.ToString().ToUpperInvariant()]
+                }).ToArray();
+                var left = army.ToArray();
+                var slot = Array.FindIndex(left, e => e.Class == PieceClass.Rook);
+                left[slot] = left[slot] with { SetupPoints = price };
+                Assert.Empty(ArmyDeployment.Validate(left, 50, 10));
+                var game = Deployment(left, army, swap, key);
+                games.Add(Play(game, 101, swap, BotDifficultyTests.Engine(null), rules,
+                    BotDifficultyTests.Lineups(), medium, medium, key + "-" + price));
+            }
+        }
+        Write("price-trial", games, 1);
+    }
+
+    private static GameState Deployment(ArmyEntry[] a, ArmyEntry[] b, int swap, string? rookTrait = null)
+    {
+        var state = new GameState { SideToMove = Side.Red, SkillTimingVersion = 2, PublicRiverStakes = rookTrait != null };
         foreach (var side in new[] { Side.Red, Side.Black })
         {
             var first = (side == Side.Red) == (swap == 0);
@@ -218,7 +248,9 @@ public sealed class BotUpgradeEvaluationTests
             {
                 var p = e.Position!.Value;
                 var start = side == Side.Red ? p : new BoardPoint(8 - p.X, 9 - p.Y);
-                state.Pieces.Add(new PieceState { PieceId = new Guid(e.EntryNo + (first ? 0 : 20), 0, 0, new byte[8]),
+                var key = first && e.Class == PieceClass.Rook && p.X == 0 ? rookTrait : null;
+                state.Pieces.Add(new PieceState { MovementImplementationKey = key, TraitImplementationKey = key,
+                    TraitKind = key == null ? null : "special_move", PieceId = new Guid(e.EntryNo + (first ? 0 : 20), 0, 0, new byte[8]),
                     HeroId = e.HeroId, Class = e.Class, SetupPoints = e.SetupPoints, Side = side, StartPosition = start, Position = start });
             }
         }

@@ -17,15 +17,14 @@ public static class AdminHeroModels
     }
 
     // HasModel: Kiểm tra tên hoặc asset key Hero có khớp model Unity được duyệt trước khi cho bật Hero.
-    public static bool HasModel(string? name, string? assetKey) => Matches(assetKey) || Matches(name);
+    public static bool HasModel(string? name, string? assetKey) => Matches(string.IsNullOrWhiteSpace(assetKey) ? name : assetKey);
 
-    // Matches: So khóa tên đã chuẩn hóa với danh sách model, có ngưỡng khớp một phần để hạn chế nhầm tên quá ngắn.
+    // Matches: So khớp toàn bộ khóa để tránh nhận nhầm tên gần giống.
     private static bool Matches(string? raw)
     {
         var key = Key(raw);
         if (key.Length == 0 || key == "tot") return false;
-        return Keys.Any(model => Key(model) == key || Math.Min(Key(model).Length, key.Length) >= 8 &&
-            (key.Contains(Key(model), StringComparison.Ordinal) || Key(model).Contains(key, StringComparison.Ordinal)));
+        return Keys.Any(model => Key(model) == key);
     }
 
     // Key: Bỏ dấu, ký tự phân cách và chuẩn hóa một số cách viết tên để so model với catalog Hero.

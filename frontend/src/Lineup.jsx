@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api } from "./api.js";
 import LegacyLineupEditor from "./LegacyLineup.jsx";
 import {
-  armyIssues,
+  armyIssues, armyLimits,
   reservedCenter,
   armyPayload,
   armyPreset,
@@ -55,6 +55,7 @@ export default function LineupEditor(props) {
   );
 }
 function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
+  const { minArmyPieces, maxArmyPieces, minMajorAndSupportPieces } = armyLimits(catalog);
   const [editing, setEditing] = useState("new"),
     [name, setName] = useState("Đội hình thử nghiệm"),
     [entries, setEntries] = useState([]),
@@ -183,8 +184,9 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
         <div>
           <h1>Xây dựng đội hình</h1>
           <p>
-            Đã xếp {entries.length}/20 quân · tối đa {catalog.ruleset.setupBudget} SP.
-            Để ra trận cần 6–20 quân, gồm 1 Tướng, 2 Sĩ, 3–7 Tốt và 3 kỹ năng khác nhau.
+            Đã xếp {entries.length}/{maxArmyPieces} quân · tối đa {catalog.ruleset.setupBudget} SP.
+            Để ra trận cần {minArmyPieces}–{maxArmyPieces} quân, gồm 1 Tướng, 2 Sĩ, 3–7 Tốt và 3 kỹ năng khác nhau.
+            {minMajorAndSupportPieces > 0 && ` Tổng số Xe, Pháo, Mã và Tượng phải từ ${minMajorAndSupportPieces} quân.`}
             Đội chưa đủ có thể lưu nháp.
           </p>
         </div>
@@ -192,7 +194,7 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
           <strong>
             {sp}/{catalog.ruleset.setupBudget}
           </strong>
-          <span>SP · {entries.length}/20 quân</span>
+          <span>SP · {entries.length}/{maxArmyPieces} quân</span>
         </div>
       </div>
       <div className="editor-layout">
@@ -274,7 +276,7 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
               <fieldset disabled={busy}>
                 <div className="actions template-actions">
                   <button className="secondary" onClick={() => preset(false)}>
-                    Gợi ý 6 quân
+                    Gợi ý {minArmyPieces} quân
                   </button>
                   <button className="secondary" onClick={() => preset(true)}>
                     Gợi ý 16 quân
@@ -300,7 +302,7 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
                     </select>
                   </label>
                   <button
-                    disabled={!adding || entries.length >= 20}
+                    disabled={!adding || entries.length >= maxArmyPieces}
                     onClick={add}
                   >
                     Thêm vào đội

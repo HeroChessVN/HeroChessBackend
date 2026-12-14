@@ -19,13 +19,17 @@ public static class ArmyDeployment
 
     /// <summary>Kiểm số quân, vị trí, SP và trùng nhân vật. Draft được thiếu quân/vị trí nhưng không được vượt giới hạn.</summary>
     public static IReadOnlyList<ArmyDeploymentError> Validate(IReadOnlyList<ArmyEntry> entries,
-        int budget, int heroSpMaximum, bool draft = false, int deploymentVersion = 3)
+        int budget, int heroSpMaximum, bool draft = false, int deploymentVersion = 3,
+        int minArmyPieces = 10, int maxArmyPieces = 20, int minMajorAndSupportPieces = 2)
     {
         if (deploymentVersion is not (2 or 3)) throw new ArgumentOutOfRangeException(nameof(deploymentVersion));
         var soldierY = deploymentVersion == 3 ? 3 : 2;
         if (budget <= 0 || heroSpMaximum <= 0) throw new ArgumentOutOfRangeException(nameof(budget));
         var errors = new List<ArmyDeploymentError>();
-        if (entries.Count > 20 || (!draft && entries.Count < 6)) errors.Add(new("ENTRY_COUNT"));
+        // BR-DEP-12..14. Giữ miền slotNo 1..20 kể cả khi giới hạn tổng quân thấp hơn.
+        if (entries.Count > maxArmyPieces || (!draft && entries.Count < minArmyPieces)) errors.Add(new("ENTRY_COUNT"));
+        if (!draft && entries.Count(e => e.Class is PieceClass.Rook or PieceClass.Cannon or PieceClass.Horse or PieceClass.Elephant) < minMajorAndSupportPieces)
+            errors.Add(new("MAJOR_SUPPORT_COUNT"));
         foreach (var group in entries.GroupBy(x => x.EntryNo))
             if (group.Key is < 1 or > 20 || group.Count() > 1) errors.Add(new("INVALID_ENTRY_NUMBER", group.Key));
         foreach (PieceClass type in Enum.GetValues(typeof(PieceClass)))

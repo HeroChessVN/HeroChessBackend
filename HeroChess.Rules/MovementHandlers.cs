@@ -45,6 +45,10 @@ public sealed class MovementHandlerRegistry
         _handlers = handlers;
     }
 
+    // Tầm di chuyển lấy từ snapshot. Bản ghi cũ thiếu tham số dùng mặc định của handler.
+    internal static int Range(PieceState piece, int fallback, int minimum, int maximum) =>
+        SkillTiming.Positive(piece.TraitParameters, "maxSteps", out var n) && n >= minimum && n <= maximum ? n : fallback;
+
     // TryGet: Tra handler theo key; key không biết trả false, không tự fallback special move.
     public bool TryGet(string? key, out IMovementHandler handler)
     {
@@ -69,8 +73,9 @@ internal sealed class HomeDiagonalHandler : IMovementHandler
     public IEnumerable<BoardPoint> GenerateDestinations(GameState state, PieceState piece)
     {
         if (piece.Position is not { } from) yield break;
+        var maxSteps = MovementHandlerRegistry.Range(piece, _maxDistance, 2, 4);
         foreach (var (dx, dy) in Diagonals())
-        for (var distance = 1; distance <= _maxDistance; distance++)
+        for (var distance = 1; distance <= maxSteps; distance++)
         {
             var to = new BoardPoint(from.X + dx * distance, from.Y + dy * distance);
             if (!to.IsOnBoard || !RulesGeometry.IsHomeSide(piece.Side, to.Y)) break;
@@ -97,9 +102,10 @@ internal sealed class WildElephantHandler : IMovementHandler
     public IEnumerable<BoardPoint> GenerateDestinations(GameState state, PieceState piece)
     {
         if (piece.Position is not { } from) yield break;
+        var maxSteps = MovementHandlerRegistry.Range(piece, 4, 2, 4);
         piece.TraitState.TryGetValue("lastMoveDistance", out var lastDistance);
         foreach (var (dx, dy) in new[] { (1, 1), (1, -1), (-1, 1), (-1, -1) })
-        for (var distance = 1; distance <= 4; distance++)
+        for (var distance = 1; distance <= maxSteps; distance++)
         {
             var to = new BoardPoint(from.X + dx * distance, from.Y + dy * distance);
             if (!to.IsOnBoard || !RulesGeometry.IsHomeSide(piece.Side, to.Y)) break;
@@ -139,6 +145,7 @@ internal sealed class RiverCrossingDiagonalHandler : IMovementHandler
                 if (occupant is null) yield return to1;
                 else if (occupant.Side != piece.Side) yield return to1; // capture enemy
             }
+            if (MovementHandlerRegistry.Range(piece, 2, 1, 2) == 1) continue;
             // 2-step diagonal
             var to2 = new BoardPoint(from.X + 2 * dx, from.Y + 2 * dy);
             if (to2.IsOnBoard)
@@ -193,7 +200,7 @@ internal sealed class RiverCrossingDiagonalHandler : IMovementHandler
             (side == Side.Red ? point.Y is >= 0 and <= 2 : point.Y is >= 7 and <= 9);
     }
 
-    // OrthogonalRangeHandler: Quang Trung — đi thẳng 1–N ô (N từ 1–3), bị chặn như Xe.
+    // OrthogonalRangeHandler: Quang Trung — đi thẳng 1–N ô (mặc định N = 3), bị chặn như Xe.
     // Không nhảy, không chéo, không qua sông.
     // Cơ chế: duyệt từng bước từ 1 đến maxDistance; dừng khi gặp vật cản.
     // Quân địch đầu tiên trên tia có thể ăn; quân ta dừng trước nó.
@@ -210,9 +217,10 @@ internal sealed class RiverCrossingDiagonalHandler : IMovementHandler
         public IEnumerable<BoardPoint> GenerateDestinations(GameState state, PieceState piece)
         {
             if (piece.Position is not { } from) yield break;
+            var maxSteps = _maxDistance == 3 ? MovementHandlerRegistry.Range(piece, 3, 2, 4) : _maxDistance;
             foreach (var (dx, dy) in Orthogonal())
             {
-                for (var distance = 1; distance <= _maxDistance; distance++)
+                for (var distance = 1; distance <= maxSteps; distance++)
                 {
                     var to = new BoardPoint(from.X + dx * distance, from.Y + dy * distance);
                     if (!to.IsOnBoard) break;

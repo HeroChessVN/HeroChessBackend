@@ -111,7 +111,7 @@ public sealed class AdminPlayerService(AppDbContext db, AdminAuditWriter audit, 
     {
         var reason = AdminValidation.RequireReason(request.Reason);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var hero = await db.Heroes.AsNoTracking().SingleOrDefaultAsync(x => x.Id == request.HeroId, ct)
+        var hero = await (await ReleaseBalance.AvailableAsync(db, ct)).SingleOrDefaultAsync(x => x.Id == request.HeroId, ct)
             ?? throw new ApiException(404, "HERO_NOT_FOUND", "The hero was not found.");
         var existing = await db.PlayerHeroes.AsNoTracking().SingleOrDefaultAsync(x => x.PlayerId == playerId && x.HeroId == hero.Id, ct);
         if (existing is not null) throw new ApiException(409, "HERO_ALREADY_OWNED", "The player already owns this hero.");

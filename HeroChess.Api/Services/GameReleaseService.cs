@@ -42,7 +42,9 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
             var row = await LockedDraftAsync(id, revision, ct);
             var before = row.BalanceSnapshot.RootElement.Clone();
-            row.BalanceSnapshot = GameJson.Document(await ReleaseBalance.CaptureAsync(db, ct));
+            var active = await ReleaseBalance.PublishedAsync(db, ct);
+            var config = GameJson.Read<GameplayConfiguration>(row.RuntimeConfig);
+            row.BalanceSnapshot = GameJson.Document(await PrepareDraftAsync(active, true, config.HeroSpMaximum, ct));
             row.Revision++;
             audit.Write(actor, "release.import_catalog", "game_release", id.ToString(), before, row.BalanceSnapshot.RootElement);
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
@@ -70,10 +72,11 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
         var ruleset = new Ruleset { Id = Guid.NewGuid(), Code = "release-" + input.Version, Name = input.Version,
             SetupBudget = (short)configuration.SetupBudget, TurnSeconds = (short)configuration.TurnSeconds,
             ActionLimit = configuration.ActionLimit, Config = GameJson.Document(current.Config.RootElement) };
+        var active = prior == null ? null : GameJson.Read<ReleaseBalance>(prior.BalanceSnapshot);
         var row = new GameRelease { Id = Guid.NewGuid(), Version = input.Version, RulesetId = ruleset.Id,
             RuntimeConfig = GameJson.Document(configuration),
-            ParameterPolicy = prior is null ? GameJson.Document(GameplayParameterDefaults.Create()) : GameJson.Document(prior.ParameterPolicy.RootElement),
-            BalanceSnapshot = GameJson.Document(await ReleaseBalance.ReadAsync(db, current.Id, ct)),
+            ParameterPolicy = prior is null ? GameJson.Document(GameplayParameterDefaults.Create()) : GameJson.Document(Policies(prior)),
+            BalanceSnapshot = GameJson.Document(await PrepareDraftAsync(active, false, configuration.HeroSpMaximum, ct)),
             CreatedBy = actor, CreatedAt = clock.GetUtcNow() };
         db.Rulesets.Add(ruleset); db.GameReleases.Add(row);
         audit.Write(actor, "release.create", "game_release", row.Id.ToString(), after: AdminDto(row));
@@ -110,9 +113,13 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
         var max = GameJson.Read<GameplayConfiguration>(row.RuntimeConfig).HeroSpMaximum;
         if (input.SetupPoints < (hero.ClassCode == "GENERAL" ? 0 : 1) || input.SetupPoints > max)
             throw new ApiException(422, "HERO_SP_OUT_OF_RANGE", $"SP must be an integer from {(hero.ClassCode == "GENERAL" ? 0 : 1)} to {max}.");
-        var before = AdminDto(row); hero.SetupPoints = (short)input.SetupPoints;
+        var reason = AdminValidation.RequireReason(input.Reason);
+        var before = new { hero.Id, hero.SetupPoints, row.Revision };
+        hero.SetupPoints = (short)input.SetupPoints;
         row.BalanceSnapshot = GameJson.Document(balance); row.Revision++;
-        audit.Write(actor, "release.hero_sp", "game_release", id.ToString(), before, AdminDto(row));
+        audit.Write(actor, "release.hero_sp", "game_release", id.ToString(), before,
+            new { hero.Id, hero.SetupPoints, row.Revision, Estimate = HeroBalance.Estimate(hero.ClassCode,
+                hero.Trait?.ImplementationKey, hero.Trait?.Parameters.RootElement, max) }, reason);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return AdminDto(row);
     }
 
@@ -123,12 +130,18 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
         await LockPublicationAsync(ct);
         var row = await LockedDraftAsync(id, input.ExpectedRevision, ct);
         var config = GameJson.Read<GameplayConfiguration>(row.RuntimeConfig);
-        var policy = GameJson.Read<Dictionary<string, IntegerParameterPolicy>>(row.ParameterPolicy);
+        var policy = Policies(row);
         var errors = GameplayConfigurationValidation.Validate(config, policy);
-        var balance = GameJson.Read<ReleaseBalance>(row.BalanceSnapshot);
+        var balance = GameJson.Read<ReleaseBalance>(row.BalanceSnapshot).ForPublication();
         var invalidHeroes = balance.Heroes.Where(x => x.IsEnabled && (x.SetupPoints < (x.ClassCode == "GENERAL" ? 0 : 1) || x.SetupPoints > config.HeroSpMaximum)).Select(x => x.Id).ToArray();
         var ruleset = await db.Rulesets.SingleAsync(x => x.Id == row.RulesetId, ct);
         var balanceErrors = ValidateBalance(balance, SkillTiming.Version(ruleset.Config.RootElement)).ToList();
+        var support = balance.Heroes.Where(h => h.IsEnabled && h.ClassCode is "ROOK" or "CANNON" or "HORSE" or "ELEPHANT");
+        // Tối đa 1 Tướng + 2 Sĩ + 7 Tốt. Các vị trí còn thiếu cần Hero khác nhau.
+        var required = Math.Max(config.MinMajorAndSupportPieces, config.MinArmyPieces - 10);
+        if (support.Select(h => h.CharacterId ?? h.Id).Distinct().Count() < required ||
+            support.GroupBy(h => h.ClassCode).Sum(g => Math.Min(g.Count(), g.Key == "ROOK" ? 3 : 4)) < required)
+            balanceErrors.Add("MISSING_SUPPORT_HEROES");
         balanceErrors.AddRange(balance.Skills.Where(x => x.IsEnabled && !skillRegistry.IsRegistered(x.ImplementationKey))
             .Select(x => $"UNSUPPORTED_COMMAND:{x.Id}"));
         if (errors.Count > 0 || invalidHeroes.Length > 0 || balanceErrors.Count > 0 || string.IsNullOrWhiteSpace(row.ChangelogTitle) || string.IsNullOrWhiteSpace(row.ChangelogBody))
@@ -137,9 +150,14 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
         if (!await db.GameReleases.AnyAsync(x => x.Status == "published", ct) &&
             await db.Matches.AnyAsync(x => x.Status == "selecting" || x.Status == "active", ct))
             throw new ApiException(409, "CUTOVER_MATCHES_REMAIN", "Finish or cancel legacy matches before the first asymmetric release.");
+        await SyncCatalogSpAsync(actor, id, balance, ct);
+        row.BalanceSnapshot = GameJson.Document(balance with { CatalogSpAtDraft = null });
         ruleset.SetupBudget = (short)config.SetupBudget; ruleset.TurnSeconds = (short)config.TurnSeconds; ruleset.ActionLimit = config.ActionLimit;
         var settings = System.Text.Json.Nodes.JsonNode.Parse(ruleset.Config.RootElement.GetRawText())!.AsObject();
         settings["armyDeploymentVersion"] = 3;
+        settings["minArmyPieces"] = config.MinArmyPieces;
+        settings["maxArmyPieces"] = config.MaxArmyPieces;
+        settings["minMajorAndSupportPieces"] = config.MinMajorAndSupportPieces;
         ruleset.Config = System.Text.Json.JsonDocument.Parse(settings.ToJsonString());
         await db.Rulesets.Where(x => x.IsActive).ExecuteUpdateAsync(s => s.SetProperty(x => x.IsActive, false), ct);
         ruleset.IsActive = true;
@@ -199,6 +217,81 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
         return errors;
     }
 
+    // Chỉ đổi giá mặc định của bản cũ trong nháp đầu tiên. Sau đó giữ cả mức Admin đã chốt khác công thức.
+    private async Task<ReleaseBalance> PrepareDraftAsync(ReleaseBalance? active, bool import, int maximum, CancellationToken ct)
+    {
+        var source = (import || active == null ? await ReleaseBalance.CaptureAsync(db, ct) : active).ForPublication();
+        var baseline = source.Heroes.ToDictionary(h => h.Id, h => h.SetupPoints);
+        if (active is not { SpFormulaVersion: >= 1 })
+        {
+            var priorIds = active?.Heroes.Select(h => h.Id).ToHashSet();
+            // Không chuyển giá cũ nếu người quản trị vừa chọn mức thủ công trong catalog.
+            var overrides = await db.AdminAuditLogs.AsNoTracking()
+                .Where(a => a.EntityType == "hero" && (a.Action == "hero.create" || a.Action == "hero.update") &&
+                    a.AfterData != null && a.AfterData.RootElement.GetProperty("manualSp").GetBoolean())
+                .Select(a => a.EntityId).ToHashSetAsync(ct);
+            var prices = await db.Heroes.AsNoTracking().ToDictionaryAsync(h => h.Id, h => h.SetupPoints, ct);
+            foreach (var hero in source.Heroes)
+            {
+                if (hero.IsTestFixture || priorIds?.Contains(hero.Id) == false || overrides.Contains(hero.Id.ToString())) continue;
+                var legacy = hero.ClassCode switch
+                {
+                    "ROOK" when hero.Trait == null => 7,
+                    "ROOK" when hero.Trait?.ImplementationKey is "rook.hoanh_soc" or "rook.ly_thuong_kiet" => 8,
+                    "HORSE" when hero.Trait == null => 4,
+                    _ => -1
+                };
+                if (legacy < 0) continue;
+                var calculated = HeroBalance.Price(hero.ClassCode, hero.Trait, maximum);
+                if (hero.SetupPoints == legacy) hero.SetupPoints = calculated;
+                // Bản đang chạy có thể đã đổi Xe 7 → 8 và Mã 4 → 3 riêng trong snapshot.
+                if (hero.SetupPoints == calculated && prices.GetValueOrDefault(hero.Id) == legacy)
+                    baseline[hero.Id] = (short)legacy;
+            }
+        }
+        return source with { CatalogSpAtDraft = baseline, SpFormulaVersion = 1 };
+    }
+
+    // Chỉ cập nhật cột SP trong cùng giao dịch phát hành. Không đụng giá Xu hoặc các trường đang soạn.
+    private async Task SyncCatalogSpAsync(Guid actor, Guid releaseId, ReleaseBalance balance, CancellationToken ct)
+    {
+        if (balance.CatalogSpAtDraft == null)
+            throw new ApiException(409, "SP_BASELINE_REQUIRED", "Import the catalog into this legacy draft before publishing.",
+                new { balanceErrors = new[] { "SP_BASELINE_REQUIRED" } });
+
+        var target = balance.Heroes.Where(h => !h.IsTestFixture).ToDictionary(h => h.Id);
+        var ids = target.Keys.ToArray();
+        var rows = await db.Heroes.FromSqlInterpolated($"SELECT * FROM hero_chess.hero WHERE id = ANY({ids}) ORDER BY id FOR UPDATE")
+            .AsNoTracking().Include(h => h.Trait).ToDictionaryAsync(h => h.Id, ct);
+        var conflicts = new List<string>();
+        foreach (var (id, next) in target)
+        {
+            if (!rows.TryGetValue(id, out var current) || !current.IsEnabled ||
+                !balance.CatalogSpAtDraft.TryGetValue(id, out var expected) ||
+                (current.SetupPoints != expected && current.SetupPoints != next.SetupPoints) ||
+                current.TraitId != next.TraitId ||
+                (current.Trait != null && (next.Trait == null ||
+                    !System.Text.Json.JsonElement.DeepEquals(current.Trait.Parameters.RootElement, next.Trait.Parameters.RootElement))))
+                conflicts.Add($"SP_CATALOG_CHANGED:{id}");
+        }
+        if (conflicts.Count != 0)
+            throw new ApiException(409, "SP_CATALOG_CHANGED", "Review changed heroes and import the catalog again.",
+                new { balanceErrors = conflicts });
+
+        var changed = rows.Values.Where(h => h.SetupPoints != target[h.Id].SetupPoints).ToArray();
+        foreach (var group in changed.GroupBy(h => target[h.Id].SetupPoints))
+        {
+            var keys = group.Select(h => h.Id).ToArray();
+            var price = group.Key;
+            await db.Heroes.Where(h => keys.Contains(h.Id)).ExecuteUpdateAsync(s => s.SetProperty(h => h.SetupPoints, price), ct);
+        }
+        foreach (var row in await db.ChessClasses.ToListAsync(ct))
+            if (HeroBalance.Base.TryGetValue(row.Code, out var points)) row.BaseSp = (short)points;
+        if (changed.Length > 0)
+            audit.Write(actor, "release.sync_sp", "game_release", releaseId.ToString(),
+                changed.Select(h => new { h.Id, h.SetupPoints }), changed.Select(h => new { h.Id, target[h.Id].SetupPoints }));
+    }
+
     private Task<int> LockPublicationAsync(CancellationToken ct) =>
         db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtext('hero_chess_release_publish'))", ct);
 
@@ -211,9 +304,24 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
         return row;
     }
 
+    // Bổ sung đúng ba trường mới khi đọc release cũ, không ghi đè miền Admin đã chỉnh.
+    private static Dictionary<string, IntegerParameterPolicy> Policies(GameRelease row)
+    {
+        var result = GameJson.Read<Dictionary<string, IntegerParameterPolicy>>(row.ParameterPolicy);
+        var defaults = GameplayParameterDefaults.Create();
+        foreach (var key in new[] { "minArmyPieces", "maxArmyPieces", "minMajorAndSupportPieces" })
+            result.TryAdd(key, defaults[key]);
+        return result;
+    }
+
     private static PublicGameReleaseDto PublicDto(GameRelease x) => new(x.Id, x.RulesetId, x.Version, x.SchemaVersion,
         x.MinClientVersion, GameJson.Read<GameplayConfiguration>(x.RuntimeConfig), x.ChangelogTitle, x.ChangelogBody, x.PublishedAt);
-    private static AdminGameReleaseDto AdminDto(GameRelease x) => new(PublicDto(x), x.Status, x.Revision,
-        GameJson.Read<Dictionary<string, IntegerParameterPolicy>>(x.ParameterPolicy),
-        GameJson.Read<ReleaseBalance>(x.BalanceSnapshot).Heroes.Select(h => new ReleaseHeroSpDto(h.Id, h.Name, h.ClassCode, h.SetupPoints, h.IsEnabled)).ToArray());
+    private static AdminGameReleaseDto AdminDto(GameRelease x)
+    {
+        var dto = PublicDto(x);
+        return new(dto, x.Status, x.Revision,
+        Policies(x),
+        GameJson.Read<ReleaseBalance>(x.BalanceSnapshot).Heroes.Select(h => new ReleaseHeroSpDto(h.Id, h.Name, h.ClassCode, h.SetupPoints, h.IsEnabled,
+            HeroBalance.Estimate(h.ClassCode, h.Trait?.ImplementationKey, h.Trait?.Parameters.RootElement, dto.Configuration.HeroSpMaximum))).ToArray());
+    }
 }

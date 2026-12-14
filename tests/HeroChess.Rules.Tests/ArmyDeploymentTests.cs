@@ -5,6 +5,21 @@ namespace HeroChess.Rules.Tests;
 
 public sealed class ArmyDeploymentTests
 {
+    [Theory]
+    [InlineData("elephant.diagonal_range", 4, 4, 4)]
+    [InlineData("elephant.alternating_distance", 2, 2, 2)]
+    [InlineData("elephant.river_crossing", 1, 1, 1)]
+    [InlineData("quang_trung.special_move", 4, 4, 0)]
+    public void TraitRangeComesFromFrozenParameters(string key, int distance, int x, int y)
+    {
+        Assert.True(new MovementHandlerRegistry().TryGet(key, out var handler));
+        var piece = new PieceState { Side = Side.Red, Position = new(0, 0),
+            TraitParameters = System.Text.Json.JsonSerializer.SerializeToElement(new { maxSteps = distance }) };
+        var destinations = handler.GenerateDestinations(new GameState(), piece).ToArray();
+        Assert.Contains(new BoardPoint(x, y), destinations);
+        Assert.DoesNotContain(destinations, p => p.X > distance || p.Y > distance);
+    }
+
     private static List<ArmyEntry> Minimum()
     {
         var pawn = Guid.NewGuid();
@@ -13,7 +28,26 @@ public sealed class ArmyDeploymentTests
             new(3, Guid.NewGuid(), null, PieceClass.Advisor, 1, new(5, 0)),
             new(4, pawn, null, PieceClass.Soldier, 1, new(4, 3)),
             new(5, pawn, null, PieceClass.Soldier, 1, new(0, 3)),
-            new(6, pawn, null, PieceClass.Soldier, 1, new(8, 3))];
+            new(6, pawn, null, PieceClass.Soldier, 1, new(8, 3)),
+            new(7, Guid.NewGuid(), null, PieceClass.Elephant, 2, new(2, 0)),
+            new(8, Guid.NewGuid(), null, PieceClass.Elephant, 2, new(6, 0)),
+            new(9, Guid.NewGuid(), null, PieceClass.Horse, 3, new(1, 0)),
+            new(10, Guid.NewGuid(), null, PieceClass.Horse, 3, new(7, 0))];
+    }
+
+    [Fact] public void ReadyRequiresBothMinimumsButDraftOnlyChecksUpperLimit()
+    {
+        var army = Minimum();
+        Assert.Contains(ArmyDeployment.Validate(army.Take(9).ToArray(), 50, 10), e => e.Code == "ENTRY_COUNT");
+        for (int i = 6; i < 10; i++) army[i] = army[3] with { EntryNo = i + 1, Position = new(new[] { 1, 3, 5, 7 }[i - 6], 3) };
+        Assert.Empty(ArmyDeployment.Validate(army, 50, 10, draft: true));
+        Assert.Equal("MAJOR_SUPPORT_COUNT", Assert.Single(ArmyDeployment.Validate(army, 50, 10)).Code);
+        army[6] = Minimum()[6];
+        Assert.Contains(ArmyDeployment.Validate(army, 50, 10), e => e.Code == "MAJOR_SUPPORT_COUNT");
+        army[7] = Minimum()[7];
+        Assert.Empty(ArmyDeployment.Validate(army, 50, 10));
+        Assert.Contains(ArmyDeployment.Validate(army, 50, 10, minArmyPieces: 11), e => e.Code == "ENTRY_COUNT");
+        Assert.Contains(ArmyDeployment.Validate(army, 50, 10, minMajorAndSupportPieces: 3), e => e.Code == "MAJOR_SUPPORT_COUNT");
     }
 
     [Fact] public void RepeatedSoldierIsCountedAsSeparatePiece() => Assert.Empty(ArmyDeployment.Validate(Minimum(), 50, 10));
@@ -25,9 +59,9 @@ public sealed class ArmyDeploymentTests
     public void FourRowDeploymentReservesPalaceCenterOnlyDuringSetup(PieceClass type)
     {
         var entries = Minimum();
-        entries.Add(new(7, Guid.NewGuid(), null, type, 3, new(4, 1)));
+        entries.Add(new(11, Guid.NewGuid(), null, type, 3, new(4, 1)));
         foreach (var draft in new[] { true, false })
-            Assert.Equal(new ArmyDeploymentError("PALACE_CENTER_OCCUPIED", 7),
+            Assert.Equal(new ArmyDeploymentError("PALACE_CENTER_OCCUPIED", 11),
                 Assert.Single(ArmyDeployment.Validate(entries, 50, 10, draft)));
         Assert.Empty(ArmyDeployment.Validate([entries[^1]], 50, 10, draft: true, deploymentVersion: 2));
         entries[^1] = entries[^1] with { Position = new(3, 1) };
@@ -64,7 +98,7 @@ public sealed class ArmyDeploymentTests
     public void FourRowsAllowForwardCannonsAndKeepLegacyRulesSeparate()
     {
         var entries = Minimum();
-        entries.Add(new(7, Guid.NewGuid(), null, PieceClass.Cannon, 6, new(1, 2)));
+        entries.Add(new(11, Guid.NewGuid(), null, PieceClass.Cannon, 6, new(1, 2)));
         Assert.Empty(ArmyDeployment.Validate(entries, 50, 10));
         Assert.Contains(ArmyDeployment.Validate(entries, 50, 10, deploymentVersion: 2), e => e.Code == "INVALID_DEPLOYMENT");
         var legacy = Minimum().Select(e => e.Class == PieceClass.Soldier

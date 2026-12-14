@@ -40,6 +40,7 @@ public sealed partial class AdminModuleTests
         var originalCd = entity.CooldownTurns;
         var trait = await db.HeroTraits.SingleAsync(s => s.Id == thuDo.Id);
         var traitOriginal = trait.Parameters.RootElement.Clone();
+        var initialSp = await db.Heroes.Where(h => h.TraitId == thuDo.Id).Select(h => h.SetupPoints).SingleAsync();
         try
         {
             var response = await admin.PatchAsJsonAsync(endpoint, req, Json);
@@ -58,16 +59,18 @@ public sealed partial class AdminModuleTests
             var heroEndpoint = $"{path}/hero/{thuDo.Id}";
             var invalid = new AdminSkillTimingUpdateRequest(thuDo.Revision, new Dictionary<string, int> { ["durationTurns"] = 7, ["cooldownTurns"] = 5 }, "invalid shield");
             Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync(heroEndpoint, invalid, Json)).StatusCode);
-            response = await admin.PatchAsJsonAsync(heroEndpoint, invalid with { Values = new Dictionary<string, int> { ["durationTurns"] = 4, ["cooldownTurns"] = 9 } }, Json);
+            response = await admin.PatchAsJsonAsync(heroEndpoint, invalid with { Values = new Dictionary<string, int> { ["durationTurns"] = 4, ["cooldownTurns"] = 6 } }, Json);
             response.EnsureSuccessStatusCode();
             await db.Entry(trait).ReloadAsync();
             Assert.Equal(4, trait.Parameters.RootElement.GetProperty("durationTurns").GetInt32());
-            Assert.Equal(9, trait.Parameters.RootElement.GetProperty("cooldownTurns").GetInt32());
+            Assert.Equal(6, trait.Parameters.RootElement.GetProperty("cooldownTurns").GetInt32());
+            Assert.Equal(3, await db.Heroes.Where(h => h.TraitId == thuDo.Id).Select(h => h.SetupPoints).SingleAsync());
         }
         finally
         {
             entity.CooldownTurns = originalCd; entity.Parameters = GameJson.Document(original);
             trait.Parameters = GameJson.Document(traitOriginal);
+            await db.Heroes.Where(h => h.TraitId == thuDo.Id).ExecuteUpdateAsync(s => s.SetProperty(h => h.SetupPoints, initialSp));
             await db.SaveChangesAsync();
         }
     }

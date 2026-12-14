@@ -19,6 +19,7 @@ const catalog = {
     ["a2", "ADVISOR"],
     ["s", "SOLDIER"],
     ["r", "ROOK"],
+    ["e", "ELEPHANT"],
   ].map(([id, classCode]) => ({
     id,
     classCode,
@@ -47,14 +48,14 @@ test("changing hero clears its cosmetic and position but keeps entry number", ()
 });
 test("army validator reads the class limits supplied by the server", () => {
   const { entries, skills } = armyPreset(catalog);
-  const book = { ...catalog, classes: [{ code: "SOLDIER", minCount: 4, maxCount: 7 }] };
-  assert.match(armyIssues(book, entries, skills).join(), /Tốt: cần 4–7/);
+  const book = { ...catalog, classes: [{ code: "SOLDIER", minCount: 6, maxCount: 7 }] };
+  assert.match(armyIssues(book, entries, skills).join(), /Tốt: cần 6–7/);
 });
-test("six-piece preset screens General and allows repeated historical Soldier with per-piece SP", () => {
+test("ten-piece preset screens General and allows repeated historical Soldier with per-piece SP", () => {
   const p = armyPreset(catalog);
-  assert.equal(p.entries.length, 6);
-  assert.equal(p.entries.filter((e) => e.heroId === "s").length, 3);
-  assert.equal(new Set(p.entries.map((e) => e.slotNo)).size, 6);
+  assert.equal(p.entries.length, 10);
+  assert.equal(p.entries.filter((e) => e.heroId === "s").length, 5);
+  assert.equal(new Set(p.entries.map((e) => e.slotNo)).size, 10);
   assert.deepEqual(armyIssues(catalog, p.entries, p.skills), []);
   assert.equal(
     p.entries.find((e) => e.startX === 4 && e.startY === 3).heroId,
@@ -68,7 +69,7 @@ test("four-row preset restores all traditional intersections and validates deplo
   const p = armyPreset(book, true);
   assert.equal(p.entries.length, 16);
   assert.deepEqual(armyPreset(book), p);
-  assert.equal(armyPreset(book, false).entries.length, 6);
+  assert.equal(armyPreset(book, false).entries.length, 10);
   assert.deepEqual(armyIssues(book, p.entries, p.skills), []);
   const rows = [0, 1, 2, 3].map(y => Array.from({ length: 9 }, (_, x) => {
     const entry = p.entries.find(e => e.startX === x && e.startY === y);
@@ -90,6 +91,15 @@ test("four-row preset restores all traditional intersections and validates deplo
     assert.match(armyIssues(book, blocked, p.skills, draft).join(), /ô giữa cung/);
   assert.equal(nextEntry(book, [], "s").startY, 3);
 });
+test("ten pieces including only soldiers and guards are draft-only", () => {
+  const {entries, skills} = armyPreset(catalog);
+  const weak = entries.filter(e => !["r", "e"].includes(e.heroId));
+  while (weak.length < 10) weak.push(nextEntry(catalog, weak, "s"));
+  assert.match(armyIssues(catalog, weak, skills).join(), /Xe, Pháo, Mã, Tượng/);
+  assert.deepEqual(armyIssues(catalog, weak, skills, true), []);
+  const changed = { ...catalog, ruleset: { ...catalog.ruleset, config: { ...catalog.ruleset.config, minArmyPieces: 11 } } };
+  assert.equal(armyPreset(changed, false).entries.length, 11);
+});
 test("a pinned v2 catalog keeps three rows", () => {
   const book = { ...catalog, ruleset: { setupBudget: 50, config: { armyDeploymentVersion: 2 } } };
   const p = armyPreset(book);
@@ -104,7 +114,7 @@ test("draft may omit pieces, skills and coordinates; ready cannot", () => {
   const p = armyPreset(catalog);
   const guards = p.entries.slice(0, 3);
   assert.deepEqual(armyIssues(catalog, guards, p.skills, true), []);
-  assert.match(armyIssues(catalog, guards, p.skills).join(" "), /ít nhất 6 quân.*Tốt/);
+  assert.match(armyIssues(catalog, guards, p.skills).join(" "), /ít nhất 10 quân.*Tốt/);
   p.entries[0].startX = null;
   p.entries[0].startY = null;
   assert.deepEqual(armyIssues(catalog, p.entries, p.skills, true), []);

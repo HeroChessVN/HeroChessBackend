@@ -1,5 +1,25 @@
 # Unity • Đội hình động, sao chép đội và kết quả trận
 
+## BR-DEP-12 đến 14 · Đội hình sẵn sàng
+
+Đọc ba trường trong `GET /api/v1/catalog` → `ruleset.config`. Cấu hình mặc định dưới đây áp dụng cho đội động. Khi nhận sự kiện `game.release_changed`, tải lại catalog trước khi tạo đội hoặc vào trận khác. Giữ nguyên snapshot trận đang chơi.
+
+| Mã | Quy tắc | Xử lý trên Unity |
+|---|---|---|
+| BR-DEP-12 | `minArmyPieces` mặc định 10, `maxArmyPieces` mặc định 20. | Đếm entries có quân. Đội dưới mức tối thiểu chỉ được lưu nháp. Chặn vượt trần kể cả khi lưu nháp. Hiển thị ENTRY_COUNT. |
+| BR-DEP-13 | `minMajorAndSupportPieces` mặc định 2. Đếm tổng ROOK, CANNON, HORSE và ELEPHANT. Hai quân cùng hệ vẫn tính hai. | Thiếu thì chỉ cho lưu nháp. Với MAJOR_SUPPORT_COUNT, hiển thị số còn thiếu cùng gợi ý thêm Xe, Pháo, Mã hoặc Tượng. |
+| BR-DEP-14 | Dùng cùng quy tắc cho Ranked, Custom, chơi Bot và chọn lại đội khi tái đấu. | Khi người dùng chọn đội đã lưu, kiểm tra lại bằng luật hiện hành. Nếu bị chặn, cho sửa và lưu lại. Không xóa đội cũ. |
+
+Đội hình mẫu hợp lệ theo hai ngưỡng mới có 1 Tướng + 2 Sĩ + 5 Tốt + 2 Tượng khác nhân vật. Vẫn kiểm tra ô xuất phát, quyền sở hữu, điểm SP, trùng nhân vật, kỹ năng và khai cuộc. Không có yêu cầu 35 SP tối thiểu. Các mức 8–14, 16–20 và 0–4 là miền Admin được phép cấu hình cho từng trường, không dùng thay giá trị thực tế của người chơi.
+
+## Hero, Trait và SP trên Unity
+
+- Chỉ lấy Hero dành cho người chơi từ catalog. Không gọi API Admin, không tự tạo model thay thế. Hero mới phải có model được đóng gói tương ứng trước khi phát hành.
+- Dùng `setupPoints` từ phiên bản luật. Admin tự tính hoặc sửa SP trong catalog và chốt khi phát hành. Unity không tự cộng thêm điểm Trait. Không dùng giá bằng Xu để tính SP.
+- Trait mới có thể khác tên và ID dù dùng chung `implementationKey`. Dùng khóa để chọn cơ chế, lấy tên và mô tả từ dữ liệu. Không suy ra kỹ năng từ tên Hero. Lấy `maxSteps`, `cooldownTurns` và `durationTurns` đúng phiên bản. Khi xem lịch sử hoặc tái kết nối, ưu tiên dữ liệu trận và danh sách đích hợp lệ từ BE.
+- Thử hai biến thể Tượng cùng cơ chế đi chéo, tầm 2 và 4. Kiểm tra hiển thị các ô hợp lệ, vật cản, an toàn Tướng và không thay đổi trận cũ sau khi phát hành.
+- Xem [hướng dẫn Admin và bảng SP](hero-workshop-sp-vi.md).
+
 ## Phân biệt phiên bản
 
 Trong Assets/HeroChess/Scripts/Runtime, tách hai thông tin đang bị so sánh trực tiếp.
@@ -42,7 +62,7 @@ Trong Assets/HeroChess/Scripts/Runtime, tách hai thông tin đang bị so sánh
 
 ### Kiểm tra khi chuyển từ ba hàng sang bốn hàng
 
-- Trong `HeroChessOnlineDemo.AuthoredUI.cs`, đọc `CurrentFormationArmyVersion` từ `catalog.armyVersion`. Truyền riêng `ruleset.config.armyDeploymentVersion` cho trình xếp quân. Không đổi hằng schema thành 3. Khi xem trước đội 6–16 quân, không suy đoán phiên bản bằng cách tìm slot lớn hơn 16.
+- Trong `HeroChessOnlineDemo.AuthoredUI.cs`, đọc `CurrentFormationArmyVersion` từ `catalog.armyVersion`. Truyền riêng `ruleset.config.armyDeploymentVersion` cho trình xếp quân. Không đổi hằng schema thành 3. Khi xem trước đội có ít hơn 16 quân, không suy đoán phiên bản bằng cách tìm slot lớn hơn 16.
 - Trong `FormationLineupContract.cs`, giữ `armyVersion = 2` khi tạo, lưu và sao chép đội động. Khi xem trận cũ, dùng phiên bản bố trí của catalog gắn với trận đó.
 - Thay hằng `Ranks = 3` trong `ArmyDeploymentRules.cs` bằng số hàng theo phiên bản bố trí. Dùng cùng giá trị cho số nút, vòng lặp và vị trí hiển thị trong `FormationEditorController.Army.cs` và `ArmyFormationPreview.cs`. Khi đổi phiên bản, tạo lại lưới 9 × 3 hoặc 9 × 4. Bàn chơi vẫn có 9 × 10 giao điểm.
 - Thử Pháo tại (1,2) và Tốt tại (4,3) trên bản 3. Kiểm tra cả thao tác kéo thả, tự xếp, lưu và tải lại. Bản 2 phải từ chối hai vị trí này cho các quân tương ứng.
@@ -95,15 +115,17 @@ Khi thử bằng hai client, ngắt kết nối sau khi gửi lệnh rồi kết
 | Sao chép đội sau khi đổi luật | ID mới ở trạng thái nháp, đội cũ giữ nguyên |
 | Đổi Hero có skin, bỏ một kỹ năng đã bị gỡ | ID cosmetic cũ không gửi lại, có thể lưu nháp |
 | Lưu nháp chỉ Tướng và hai Sĩ | Lưu được, chưa thể vào trận |
-| Lưu sẵn sàng cùng ba quân dù đủ kỹ năng | Bị chặn, báo thiếu Tốt và chưa đủ 6 quân |
-| Đủ 6 quân nhưng chỉ có 2 Tốt | Bị chặn theo CLASS_COUNT_SOLDIER |
-| 1 Tướng, 2 Sĩ, 3 Tốt đúng vị trí, 3 kỹ năng khác nhau hợp lệ | Lưu sẵn sàng được nếu sở hữu đủ Hero và trong ngân sách |
-| Thêm Xe thành 7 quân, đổi vị trí, tải lại | Đúng 7 quân, không yêu cầu đủ 16 |
+| Lưu sẵn sàng cùng ba quân dù đủ kỹ năng | Bị chặn, báo thiếu Tốt và chưa đủ 10 quân |
+| Đủ 10 quân nhưng chỉ có 2 Tốt | Bị chặn theo CLASS_COUNT_SOLDIER |
+| 1 Tướng, 2 Sĩ, 3 Tốt, đủ 3 kỹ năng | ENTRY_COUNT và MAJOR_SUPPORT_COUNT khi lưu sẵn sàng |
+| 1 Tướng, 2 Sĩ, 7 Tốt đúng ô | MAJOR_SUPPORT_COUNT dù đã đủ 10 quân |
+| 1 Tướng, 2 Sĩ, 5 Tốt, 2 Tượng, đủ 3 kỹ năng | Lưu sẵn sàng được nếu các điều kiện khác đều đạt |
+| Thêm Xe thành 11 quân, đổi vị trí, tải lại | Đúng 11 quân, không yêu cầu đủ 16 |
 | Quá 20 quân kể cả nháp | ENTRY_COUNT |
 | Bản 3 đặt Xe, Mã, Tượng hoặc Pháo tại (4,1) | Chặn cả lưu nháp và sẵn sàng. Chuyển quân ra ô hợp lệ thì lưu được |
 | Mở trận cũ dùng bố trí 2 | Vẫn thấy ba hàng và Tốt ở hàng 3. Không áp dụng BR-DEP-11 |
 | Xem lại trận hết hành động | Hiện đúng bên thắng và thua. Không tự gán hòa |
 | Đội sẵn sàng thiếu Tốt chắn | GENERAL_SCREEN_REQUIRED nếu không có Tốt ở ô bắt buộc |
-| Đội 6 quân gặp đội 7 quân | Khi hai bên xác nhận, bàn có 13 quân nếu khai cuộc hợp lệ |
+| Đội 10 quân gặp đội 11 quân | Khi hai bên xác nhận, bàn có 21 quân nếu khai cuộc hợp lệ |
 
 Giới hạn từng loại là 1 Tướng, 2 Sĩ, 3–7 Tốt, tối đa 3 Xe và tối đa 4 mỗi loại Mã, Pháo, Tượng. Đọc SP từ catalog. Ba kỹ năng chỉ huy có tối đa một kỹ năng phe và phải đạt điều kiện của kỹ năng đó. BE kiểm tra lại khi vào trận.

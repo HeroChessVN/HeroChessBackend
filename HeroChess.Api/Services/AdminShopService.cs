@@ -42,10 +42,11 @@ public sealed class AdminShopService(AppDbContext db, AdminAuditWriter audit, Ad
         var page = rows.Take(limit).ToList();
         var purchases = await PurchaseStatsAsync(page.Select(x => x.Id), ct);
         var heroDtos = await catalog.BuildHeroesAsync(page, ct);
+        var available = await (await ReleaseBalance.AvailableAsync(db, ct)).Select(h => h.Id).ToHashSetAsync(ct);
         var items = page.Select((hero, index) =>
         {
             purchases.TryGetValue(hero.Id, out var stats);
-            return new AdminShopHeroDto(heroDtos[index], hero.IsEnabled && hero.IsInShop && hero.CoinPrice > 0,
+            return new AdminShopHeroDto(heroDtos[index], available.Contains(hero.Id) && hero.IsInShop && hero.CoinPrice > 0,
                 stats.Count, stats.Last);
         }).ToArray();
         string? next = null;

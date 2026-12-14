@@ -25,10 +25,14 @@ public sealed class LineupValidator(AppDbContext db, IOptions<MatchRuntimeOption
     // Ruleset đã phát hành là bất biến. Catalog và trận mới dùng bốn hàng ngay cả khi DB còn ghi v2.
     public static JsonElement CurrentConfig(JsonElement config)
     {
-        if (!UsesThreeRows(config))
+        if (!config.TryGetProperty("armyDeploymentVersion", out var version) || version.GetInt32() is not (2 or 3))
             return config.Clone();
         var settings = System.Text.Json.Nodes.JsonNode.Parse(config.GetRawText())!.AsObject();
         settings["armyDeploymentVersion"] = 3;
+        var defaults = new GameplayConfiguration();
+        settings["minArmyPieces"] ??= defaults.MinArmyPieces;
+        settings["maxArmyPieces"] ??= defaults.MaxArmyPieces;
+        settings["minMajorAndSupportPieces"] ??= defaults.MinMajorAndSupportPieces;
         return JsonSerializer.SerializeToElement(settings);
     }
 
@@ -91,8 +95,9 @@ public sealed class LineupValidator(AppDbContext db, IOptions<MatchRuntimeOption
             }
             var config = GameJson.Read<GameplayConfiguration>(release!.RuntimeConfig);
             var deployment = threeRows ? 2 : 3;
-            errors.AddRange(ArmyDeployment.Validate(army, config.SetupBudget, config.HeroSpMaximum, request.IsDraft, deployment)
-                .Select(e => new LineupValidationError(e.Code, DeploymentMessage(e.Code, deployment), e.EntryNo)));
+            errors.AddRange(ArmyDeployment.Validate(army, config.SetupBudget, config.HeroSpMaximum, request.IsDraft, deployment,
+                    config.MinArmyPieces, config.MaxArmyPieces, config.MinMajorAndSupportPieces)
+                .Select(e => new LineupValidationError(e.Code, DeploymentMessage(e.Code, deployment, config), e.EntryNo)));
         }
         var timing = SkillTiming.Version(ruleset.Config.RootElement);
         if (timing == 0) errors.Add(new("INVALID_SKILL_CONFIG", "The ruleset timing version is unsupported."));
@@ -160,14 +165,15 @@ public sealed class LineupValidator(AppDbContext db, IOptions<MatchRuntimeOption
 
         return new(totalSp, budget, errors, slots);
     }
-    private static string DeploymentMessage(string code, int deployment) => code switch
+    private static string DeploymentMessage(string code, int deployment, GameplayConfiguration config) => code switch
     {
         "POSITION_REQUIRED" => "Place every piece before marking the army ready.",
         "PALACE_CENTER_OCCUPIED" => "Leave the palace center empty at column 5, row 2 in front of the General.",
         "INVALID_DEPLOYMENT" => "This piece is outside its deployment zone.",
         "DUPLICATE_POSITION" => "Only one piece may occupy an intersection.",
         "GENERAL_SCREEN_REQUIRED" => $"Place a Soldier at column 5, row {deployment + 1} in front of the General.",
-        "ENTRY_COUNT" => "A ready army needs 6–20 pieces including 1 General, 2 Advisors and 3–7 Soldiers. Drafts may contain up to 20 pieces.",
+        "ENTRY_COUNT" => $"A ready army needs {config.MinArmyPieces}–{config.MaxArmyPieces} pieces. Drafts may contain up to {config.MaxArmyPieces} pieces.",
+        "MAJOR_SUPPORT_COUNT" => $"Include at least {config.MinMajorAndSupportPieces} Rooks, Cannons, Horses or Elephants in total.",
         "DUPLICATE_HERO" or "DUPLICATE_CHARACTER" => "Only Soldiers may repeat a Hero or historical character.",
         "SP_BUDGET_EXCEEDED" => "The army exceeds the release SP budget.",
         "HERO_SP_OUT_OF_RANGE" => "Hero SP is outside this release's limits.",

@@ -4,7 +4,7 @@ Cập nhật ngày 11/12/2026. BE Azure và DB Supabase thật đã nâng lên A
 
 ## Backend đã triển khai
 
-- Đội hình 6–20 quân: giới hạn từng class, tọa độ triển khai, Tốt chắn Tướng, SP từng quân, quyền sở hữu và điều kiện skill. Chặn trùng Hero/nhân vật lịch sử ngoài ngoại lệ Tốt.
+- Đội hình mặc định 10–20 quân, có ít nhất 2 quân thuộc nhóm Xe, Pháo, Mã, Tượng. Kiểm tra giới hạn từng class, tọa độ triển khai, Tốt chắn Tướng, SP từng quân, quyền sở hữu và điều kiện skill. Chặn trùng Hero/nhân vật lịch sử ngoài ngoại lệ Tốt.
 - Lưu đội nháp thiếu quân/skill/vị trí; nháp không được vào trận. Copy đội cũ giữ nguyên bản gốc, chuyển Hero/skill và đặt Tướng/Sĩ để người chơi hoàn thiện.
 - Migration 29 thêm game_release, is_draft, tọa độ nullable và đổi lineup_entry.slot_no thành entry_no, bỏ ràng buộc 16 slot cố định. API giữ tên slotNo; Army v2 dùng nó làm thứ tự entry, không suy class từ slot.
 - API quản lý nháp, cấu hình, miền nghiệp vụ, trần SP, nhập catalog, đọc balance, changelog và publish. Metadata biên kỹ thuật dùng chung cho BE/Admin qua /admin/game-releases/parameter-limits.
@@ -31,7 +31,7 @@ Cập nhật ngày 11/12/2026. BE Azure và DB Supabase thật đã nâng lên A
 | Rules | 468/468 đạt, 0 skip |
 | Admin production build | Đạt |
 | Admin tests | 13/13 đạt |
-| HTTP Army v2 | Ranked 6 đấu 7, Bot mirror, Custom, rematch, privacy, revision, đổi release khi đang selecting, settlement |
+| HTTP Army v2 | Ranked 10 đấu 11, Bot mirror, Custom, rematch, privacy, revision, đổi release khi đang selecting, settlement |
 | UI với BE/DB cục bộ | Tạo/sửa/publish, miền sai, nhiều SP chưa lưu, trần SP form Hero, desktop/mobile |
 | Benchmark đồng hồ thật | 7 thế: tối thiểu, bất đối xứng, 40 quân, trao đổi, chiếu, kỹ năng, sát action limit |
 | Git diff --check | Không có lỗi whitespace; Git có cảnh báo chuyển LF/CRLF |

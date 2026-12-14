@@ -63,7 +63,7 @@ public sealed class AdminGiftCodeService(AppDbContext db, AdminAuditWriter audit
         var ids = codes.Select(c => c.Id).ToArray();
         var links = await db.GiftCodeRewardHeroes.AsNoTracking().Where(x => ids.Contains(x.GiftCodeId)).ToListAsync(ct);
         var heroIds = links.Select(x => x.HeroId).Concat(codes.Where(c => c.RewardHeroId.HasValue).Select(c => c.RewardHeroId!.Value)).Distinct().ToArray();
-        var heroes = await db.Heroes.AsNoTracking().Where(h => heroIds.Contains(h.Id))
+        var heroes = await (await ReleaseBalance.AvailableAsync(db, ct)).Where(h => heroIds.Contains(h.Id))
             .Select(h => new GiftCodeHeroDto(h.Id, h.Name, h.Code)).ToDictionaryAsync(h => h.HeroId, ct);
         return codes.ToDictionary(c => c.Id, c => new GiftCodeRewardsDto(c.RewardKind == "coin" ? c.RewardQuantity : c.RewardCoins,
             links.Where(x => x.GiftCodeId == c.Id).Select(x => x.HeroId).Concat(c.RewardHeroId.HasValue ? [c.RewardHeroId.Value] : [])
@@ -119,7 +119,7 @@ public sealed class AdminGiftCodeService(AppDbContext db, AdminAuditWriter audit
                 throw new ApiException(400, "INVALID_REWARD_BUNDLE", "A bundle requires positive coins and/or 1 to 50 distinct heroes, and quantity=1.");
             if (request.RewardHeroId is not null || request.RewardCosmeticId is not null)
                 throw new ApiException(400, "INVALID_REWARD_TARGET", "Use rewardHeroIds for a bundle.");
-            if (await db.Heroes.CountAsync(h => rewardHeroIds.Contains(h.Id) && h.IsEnabled && !h.IsTestFixture && !h.Code.StartsWith("dev-"), ct) != rewardHeroIds.Length)
+            if (await (await ReleaseBalance.AvailableAsync(db, ct)).CountAsync(h => rewardHeroIds.Contains(h.Id) && h.IsEnabled && !h.IsTestFixture && !h.Code.StartsWith("dev-"), ct) != rewardHeroIds.Length)
                 throw new ApiException(422, "HERO_NOT_FOUND", "One or more reward heroes are unavailable.");
         }
         else if (request.CoinAmount != 0 || rewardHeroIds.Length > 0)
@@ -140,7 +140,7 @@ public sealed class AdminGiftCodeService(AppDbContext db, AdminAuditWriter audit
         {
             if (request.RewardQuantity != 1) throw new ApiException(400, "INVALID_REWARD_QUANTITY", "A hero reward grants exactly one hero.");
             if (request.RewardHeroId is null) throw new ApiException(400, "REWARD_HERO_REQUIRED", "rewardHeroId is required for hero rewards.");
-            if (!await db.Heroes.AsNoTracking().AnyAsync(x => x.Id == request.RewardHeroId && x.IsEnabled && !x.IsTestFixture && !x.Code.StartsWith("dev-"), ct))
+            if (!await (await ReleaseBalance.AvailableAsync(db, ct)).AnyAsync(x => x.Id == request.RewardHeroId && x.IsEnabled && !x.IsTestFixture && !x.Code.StartsWith("dev-"), ct))
                 throw new ApiException(422, "HERO_NOT_FOUND", "The reward hero is unavailable.");
             if (request.RewardCosmeticId is not null) throw new ApiException(400, "INVALID_REWARD_TARGET", "Hero rewards cannot reference a cosmetic.");
         }
@@ -272,7 +272,7 @@ public sealed class AdminGiftCodeService(AppDbContext db, AdminAuditWriter audit
         var coins = row.RewardKind == "coin" ? row.RewardQuantity : row.RewardKind == "bundle" ? row.RewardCoins : 0;
         var heroIds = row.RewardKind == "hero" ? new[] { row.RewardHeroId!.Value } : row.RewardKind == "bundle"
             ? await db.GiftCodeRewardHeroes.Where(x => x.GiftCodeId == row.Id).Select(x => x.HeroId).OrderBy(x => x).ToArrayAsync(ct) : [];
-        var heroes = await db.Heroes.AsNoTracking().Where(x => heroIds.Contains(x.Id) && x.IsEnabled && !x.IsTestFixture && !x.Code.StartsWith("dev-"))
+        var heroes = await (await ReleaseBalance.AvailableAsync(db, ct)).Where(x => heroIds.Contains(x.Id) && x.IsEnabled && !x.IsTestFixture && !x.Code.StartsWith("dev-"))
             .Select(x => new GiftCodeHeroDto(x.Id, x.Name, x.Code)).ToDictionaryAsync(x => x.HeroId, ct);
         if (heroes.Count != heroIds.Length || (row.RewardKind == "bundle" && coins == 0 && heroIds.Length == 0))
             throw new ApiException(409, "GIFT_REWARD_UNAVAILABLE", "The gift rewards are unavailable.");

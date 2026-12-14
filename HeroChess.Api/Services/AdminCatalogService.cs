@@ -83,7 +83,8 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
             throw new ApiException(422, "CLASS_NOT_FOUND", "The chess class does not exist.");
         if (await db.Heroes.AsNoTracking().AnyAsync(x => x.Code == code, ct))
             throw new ApiException(409, "HERO_CODE_EXISTS", "A hero with this code already exists.");
-        var setupPoints = AdminValidation.RequireSetupPoints(classCode, request.SetupPoints, await HeroSpMaximumAsync(ct));
+        var maximum = await HeroSpMaximumAsync(ct);
+        if (request.SetupPoints is int manual) AdminValidation.RequireSetupPoints(classCode, manual, maximum);
         if (classCode != "SOLDIER" && request.CharacterId is null)
             throw new ApiException(400, "CHARACTER_REQUIRED", "Choose the historical character for this hero variant.");
         if (request.CharacterId.HasValue && !await db.HistoricalCharacters.AnyAsync(c => c.Id == request.CharacterId, ct))
@@ -91,18 +92,19 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
         var hero = new Hero
         {
             Id = Guid.NewGuid(), Code = code, Name = name, ClassCode = classCode,
-            SetupPoints = setupPoints,
             CoinPrice = price, IsEnabled = request.IsEnabled ?? false, IsInShop = request.IsInShop ?? false,
             IsStarter = request.IsStarter ?? false, IsTestFixture = false,
             AssetKey = EmptyToNull(request.AssetKey), Description = EmptyToNull(request.Description), TraitId = request.TraitId, CharacterId = request.CharacterId
         };
-        if (hero.TraitId is not null && !await db.HeroTraits.AsNoTracking().AnyAsync(x => x.Id == hero.TraitId, ct))
-            throw new ApiException(422, "TRAIT_NOT_FOUND", "The trait does not exist.");
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var trait = await CheckTraitAsync(hero, ct);
+        hero.SetupPoints = HeroBalance.Price(classCode, trait, maximum, request.SetupPoints);
         RequireModel(hero);
         db.Heroes.Add(hero);
         audit.Write(actorId, "hero.create", "hero", hero.Id.ToString("D"), null,
-            new { hero.Code, hero.Name, hero.CoinPrice, hero.CharacterId, hero.SetupPoints, hero.IsEnabled, hero.IsStarter, hero.IsInShop, hero.AssetKey }, reason);
-        await db.SaveChangesAsync(ct);
+            new { manualSp = request.SetupPoints.HasValue, hero.Code, hero.Name, hero.CoinPrice, hero.CharacterId, hero.SetupPoints, hero.IsEnabled, hero.IsStarter, hero.IsInShop, hero.AssetKey, hero.TraitId }, reason);
+        await SaveContentAsync(ct);
+        await transaction.CommitAsync(ct);
         return (await BuildHeroesAsync([hero], ct))[0];
     }
 
@@ -129,14 +131,17 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
                 throw new ApiException(422, "CHARACTER_NOT_FOUND", "The historical character does not exist.");
             hero.CharacterId = request.CharacterId;
         }
-        if (request.TraitId.HasValue)
+        if (request.ClearTrait && request.TraitId.HasValue)
+            throw new ApiException(422, "TRAIT_CONFLICT", "Choose a trait or remove the current one.");
+        if ((request.ClearTrait || request.TraitId.HasValue) && request.TraitId != hero.TraitId)
         {
-            if (!await db.HeroTraits.AsNoTracking().AnyAsync(x => x.Id == request.TraitId, ct))
-                throw new ApiException(422, "TRAIT_NOT_FOUND", "The trait does not exist.");
             hero.TraitId = request.TraitId;
+            var trait = await CheckTraitAsync(hero, ct);
+            if (!request.SetupPoints.HasValue)
+                hero.SetupPoints = HeroBalance.Price(hero.ClassCode, trait, await HeroSpMaximumAsync(ct));
         }
         RequireModel(hero);
-        var after = new { hero.Name, hero.SetupPoints, hero.IsEnabled, hero.AssetKey, hero.Description, hero.TraitId, hero.IsStarter, hero.IsInShop, hero.CharacterId };
+        var after = new { manualSp = request.SetupPoints.HasValue, hero.Name, hero.SetupPoints, hero.IsEnabled, hero.AssetKey, hero.Description, hero.TraitId, hero.IsStarter, hero.IsInShop, hero.CharacterId };
         audit.Write(actorId, "hero.update", "hero", heroId.ToString("D"), before, after, reason);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);

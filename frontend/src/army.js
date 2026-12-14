@@ -83,7 +83,14 @@ export function nextEntry(catalog, entries, heroId) {
         return { slotNo, heroId, cosmeticId: null, startX: x, startY: y };
   return { slotNo, heroId, cosmeticId: null, startX: null, startY: null };
 }
+const support = ["ROOK", "CANNON", "HORSE", "ELEPHANT"];
+export function armyLimits(catalog) {
+  const { minArmyPieces = 10, maxArmyPieces = 20, minMajorAndSupportPieces = 2 } = catalog.ruleset.config ?? {};
+  return { minArmyPieces, maxArmyPieces, minMajorAndSupportPieces };
+}
+
 export function armyPreset(catalog, full) {
+  const { minArmyPieces, minMajorAndSupportPieces } = armyLimits(catalog);
   if (full === undefined && deploymentVersion(catalog) === 3) {
     const standard = armyPreset(catalog, true);
     if (standard.entries.length === 16 &&
@@ -131,6 +138,20 @@ export function armyPreset(catalog, full) {
     }
     entries.push(entry);
   }
+  if (!full) {
+    // Ưu tiên quân rẻ thuộc nhóm bắt buộc, sau đó bù đủ số lượng bằng các quân còn hợp lệ.
+    const counts = {};
+    while (entries.length < Math.max(minArmyPieces, 6 + minMajorAndSupportPieces)) {
+      const need = support.reduce((n, k) => n + (counts[k] || 0), 0) < minMajorAndSupportPieces;
+      const hero = availableHeroes(catalog, entries)
+        .filter(h => (support.includes(h.classCode) || (!need && h.classCode === "SOLDIER")) &&
+          (counts[h.classCode] || 0) + (h.classCode === "SOLDIER" ? 3 : 0) < classLimits(catalog, h.classCode)[1])
+        .sort((a, b) => a.setupPoints - b.setupPoints)[0];
+      if (!hero) break;
+      counts[hero.classCode] = (counts[hero.classCode] || 0) + 1;
+      entries.push(nextEntry(catalog, entries, hero.id));
+    }
+  }
   const skills = catalog.teamSkills
     .filter((s) => !s.factionId)
     .slice(0, 3)
@@ -162,9 +183,12 @@ export function armyIssues(catalog, entries, skills, isDraft = false) {
   );
   const sp = chosen.reduce((n, h) => n + (h?.setupPoints || 0), 0);
   if (sp > catalog.ruleset.setupBudget) errors.push("Tổng SP vượt ngân sách.");
-  if (entries.length > 20) errors.push("Đội hình có tối đa 20 quân.");
-  if (!isDraft && entries.length < 6)
-    errors.push("Cần ít nhất 6 quân để ra trận. Bạn có thể lưu nháp trước.");
+  const { minArmyPieces, maxArmyPieces, minMajorAndSupportPieces } = armyLimits(catalog);
+  if (entries.length > maxArmyPieces) errors.push(`Đội hình có tối đa ${maxArmyPieces} quân.`);
+  if (!isDraft && entries.length < minArmyPieces)
+    errors.push(`Cần ít nhất ${minArmyPieces} quân để ra trận. Bạn có thể lưu nháp trước.`);
+  if (!isDraft && chosen.filter(h => support.includes(h?.classCode)).length < minMajorAndSupportPieces)
+    errors.push(`Cần ít nhất ${minMajorAndSupportPieces} quân thuộc nhóm Xe, Pháo, Mã, Tượng cộng lại.`);
   for (const code of Object.keys(classNames)) {
     const [min, max] = classLimits(catalog, code);
     const n = chosen.filter((h) => h?.classCode === code).length;

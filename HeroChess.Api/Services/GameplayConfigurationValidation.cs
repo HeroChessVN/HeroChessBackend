@@ -13,6 +13,8 @@ public static class GameplayConfigurationValidation
             return new Dictionary<string, string> { [value is null ? "configuration" : "parameterPolicy"] = "REQUIRED" };
         var values = new Dictionary<string, int>(StringComparer.Ordinal)
         {
+            ["minArmyPieces"] = value.MinArmyPieces, ["maxArmyPieces"] = value.MaxArmyPieces,
+            ["minMajorAndSupportPieces"] = value.MinMajorAndSupportPieces,
             ["setupBudget"] = value.SetupBudget, ["heroSpMaximum"] = value.HeroSpMaximum,
             ["turnSeconds"] = value.TurnSeconds, ["actionLimit"] = value.ActionLimit,
             ["queueSeconds"] = value.QueueSeconds, ["selectionSeconds"] = value.SelectionSeconds,
