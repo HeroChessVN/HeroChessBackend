@@ -16,7 +16,7 @@ Nhà Đông Hán sai Mã Viện đem quân sang đàn áp. Trưng Trắc tiếp 
 Khi quân của Mã Viện tiến đến Lãng Bạc, Trưng Nhị cùng Trưng Vương đem quân từ Mê Linh ra giao chiến. Cuộc kháng cự kéo dài đến năm 43. Hậu thế thờ Trưng Nhị cùng chị trong các đền thờ Hai Bà Trưng.$bio$),
 
     -- https://baotanglichsu.vn/VI/Articles/3098/16192/ly-thuong-kiet-nguoi-chi-huy-kiet-xuat-cua-cuoc-khang-chien-chong-quan-tong-lan-thu-hai.html
-    ('ly-thuong-kiet-xe', $bio$Lý Thường Kiệt là danh tướng triều Lý, từng nắm giữ những trọng trách về quân sự và chính trị của Đại Việt thế kỷ XI. Ông tham gia chiến dịch đánh Chiêm Thành năm 1069 và là người chỉ huy chủ chốt trong cuộc kháng chiến chống quân Tống lần thứ hai.
+    ('ly-thuong-kiet', $bio$Lý Thường Kiệt là danh tướng triều Lý, từng nắm giữ những trọng trách về quân sự và chính trị của Đại Việt thế kỷ XI. Ông tham gia chiến dịch đánh Chiêm Thành năm 1069 và là người chỉ huy chủ chốt trong cuộc kháng chiến chống quân Tống lần thứ hai.
 
 Năm 1075, ông chỉ huy quân Đại Việt tiến công các căn cứ của nhà Tống ở Ung, Khâm và Liêm. Khi quân Tống tiến vào Đại Việt, ông tổ chức phòng tuyến trên sông Như Nguyệt. Cuộc kháng chiến kết thúc thắng lợi năm 1077.$bio$),
 
@@ -35,7 +35,7 @@ Sau khi nhường ngôi cho Trần Nhân Tông, ông làm Thái thượng hoàng
 
     -- https://scov.gov.vn/dat-nuoc-con-nguoi/tom-tat-bien-nien-su-vn/xiv.-nha-tran-175-nam-1225-1400-quoc-hieu-dai-viet-kinh-do-thang-long-phan-1-.html
     -- https://baotanglichsu.vn/VI/Articles/3096/71341/tran-thuy-chien-bach-djang-nhung-manh-ghep.html
-    ('tran-hung-dao-tuong', $bio$Trần Hưng Đạo, tên thật Trần Quốc Tuấn, là một trong những tướng lĩnh quan trọng của nhà Trần trong các cuộc kháng chiến chống quân Mông – Nguyên thế kỷ XIII. Ông là con của An Sinh Vương Trần Liễu và thuộc hoàng tộc nhà Trần. Đặc biệt trong hai cuộc kháng chiến năm 1285 và 1287–1288, ông giữ vai trò Quốc công Tiết chế, thống lĩnh các lực lượng quân sự của Đại Việt. Chiến thắng Bạch Đằng năm 1288 là một trong những dấu ấn lớn trong sự nghiệp cầm quân của ông.$bio$),
+    ('tran-hung-dao', $bio$Trần Hưng Đạo, tên thật Trần Quốc Tuấn, là một trong những tướng lĩnh quan trọng của nhà Trần trong các cuộc kháng chiến chống quân Mông – Nguyên thế kỷ XIII. Ông là con của An Sinh Vương Trần Liễu và thuộc hoàng tộc nhà Trần. Đặc biệt trong hai cuộc kháng chiến năm 1285 và 1287–1288, ông giữ vai trò Quốc công Tiết chế, thống lĩnh các lực lượng quân sự của Đại Việt. Chiến thắng Bạch Đằng năm 1288 là một trong những dấu ấn lớn trong sự nghiệp cầm quân của ông.$bio$),
 
     -- https://baotanglichsu.vn/VI/Articles/3098/18629/chieu-van-vuong-tran-nhat-duat.html
     ('tran-nhat-duat', $bio$Trần Nhật Duật là con thứ sáu của vua Trần Thái Tông và Hoàng hậu Thuận Thiên, đồng thời là em của vua Trần Thánh Tông và Trần Quang Khải. Ông nổi tiếng là người có học vấn rộng, am hiểu chính trị, quân sự, ngôn ngữ và phong tục của nhiều dân tộc. Bảo tàng Lịch sử Quốc gia ghi nhận ông biết tiếng Hoa, tiếng Chiêm Thành và tiếng của người Sách Mã Tích.
@@ -158,13 +158,13 @@ Một trong những chiến công quân sự nổi bật của Nguyễn Huệ l�
 
     -- https://baotanglichsu.vn/VI/Articles/3096/12481/nguyen-nhac-voi-vuong-trieu-tay-son-mot-trieu-djai-toa-sang.html
     -- https://scov.gov.vn/dat-nuoc-con-nguoi/tom-tat-bien-nien-su-vn/xxi.-nha-tay-son-24-nam-1778-1802-kinh-do-phu-xuan-hue-.html
-    ('nguyen-nhac-si', $bio$Nguyễn Nhạc là anh cả trong ba anh em Tây Sơn và được xem là người khởi xướng phong trào. Trước cuộc khởi nghĩa, ông từng làm nghề buôn bán trầu, nhờ đó có điều kiện đi lại giữa vùng đồng bằng và Tây Sơn Thượng đạo, xây dựng quan hệ và tập hợp lực lượng. Khoảng năm 1771, phong trào Tây Sơn bắt đầu phát triển dưới sự lãnh đạo của Nguyễn Nhạc cùng Nguyễn Huệ và Nguyễn Lữ.
+    ('nguyen-nhac', $bio$Nguyễn Nhạc là anh cả trong ba anh em Tây Sơn và được xem là người khởi xướng phong trào. Trước cuộc khởi nghĩa, ông từng làm nghề buôn bán trầu, nhờ đó có điều kiện đi lại giữa vùng đồng bằng và Tây Sơn Thượng đạo, xây dựng quan hệ và tập hợp lực lượng. Khoảng năm 1771, phong trào Tây Sơn bắt đầu phát triển dưới sự lãnh đạo của Nguyễn Nhạc cùng Nguyễn Huệ và Nguyễn Lữ.
 
 Năm 1773, lực lượng Tây Sơn từ căn cứ vùng thượng đạo tiến xuống đồng bằng và chiếm được phần lớn khu vực Quy Nhơn. Đến năm 1778, Nguyễn Nhạc lên ngôi Hoàng đế, lấy niên hiệu Thái Đức, đặt trung tâm chính quyền tại Thành Hoàng Đế. Di tích này từng là đại bản doanh của quân Tây Sơn và sau đó trở thành kinh đô của chính quyền Nguyễn Nhạc.$bio$),
 
     -- https://scov.gov.vn/dat-nuoc-con-nguoi/tom-tat-bien-nien-su-vn/xxi.-nha-tay-son-24-nam-1778-1802-kinh-do-phu-xuan-hue-.html
     -- https://baotanglichsu.vn/VI/Articles/3096/12503/nguyen-anh-voi-vung-djat-gia-djinh.html
-    ('nguyen-lu-si', $bio$Nguyễn Lữ là một trong ba anh em Tây Sơn cùng Nguyễn Nhạc và Nguyễn Huệ lãnh đạo phong trào khởi nghĩa bùng nổ năm 1771. Bảo tàng Lịch sử Quốc gia ghi nhận ông là một thành viên quan trọng của phong trào từ giai đoạn đầu và được giao nhiều trọng trách quân sự.
+    ('nguyen-lu', $bio$Nguyễn Lữ là một trong ba anh em Tây Sơn cùng Nguyễn Nhạc và Nguyễn Huệ lãnh đạo phong trào khởi nghĩa bùng nổ năm 1771. Bảo tàng Lịch sử Quốc gia ghi nhận ông là một thành viên quan trọng của phong trào từ giai đoạn đầu và được giao nhiều trọng trách quân sự.
 
 Năm 1776, Nguyễn Lữ được phong Thiếu phó và tham gia điều hành vùng đất do Tây Sơn kiểm soát. Năm 1777, ông cùng Nguyễn Huệ tiếp tục tiến quân vào khu vực Nam Bộ chống lực lượng của chúa Nguyễn. Khi anh em Tây Sơn phân chia địa bàn cai quản năm 1787, Nguyễn Lữ được phong Đông Định vương, phụ trách vùng Gia Định.$bio$),
 

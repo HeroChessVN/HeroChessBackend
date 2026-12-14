@@ -27,8 +27,7 @@ INSERT INTO lineup_slot(slot_no,class_code,start_x,start_y) VALUES
  (15,'SOLDIER',6,3),(16,'SOLDIER',8,3)
 ON CONFLICT (slot_no) DO NOTHING;
 
--- B. historical_character: 44 roster heroes (45 minus duplicate Nguyen Trai).
---    Nguyen Nhac / Nguyen Lu appear in both Si and Tuong sections; distinct chars per variant.
+-- B. Hero variants share one historical character across piece classes.
 CREATE TEMP TABLE seed_characters ON COMMIT DROP AS SELECT * FROM (VALUES
  -- Si variants
  ('50000000-0000-4000-8000-000000000001','nguyen-trai-1','Nguyen Trai'),
@@ -38,17 +37,14 @@ CREATE TEMP TABLE seed_characters ON COMMIT DROP AS SELECT * FROM (VALUES
  ('50000000-0000-4000-8000-000000000005','tran-thu-do','Tran Thu Do'),
  ('50000000-0000-4000-8000-000000000006','tran-nhat-duat','Tran Nhat Duat'),
  ('50000000-0000-4000-8000-000000000007','le-lai','Le Lai'),
- ('50000000-0000-4000-8000-000000000009','nguyen-nhac-si','Nguyen Nhac'),
- ('50000000-0000-4000-8000-000000000010','nguyen-lu-si','Nguyen Lu'),
+ ('50000000-0000-4000-8000-000000000009','nguyen-nhac','Nguyen Nhac'),
+ ('50000000-0000-4000-8000-000000000010','nguyen-lu','Nguyen Lu'),
  -- Tuong/Vua variants
- ('50000000-0000-4000-8000-000000000011','tran-hung-dao-tuong','Tran Hung Dao'),
+ ('50000000-0000-4000-8000-000000000011','tran-hung-dao','Tran Hung Dao'),
  ('50000000-0000-4000-8000-000000000012','le-loi','Le Loi'),
  ('50000000-0000-4000-8000-000000000013','quang-trung','Quang Trung'),
- ('50000000-0000-4000-8000-000000000014','nguyen-nhac-tuong','Nguyen Nhac'),
- ('50000000-0000-4000-8000-000000000015','nguyen-lu-tuong','Nguyen Lu'),
  ('50000000-0000-4000-8000-000000000016','tran-thanh-tong','Tran Thanh Tong'),
  -- Tuong variants
- ('50000000-0000-4000-8000-000000000017','tran-hung-dao-tuong2','Tran Hung Dao'),
  ('50000000-0000-4000-8000-000000000018','da-tuong','Da Tuong'),
  ('50000000-0000-4000-8000-000000000019','tran-binh-trong','Tran Binh Trong'),
  ('50000000-0000-4000-8000-000000000020','le-khoi','Le Khoi'),
@@ -60,7 +56,7 @@ CREATE TEMP TABLE seed_characters ON COMMIT DROP AS SELECT * FROM (VALUES
  -- Xe variants
  ('50000000-0000-4000-8000-000000000026','pham-ngu-lao','Pham Ngu Lao'),
  ('50000000-0000-4000-8000-000000000027','tran-khanh-du','Tran Khanh Du'),
- ('50000000-0000-4000-8000-000000000028','ly-thuong-kiet-xe','Ly Thuong Kiet'),
+ ('50000000-0000-4000-8000-000000000028','ly-thuong-kiet','Ly Thuong Kiet'),
  ('50000000-0000-4000-8000-000000000029','dinh-liet','Dinh Liet'),
  ('50000000-0000-4000-8000-000000000030','tran-nguyen-han','Tran Nguyen Han'),
  ('50000000-0000-4000-8000-000000000031','vo-van-dung','Vo Van Dung'),
@@ -68,7 +64,6 @@ CREATE TEMP TABLE seed_characters ON COMMIT DROP AS SELECT * FROM (VALUES
  -- Phao variants
  ('50000000-0000-4000-8000-000000000033','tran-khat-chan','Tran Khat Chan'),
  ('50000000-0000-4000-8000-000000000034','yet-kieu','Yet Kieu'),
- ('50000000-0000-4000-8000-000000000035','ly-thuong-kiet-phao','Ly Thuong Kiet'),
  ('50000000-0000-4000-8000-000000000036','dinh-le','Dinh Le'),
  ('50000000-0000-4000-8000-000000000037','nguyen-xi','Nguyen Xi'),
  ('50000000-0000-4000-8000-000000000038','nguyen-van-tuyet','Nguyen Van Tuyet'),
@@ -80,6 +75,14 @@ CREATE TEMP TABLE seed_characters ON COMMIT DROP AS SELECT * FROM (VALUES
  ('50000000-0000-4000-8000-000000000043','le-sat','Le Sat'),
  ('50000000-0000-4000-8000-000000000044','ly-van-bu','Ly Van Bu'),
  ('50000000-0000-4000-8000-000000000045','vo-dinh-tu','Vo Dinh Tu')) AS chars(seed_id,code,name);
+-- Preserve existing IDs and biographies when upgrading the four legacy character codes.
+UPDATE historical_character c SET code = s.code
+FROM seed_characters s
+WHERE c.id = s.seed_id::uuid
+  AND (c.code, s.code) IN (('nguyen-nhac-si','nguyen-nhac'), ('nguyen-lu-si','nguyen-lu'),
+                           ('tran-hung-dao-tuong','tran-hung-dao'), ('ly-thuong-kiet-xe','ly-thuong-kiet'))
+  AND NOT EXISTS (SELECT 1 FROM historical_character other WHERE other.code = s.code);
+
 INSERT INTO historical_character(id,code,name)
 SELECT CASE WHEN EXISTS (SELECT 1 FROM historical_character existing WHERE existing.id = chars.seed_id::uuid AND existing.code <> chars.code)
             THEN gen_random_uuid() ELSE chars.seed_id::uuid END, chars.code, chars.name

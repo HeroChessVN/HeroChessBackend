@@ -12,6 +12,22 @@ namespace HeroChess.IntegrationTests;
 public sealed partial class AdminModuleTests
 {
     [Fact]
+    public async Task Workshop_shares_one_character_and_biography_across_piece_classes()
+    {
+        using var admin = await AdminClient();
+        var workshop = await admin.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/v1/admin/hero-workshop", Json);
+        var characters = workshop.GetProperty("characters").EnumerateArray().ToArray();
+        var heroes = workshop.GetProperty("heroes").EnumerateArray().ToArray();
+        foreach (var code in new[] { "ly-thuong-kiet", "nguyen-nhac", "nguyen-lu", "tran-hung-dao" })
+        {
+            var character = Assert.Single(characters, c => c.GetProperty("code").GetString()!.StartsWith(code, StringComparison.Ordinal));
+            Assert.Equal(code, character.GetProperty("code").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(character.GetProperty("description").GetString()));
+            Assert.Equal(2, heroes.Count(h => h.GetProperty("characterId").GetString() == character.GetProperty("id").GetString()));
+        }
+    }
+
+    [Fact]
     public async Task Workshop_validates_traits_and_keeps_unmodelled_heroes_in_admin()
     {
         using var admin = await AdminClient();
