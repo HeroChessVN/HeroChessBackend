@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 
 namespace HeroChess.Api.Services;
 
-// RewardPolicy: Công thức thưởng coin; prototype chỉ thưởng ranked completed.
+// RewardPolicy: Tính Xu cho bên thắng hoặc hòa trong Ranked đã hoàn tất. SettlementService kiểm tra trận đã bắt đầu và chốt một lần.
 public sealed class RewardPolicy(IOptions<MatchRuntimeOptions> options)
 {
     public string Version => "dev-reward-v1";

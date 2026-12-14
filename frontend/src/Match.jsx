@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, canPlaceStructure, skillTarget } from './api.js';
 import { actionLabel, skillNotice } from './history.js';
-import { botDifficultyLabels, modeLabel, playerAvatar, playerName, sideLabel } from './records.js';
+import { botDifficultyLabels, endReasonLabel, modeLabel, playerAvatar, playerName, sideLabel } from './records.js';
 import MatchSelection from './MatchSelection.jsx';
 import { createMatchRefresh, mergeMatchSnapshot, syncDelay } from './matchSync.js';
 
@@ -450,7 +450,7 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog: l
       <section className="card"><h2>Điều khiển trận</h2><div className="actions"><button className="danger" disabled={status !== 'active' || !!pending || busy} onClick={() => window.confirm('Đầu hàng trận này?') && command({ type: 'resign' })}>Đầu hàng</button>
         {snapshot?.mode === 'bot' && status === 'active' && <button className="secondary" disabled={!!snapshot.state?.forecastReview || !snapshot.version || snapshot.version === blockedUndoVersion || !!pending || busy} onClick={() => command({ type: 'undo' })}>Hoàn tác</button>}</div>
         {pending && <div className="pending"><small>Lệnh #{pending.commandId} chưa xác nhận.</small><button disabled={busy} onClick={() => submit(pending)}>Thử lại cùng mã lệnh</button></div>}
-        {snapshot?.state?.result && <p>Kết quả: <strong>{snapshot.state.result}</strong> · {snapshot.state.endReason}</p>}
+        {snapshot?.state?.result && <p>Kết quả: <strong>{snapshot.state.result}</strong> · {endReasonLabel(snapshot.state.endReason)}</p>}
         {replay && <div className="replay-controls"><button className="secondary" disabled={replayIndex === 0} onClick={() => { setReplayPlaying(false); setReplayIndex(replayIndex - 1); }}>←</button>
           <button className="secondary" onClick={() => { if (replayIndex >= replay.length - 1) setReplayIndex(0); setReplayPlaying(!replayPlaying); }} aria-label={replayPlaying ? 'Tạm dừng' : 'Phát'}>
             {replayPlaying ? '⏸' : '▶'}</button>

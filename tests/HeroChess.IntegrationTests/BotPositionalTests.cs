@@ -216,7 +216,7 @@ public sealed class BotPositionalTests(ITestOutputHelper output)
         return state;
     }
 
-    private static (BotEngine, Dictionary<Side, FrozenLineup>) WithSkills(GameState state, TimeProvider? clock = null)
+    internal static (BotEngine, Dictionary<Side, FrozenLineup>) WithSkills(GameState state, TimeProvider? clock = null)
     {
         var lineups = BotDifficultyTests.Lineups();
         foreach (var side in new[] { Side.Red, Side.Black })

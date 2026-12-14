@@ -3,6 +3,7 @@ import { api } from "./api.js";
 import LegacyLineupEditor from "./LegacyLineup.jsx";
 import {
   armyIssues,
+  reservedCenter,
   armyPayload,
   armyPreset,
   availableHeroes,
@@ -10,6 +11,8 @@ import {
   classNames,
   deployable,
   deploymentVersion,
+  editorMode,
+  replaceHero,
   soldierY,
   nextEntry,
 } from "./army.js";
@@ -17,7 +20,8 @@ import {
 export default function LineupEditor(props) {
   // Không thay catalog dưới editor đang có nội dung chưa lưu khi Admin publish.
   const [book, setBook] = useState(props.catalog);
-  const outdated = book.ruleset.id !== props.catalog.ruleset.id ||
+  const mode = editorMode(book);
+  const outdated = mode !== editorMode(props.catalog) || book.ruleset.id !== props.catalog.ruleset.id ||
     deploymentVersion(book) !== deploymentVersion(props.catalog);
   return (
     <>
@@ -39,10 +43,12 @@ export default function LineupEditor(props) {
         </div>
       )}
       <fieldset disabled={outdated} className="editor-lock">
-        {[2, 3].includes(deploymentVersion(book)) ? (
+        {mode === "army" ? (
           <ArmyEditor key={book.ruleset.id + ":" + deploymentVersion(book)} {...props} catalog={book} />
-        ) : (
+        ) : mode === "legacy" ? (
           <LegacyLineupEditor key={book.ruleset.id} {...props} catalog={book} />
+        ) : (
+          <p role="alert">Chưa hỗ trợ phiên bản bố trận này. Hãy tải lại trang hoặc cập nhật ứng dụng.</p>
         )}
       </fieldset>
     </>
@@ -81,7 +87,7 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
   const pool = availableHeroes(catalog, entries).filter(
     (h) =>
       entries.filter((e) => heroOf(e)?.classCode === h.classCode).length <
-      (classLimits[h.classCode]?.[1] ?? 0),
+      classLimits(catalog, h.classCode)[1],
   );
   async function act(work) {
     setBusy(true);
@@ -93,7 +99,9 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
       setErrors(
         Array.isArray(e.details)
           ? e.details.map(
-              (x) => (x.slotNo ? "Quân #" + x.slotNo + ": " : "") + x.message,
+              (x) => x.code === "RULESET_UNAVAILABLE"
+                ? "Luật đã thay đổi. Tải lại trang và sao chép đội cũ sang luật hiện hành."
+                : (x.slotNo ? "Quân #" + x.slotNo + ": " : "") + x.message,
             )
           : [e.message],
       );
@@ -149,7 +157,9 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
   function place(x, y) {
     if (!active || readOnly) return;
     if (!deployable(heroOf(active)?.classCode, x, y, catalog)) {
-      setErrors(["Ô này không thuộc vùng triển khai của quân đang chọn."]);
+      setErrors([reservedCenter(x, y, catalog)
+        ? "Để trống ô giữa cung ngay trước Tướng (cột 5, hàng 2)."
+        : "Ô này không thuộc vùng triển khai của quân đang chọn."]);
       return;
     }
     if (
@@ -173,8 +183,9 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
         <div>
           <h1>Xây dựng đội hình</h1>
           <p>
-            6–20 quân · tối đa {catalog.ruleset.setupBudget} SP. Chọn quân, rồi
-            bấm giao điểm để bố trí.
+            Đã xếp {entries.length}/20 quân · tối đa {catalog.ruleset.setupBudget} SP.
+            Để ra trận cần 6–20 quân, gồm 1 Tướng, 2 Sĩ, 3–7 Tốt và 3 kỹ năng khác nhau.
+            Đội chưa đủ có thể lưu nháp.
           </p>
         </div>
         <div className="budget">
@@ -430,12 +441,7 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
                                 setEntries(
                                   entries.map((row) =>
                                     row.slotNo === e.slotNo
-                                      ? {
-                                          ...row,
-                                          heroId: event.target.value,
-                                          startX: null,
-                                          startY: null,
-                                        }
+                                      ? replaceHero(row, event.target.value)
                                       : row,
                                   ),
                                 );
@@ -511,6 +517,7 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
                       }
                     >
                       <option value="">Chưa chọn</option>
+                      {id && !skill && <option value={id} disabled>Kỹ năng không còn khả dụng</option>}
                       {catalog.teamSkills.map((s) => (
                         <option
                           key={s.id}

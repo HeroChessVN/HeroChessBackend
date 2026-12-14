@@ -40,6 +40,8 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
                 ? await db.MatchParticipants.AsNoTracking().SingleOrDefaultAsync(x => x.MatchId == matchId && x.ParticipantType == "bot", ct)
                 : await db.MatchParticipants.AsNoTracking().SingleOrDefaultAsync(x => x.MatchId == matchId && x.PlayerId == playerId, ct))
                 ?? throw new ApiException(404, "MATCH_NOT_FOUND", "The match was not found.");
+            if (request.CommandId == Guid.Empty || request.ExpectedVersion < 0)
+                throw new ApiException(400, "INVALID_COMMAND", "A non-empty commandId and non-negative expectedVersion are required.");
             ValidateAction(request.Action);
             var type = request.Action.GetProperty("type").GetString()!;
             var previous = await db.MatchActions.AsNoTracking().SingleOrDefaultAsync(x => x.MatchId == matchId && x.CommandId == request.CommandId, ct);
@@ -257,7 +259,7 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
         throw new ApiException(422, "NO_UNDO_AVAILABLE", "There are no player actions to undo.");
     }
 
-    // TimeoutAsync: Chỉ xử lý đúng version/deadline active; tăng lượt và chuỗi timeout, xử thua AFK/đang chiếu hoặc so SP khi đạt giới hạn.
+    // TimeoutAsync: Chỉ xử lý đúng version/deadline active; tăng lượt và chuỗi timeout, xử thua AFK/đang chiếu hoặc áp dụng chính sách giới hạn hành động của trận.
     // Internal worker entry point only: configuration failure is a cancellation, not a player loss.
     public async Task<bool> CancelBotFailureAsync(Guid matchId, int expectedVersion, CancellationToken ct)
     {
@@ -353,7 +355,7 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
                     state.EndReason = inCheck ? "timeout_in_check" : "afk";
                 }
                 if (state.Result is null) FinishTurn(match, state);
-                // A direct loss takes priority over SP comparison on action 150.
+                // Ưu tiên kết quả trực tiếp trước khi xét giới hạn hành động.
                 ApplyActionLimit(match, state);
                 events.Add(new { type = "turn.timeout", side = timedOut.ToString().ToLowerInvariant(), consecutiveTimeouts = streak });
                 // The next turn starts after the timeout action.
@@ -415,7 +417,7 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
             slot.ValueKind != JsonValueKind.Number || !slot.TryGetInt32(out _))) throw Invalid();
     }
 
-    // ApplyActionLimit: Nếu chưa có kết quả trực tiếp và đạt giới hạn, so tổng SP frozen quân còn sống; bằng nhau hòa.
+    // ApplyActionLimit: Dùng chính sách trong snapshot. Army mới hòa khi chạm giới hạn, trận cũ có thể so SP.
     private static void ApplyActionLimit(GameMatch match, GameState state)
     {
         var rules = GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot);

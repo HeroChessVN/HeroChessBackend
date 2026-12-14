@@ -74,9 +74,14 @@ test('result label compares the match result against the viewer side', () => {
 });
 
 test('end reason label maps known reasons and keeps unknown raw values', () => {
+  assert.equal(endReasonLabel('action_limit_draw'), 'Hòa do đạt giới hạn hành động');
+  assert.equal(endReasonLabel('action_limit_sp'), 'Đạt giới hạn hành động, xét SP còn lại');
   assert.equal(endReasonLabel('checkmate'), 'Chiếu hết');
   assert.equal(endReasonLabel('resign'), 'Đầu hàng');
   assert.equal(endReasonLabel('timeout'), 'Hết giờ');
+  assert.equal(endReasonLabel('cancelled'), 'Trận đã hủy');
+  assert.equal(endReasonLabel('stalemate'), 'Không còn hành động hợp lệ');
+  assert.equal(endReasonLabel('no_legal_actions'), endReasonLabel('stalemate'));
   assert.equal(endReasonLabel('unknown_reason'), 'unknown_reason');
   assert.equal(endReasonLabel(null), '—');
 });

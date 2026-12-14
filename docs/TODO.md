@@ -1,0 +1,79 @@
+# HeroChess · Hàng đợi phát triển
+
+Cập nhật 14/12/2026. Chủ trì kỹ thuật là Codex. Thứ tự từ trên xuống. Chỉ đánh dấu xong khi có minh chứng. Thay đổi đang thử nghiệm giữ ở local cho đến khi được duyệt phát hành.
+
+| Thứ tự | Trạng thái | Việc cần làm | Điều kiện hoàn tất |
+|---|---|---|---|
+| 01 | Đã đo tải và bật mặc định trong mã nguồn | Nâng cấp bot server, ưu tiên Hard | Xem checklist bên dưới. Giữ giới hạn 400 ms mềm, 256 node, 3 ply chính. |
+| 02 | Chờ | Lập bảng tính SP cho từng Hero | Tách điểm gốc, tác dụng, điều kiện và hồi chiêu. Đối chiếu catalog, giải thích từng chênh lệch và kiểm tra bằng đấu thử. |
+| 03 | Chờ | Viết Business Rule cho Sĩ | Phân biệt ô xuất phát, nước thường, Lê Lợi đi 8 hướng và Lê Lai đổi chỗ. Có ví dụ sau đổi chỗ và kiểm tra an toàn Tướng. |
+| 04 | Đã đo 500 ván cơ bản | Đo lợi thế đi trước | Ghép đội hợp lệ khác thành phần, đảo màu cùng seed, ghi thắng/hòa/thua, tỷ lệ điểm theo màu và khoảng bất định. |
+| 05 | Chờ | Tách giá trị chiến thuật khỏi SP | Thử thay giá khi giữ nguyên thế cờ, so quyết định bot, đánh giá ăn lại và dự báo Lam Sơn. Bản local còn 20% SP. |
+| 06 | Đã đọc code, chờ demo | Kiểm tra Unity xử lý INVALID_OPENING | Xác minh HTTP 422, thông báo, bỏ xác nhận hai bên, chọn lại và vào trận. Ghi hướng dẫn cho Unity nếu thiếu. |
+| 07 | Chờ | Gợi ý SP trong Admin | Sau khi chốt 02, hiển thị công thức, SP đề xuất, giá áp dụng, lý do chỉnh và lịch sử. Kiểm tra cả API và UI. |
+| 08 | Đã có bản tra cứu | [Chức năng](features.html) | Liệt kê BE, Admin Web, Unity, có bộ lọc và nguồn kiểm tra. |
+| 09 | Đã cập nhật theo đợt rà soát 10–11 | [Validation và ngoại lệ](validation.html) | Tra theo thao tác, dữ liệu sai, mã lỗi, phản hồi, cách phục hồi và nguồn. |
+| 10 | Đã rà BE và Web, chờ demo Unity 4 hàng | Rà soát toàn bộ code và xử lý ngoại lệ | Kiểm BE, Admin, Unity theo luồng, tái hiện lỗi, phân mức, sửa nguyên nhân, thêm test hồi quy. Unity chỉ ghi hướng dẫn sửa theo phạm vi đã thống nhất. |
+| 11 | Đã rà form và API, đã thử các biên quan trọng trên trình duyệt | Kiểm tra mọi tham số Admin có thể sửa | Lập danh sách trường theo màn hình và API, kiểu, min/max, null, định dạng, quan hệ chéo, quyền, trạng thái, đồng thời. Kiểm tra biên, gửi trực tiếp API, thông báo và dữ liệu sau lỗi. |
+
+## 01 · Bot
+
+- [x] Hoàn thành 150 ván trên đồng hồ thật, 25 cặp đảo màu cho mỗi kèo Medium–Easy, Hard mới–Medium và Hard mới–Hard mặc định. Ngưỡng tham khảo cho hai cấp liền nhau là 55% điểm.
+
+- [x] Có bản thử nghiệm Easy, Medium và Hard. [Kết quả 400 ms trước tối ưu](implementation/bot-hard-400ms-evaluation-vi.md).
+- [x] Đo nguyên nhân dừng theo từng lượt trên cùng tập thế cờ bốn hàng.
+- [x] Điều chỉnh tìm kiếm Hard, giữ khả năng giải chiếu, kiểm tra nước hợp lệ và tương thích snapshot.
+- [x] So sánh trước và sau cùng ngân sách, kiểm thử hồi quy. Chỉ thêm bảng chuyển vị nếu đo được lợi ích.
+- [ ] Giảm thời gian trung bình trong ván về mục tiêu 250 ms và đo lại độ sâu trên cùng ngân sách.
+- [x] Đo tải cùng Ranked và bật mặc định ba cấp khi client chọn độ khó. [Kết quả thử local](implementation/bot-upgrade-status-vi.md).
+- [ ] Mở rộng mẫu đối kháng có Hero Trait và Command Skill.
+- [ ] Chốt kết quả, dọn file benchmark sinh tự động khỏi danh sách Git. Tách riêng quyết định push và bật bot trên server.
+
+[Báo cáo 150 + 500 ván](implementation/bot-650-vi.md) · 78/78 kiểm thử đạt. Medium 85% điểm trước Easy, Hard mới 72% trước Medium và 74% trước Hard mặc định. Hard mới mất trung bình 342 ms mỗi lượt trong đợt này, còn vượt mục tiêu.
+
+[Đợt thử trước, 12 ván](implementation/bot-upgrade-status-vi.md) · 76/76 test đạt. Trong 12 ván đảo màu, Hard mới thắng 5, hòa 4, thua 3. Tỷ lệ hoàn tất 3 ply tăng từ 27,42% lên 57,25%, thời gian trung bình tăng từ 209 lên 288 ms. Khi đo đợt này bot mới chưa được bật mặc định.
+
+## 04 · Cân bằng đội hình
+
+- [x] Chuẩn bị năm đội hình 45/50 SP, xác thực luật bốn hàng và kiểm tra xoay bàn khi đảo màu.
+- [x] Đấu Medium với Medium, mỗi nhóm 50 cặp đảo màu. Đỏ luôn đi trước. Không dùng Trait và Command Skill để đo riêng bố trí quân.
+- [x] Tổng hợp điểm theo màu và đội hình, khoảng bất định, lưu minh chứng.
+- [x] Kiểm tra lại 13 thế chiếu hết ngay nước đầu. Khi có Khiên, Thành và Rào, Đen đáp trả hợp lệ ở cả 13 thế.
+- [ ] Kiểm tra lại truyền thống gặp 4 Pháo với kỹ năng và bố trí do người chơi chọn trước khi cân nhắc chỉnh SP.
+
+[Đợt cân bằng 500 ván](implementation/bot-650-vi.md) · Đỏ thắng 244, hòa 80, thua 176, đạt 56,8% điểm. Cao nhất ở nhóm truyền thống gặp 4 Pháo (64,5%). 3 Xe đạt 61,5% trước truyền thống.
+
+## 06 · Unity
+
+HeroChessOnlineDemo.cs có xử lý INVALID_OPENING và tải lại lựa chọn. ArmyDeploymentRules.cs vẫn kiểm tra Tốt tại y = 2, trong khi BE bốn hàng dùng y = 3 tính từ phía người chơi. Cần đối chiếu [hướng dẫn tích hợp](integration/Unity_ArmyV2_Integration_VI.md) và chạy thử hai client sau khi đồng bộ.
+
+## Theo dõi dàn xếp Ranked · Đã triển khai
+
+- BR-ABU-01 tính theo hai tài khoản trong 24 giờ, kể cả đổi màu. Chỉ xét trận Ranked đã bắt đầu và hoàn tất.
+- BR-ABU-02 và BR-ABU-03 đánh dấu trận thứ ba trở đi nếu cùng một người thắng ba trận ngắn hoặc cả hai hòa ba trận ngắn. Mỗi trận có tối đa 6 hành động theo `match_state.counted_actions`. Không cần liên tiếp. Cửa sổ tính lùi từ lúc kết thúc trận đang xét.
+- BR-ABU-04 ưu tiên người đã gặp dưới hai lần trong 24 giờ khi có nhiều ứng viên phù hợp. Trong cùng nhóm ưu tiên, người chờ lâu hơn được ghép trước. Vẫn cho tái đấu nếu chỉ có một đối thủ.
+- BR-ABU-05 lưu dấu tại `match_participant.stats.fairPlay` của bên Đỏ cho cả cặp khi chốt trận. Admin mở **Trận đấu → Chỉ hiện trận Ranked cần kiểm tra → Áp dụng bộ lọc** để xem trận và hai trận đối chiếu. API dùng `GET /api/v1/admin/matches?flaggedOnly=true` với quyền đọc phân tích.
+
+Giữ nguyên Xu và Elo, không tự phạt. Trận cũ có thể làm căn cứ đối chiếu nhưng không được gắn cờ hồi tố. Cần theo dõi tỷ lệ cảnh báo nhầm trước khi cân nhắc chế tài. [Kiểm thử PostgreSQL](../tests/HeroChess.IntegrationTests/RankedFairPlayTests.cs).
+
+## 08–09 · Phạm vi tra cứu
+
+Đã thử tìm kiếm không dấu, lọc nhóm và tra mã lỗi. 158 mục chức năng gồm 117 endpoint. 502 mục validation gồm giải thích, cấu hình, trường nhập và tham chiếu mã lỗi có thể lặp theo nguồn. Chỉ mục tĩnh có thể thiếu lỗi sinh động. Số dòng tham chiếu có thể thay đổi khi cập nhật source.
+
+## 10–11 · Rà soát ngày 14/12/2026
+
+| Phạm vi | Điểm kiểm tra | Minh chứng |
+|---|---|---|
+| Lệnh trận, ghép trận, kết quả | ID lệnh, phiên bản, lượt, hết giờ, khai cuộc, hết hành động, hủy trước khi bắt đầu | ReviewRegressionTests, ArmyV2HttpFlowTests, RankedFairPlayTests |
+| Xu, Elo và bộ sưu tập | Giao dịch lặp, quyền sở hữu, số dư sau cộng, lịch sử trận ngắn theo cặp | ApiFlowTests, AdminModuleTests, RankedFairPlayTests |
+| Tài khoản và người chơi | Quyền rỗng, toàn quyền, tự khóa, tự bỏ quyền quản trị, lý do và số Xu | AdminAccountCrudTests, AdminModuleTests |
+| Cửa hàng và Hero | Trần SP theo phiên bản, giá nguyên trong miền bigint, lô 1–200 Hero khác nhau | AdminModuleTests, format.test.ts, gameReleases.test.ts |
+| Phiên bản, kỹ năng, Gift Code và báo cáo | Miền kỹ thuật, bước, K, thưởng hòa, số lượt dùng, thời gian UTC, lọc theo ngày | AdminModuleTests, gameReleases.test.ts, skillTimings.test.ts, giftCodes.test.ts |
+
+Kiểm thử cục bộ trên PostgreSQL 18 tạm. Bộ hồi quy gồm 476 test luật và 409 test API. Lượt đầy đủ qua 413/413 test API, gồm 4 bài đo bot. Sau khi bổ sung chặn tự khóa tài khoản Admin, chạy lại 476 test luật và 409 test hồi quy API. Bốn bài đo bot được giữ từ lượt đầy đủ. Web thử nghiệm qua 52 test và Admin Web qua 16 test. Cả hai bản build đều thành công.
+
+Đối kháng dùng ngân sách node và đồng hồ mô phỏng. Mỗi cặp 60 ván, đảo màu. Medium đạt 80,8% điểm trước Easy, Hard mới đạt 66,7% trước Medium và 76,7% trước Hard cũ. Trong 500 ván bố trận, Đỏ thắng 227, hòa 101, thua 172, đạt 55,5% điểm. Kịch bản vẫn dùng Xe 7 SP, Mã 4 SP. Cần đo riêng để đánh giá mức 8/3. Bài tải cục bộ với 8 bot đo p95 lệnh Ranked 104,8 ms và thời gian hoàn tất dài nhất của bot 3,30 giây. Các số liệu này chỉ mô tả máy thử.
+
+Playwright trên bản build Admin với API giả xác nhận SP Xe 1.000.000 bị từ chối và 9 SP được phép lưu khi trần là 10. K bằng 20 và thưởng hòa lớn hơn thưởng thắng đều khóa lưu nháp. Sau khi điều chỉnh K thành 32 và thưởng hòa bằng thưởng thắng, nút lưu hoạt động. Ví có 500 Xu từ chối cộng 0 hoặc cộng thêm giá trị tối đa của bigint. Chưa thử thao tác ghi trên dữ liệu thật.
+
+Còn cần thử hai client theo [hướng dẫn Unity](implementation/unity-entry-count-vi.md). Khi nghiệm thu thủ công, dùng tài khoản thử và dữ liệu tách biệt cho thao tác cấp Xu, cấp quyền và phát hành luật.

@@ -90,6 +90,10 @@ public sealed partial class AdminModuleTests
     {
         var actor = await AdminClient();
         var me = (await actor.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!;
+        Assert.Equal(HttpStatusCode.Conflict, (await actor.PutAsJsonAsync($"/api/v1/admin/accounts/{me.UserId}",
+            new AdminUpdateAccountRequest(_factory.DevelopmentAdminEmail, "Admin", "disabled", "test"), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await actor.PutAsJsonAsync($"/api/v1/admin/accounts/{me.UserId}/permissions",
+            new AdminUpdatePermissionsRequest([AdminPermissions.Read]), Json)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await actor.DeleteAsync($"/api/v1/admin/accounts/{me.UserId}?reason=test")).StatusCode);
         var email = $"delete-{Guid.NewGuid():N}@hero.local";
         var password = $"A1!{Guid.NewGuid():N}";

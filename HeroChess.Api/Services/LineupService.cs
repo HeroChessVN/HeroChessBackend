@@ -85,13 +85,16 @@ public sealed class LineupService(AppDbContext db, LineupValidator validator)
         if (request.ExpectedRevision is null) throw new ApiException(400, "EXPECTED_REVISION_REQUIRED", "expectedRevision is required when updating a lineup.");
         var validation = await ValidateOrThrow(playerId, request, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var affected = await db.Lineups.Where(x => x.Id == id && x.PlayerId == playerId && x.Revision == request.ExpectedRevision)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, request.Name.Trim()).SetProperty(x => x.RulesetId, request.RulesetId)
+        var affected = await db.Lineups.Where(x => x.Id == id && x.PlayerId == playerId && x.RulesetId == request.RulesetId && x.Revision == request.ExpectedRevision)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Name, request.Name.Trim())
                 .SetProperty(x => x.IsDraft, request.IsDraft).SetProperty(x => x.Revision, x => x.Revision + 1).SetProperty(x => x.UpdatedAt, DateTimeOffset.UtcNow), cancellationToken);
         if (affected == 0)
         {
-            var exists = await db.Lineups.AsNoTracking().AnyAsync(x => x.Id == id && x.PlayerId == playerId, cancellationToken);
-            throw new ApiException(exists ? 409 : 404, exists ? "STALE_REVISION" : "LINEUP_NOT_FOUND", exists ? "The lineup revision has changed." : "The lineup was not found.");
+            var original = await db.Lineups.AsNoTracking().Where(x => x.Id == id && x.PlayerId == playerId)
+                .Select(x => (Guid?)x.RulesetId).SingleOrDefaultAsync(cancellationToken);
+            if (original is null) throw new ApiException(404, "LINEUP_NOT_FOUND", "The lineup was not found.");
+            if (original != request.RulesetId) throw new ApiException(409, "RULESET_MISMATCH", "Copy the army to the current ruleset before editing.");
+            throw new ApiException(409, "STALE_REVISION", "The lineup revision has changed.");
         }
         await db.LineupEntries.Where(x => x.LineupId == id).ExecuteDeleteAsync(cancellationToken);
         await db.LineupSkills.Where(x => x.LineupId == id).ExecuteDeleteAsync(cancellationToken);
@@ -136,7 +139,7 @@ public sealed class LineupService(AppDbContext db, LineupValidator validator)
         if (!threeRows) LineupValidator.UpgradeSoldiers(lineup);
         var request = new SaveLineupRequest(lineup.Name, lineup.RulesetId,
             lineup.Entries.OrderBy(x => x.SlotNo).Select(x => new LineupEntryInput(x.SlotNo, x.HeroId, x.CosmeticId, x.StartX, x.StartY)).ToArray(),
-            lineup.Skills.OrderBy(x => x.SlotNo).Select(x => new LineupSkillInput(x.SlotNo, x.TeamSkillId)).ToArray(), lineup.Revision);
+            lineup.Skills.OrderBy(x => x.SlotNo).Select(x => new LineupSkillInput(x.SlotNo, x.TeamSkillId)).ToArray(), lineup.Revision, lineup.IsDraft);
         var validation = await validator.ValidateAsync(playerId, request, cancellationToken, allowInactive, threeRows);
         var armyVersion = await db.GameReleases.AsNoTracking().Where(x => x.RulesetId == lineup.RulesetId)
             .Select(x => (int?)x.SchemaVersion).SingleOrDefaultAsync(cancellationToken) ?? 1;

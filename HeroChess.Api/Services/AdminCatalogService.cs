@@ -189,8 +189,9 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
         if (request.IsEnabled.HasValue) skill.IsEnabled = request.IsEnabled.Value;
         if (request.MaxUses.HasValue)
         {
-            if (request.MaxUses.Value < 0) throw new ApiException(400, "INVALID_MAX_USES", "maxUses must not be negative.");
-            skill.MaxUses = (short?)Math.Clamp(request.MaxUses.Value, 0, short.MaxValue);
+            if (request.MaxUses.Value is < 1 or > short.MaxValue)
+                throw new ApiException(400, "INVALID_MAX_USES", $"maxUses must be between 1 and {short.MaxValue}.");
+            skill.MaxUses = (short)request.MaxUses.Value;
         }
         if (request.CooldownTurns.HasValue)
         {

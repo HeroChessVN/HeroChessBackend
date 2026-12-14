@@ -22,8 +22,8 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
             .SingleOrDefaultAsync(ct);
         ValidateRange(from, to);
         var query = db.Matches.AsNoTracking();
-        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value);
-        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value);
+        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value.ToUniversalTime());
+        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value.ToUniversalTime());
         var matches = await query.GroupBy(x => 1).Select(g => new { Total = g.Count(), Completed = g.Count(x => x.Status == "completed"),
             Ranked = g.Count(x => x.Mode == "ranked"), Bot = g.Count(x => x.Mode == "bot"), Active = g.Count(x => x.Status == "active") }).SingleOrDefaultAsync(ct);
         var balance = await db.Wallets.SumAsync(x => (long?)x.Balance, ct) ?? 0;
@@ -39,8 +39,8 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
         ValidateRange(from, to);
         if (normalized is not ("ranked" or "bot")) throw new ApiException(400, "INVALID_MODE", "mode must be 'ranked' or 'bot'.");
         var query = db.Matches.AsNoTracking().Where(x => x.Mode == normalized && x.Status == "completed");
-        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value);
-        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value);
+        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value.ToUniversalTime());
+        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value.ToUniversalTime());
         var matches = await query.Select(x => new { x.Id, x.CreatedAt, x.StartedAt, x.EndedAt, x.Result, x.RulesetId }).ToListAsync(ct);
         var matchIds = matches.Select(x => x.Id).ToArray();
         var participants = matchIds.Length == 0 ? [] : await db.MatchParticipants.AsNoTracking().Where(x => matchIds.Contains(x.MatchId)).ToListAsync(ct);
@@ -156,8 +156,8 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
     {
         ValidateRange(from, to);
         var query = db.Matches.AsNoTracking().Where(x => x.Mode == "bot" && x.Status == "completed");
-        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value);
-        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value);
+        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value.ToUniversalTime());
+        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value.ToUniversalTime());
         var matches = await query.Select(x => new { x.Id, x.Result, x.RulesetId }).ToListAsync(ct);
         var matchIds = matches.Select(x => x.Id).ToArray();
         var participants = matchIds.Length == 0 ? [] : await db.MatchParticipants.AsNoTracking().Where(x => matchIds.Contains(x.MatchId))

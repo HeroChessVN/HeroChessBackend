@@ -91,8 +91,8 @@ public sealed class AdminPlayerService(AppDbContext db, AdminAuditWriter audit, 
         var wallet = await db.Wallets.FromSqlInterpolated($"SELECT * FROM hero_chess.player_wallet WHERE player_id={playerId} FOR UPDATE")
             .SingleOrDefaultAsync(ct) ?? throw new ApiException(404, "PLAYER_NOT_FOUND", "The player wallet was not found.");
         var before = wallet.Balance;
+        if (amount > long.MaxValue - before) throw new ApiException(422, "COIN_BALANCE_OVERFLOW", "The credit exceeds the wallet balance limit.");
         var after = before + amount;
-        if (after < 0) throw new ApiException(422, "INSUFFICIENT_COINS", "The wallet does not have enough coins.", new { balance = before.ToString() });
         wallet.Balance = after;
         db.CoinTransactions.Add(new CoinTransaction
         {

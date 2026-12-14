@@ -84,8 +84,16 @@ builder.Services.AddScoped<LineupValidator>();
 builder.Services.AddScoped<LineupService>();
 builder.Services.AddScoped<GameReleaseService>();
 builder.Services.Configure<MatchmakingOptions>(builder.Configuration.GetSection("Matchmaking"));
-builder.Services.AddOptions<MatchRuntimeOptions>().Bind(builder.Configuration.GetSection("MatchRuntime"))
+var matchRuntime = builder.Configuration.GetSection("MatchRuntime");
+builder.Services.AddOptions<MatchRuntimeOptions>().Bind(matchRuntime)
+    .PostConfigure(o =>
+    {
+        if (matchRuntime.GetSection(nameof(o.UpgradedBotDifficulties)).Get<string[]>() is null)
+            o.UpgradedBotDifficulties = ["easy", "medium", "hard"];
+    })
     .Validate(o => o.BotWorkerCount is 1 or 2, "MatchRuntime:BotWorkerCount must be 1 or 2.")
+    .Validate(o => o.UpgradedBotDifficulties is not null && o.UpgradedBotDifficulties.All(x => x is "easy" or "medium" or "hard"),
+        "MatchRuntime:UpgradedBotDifficulties only accepts easy, medium, hard.")
     .Validate(o => o.BotQueueCapacity is >= 1 and <= 4096, "MatchRuntime:BotQueueCapacity must be between 1 and 4096.")
     .ValidateOnStart();
 builder.Services.AddBotObservability(builder.Configuration);
@@ -156,6 +164,8 @@ app.UseAuthentication();
 app.UseMiddleware<TrafficLimitsMiddleware>();
 app.UseAuthorization();
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20), KeepAliveTimeout = TimeSpan.FromSeconds(20) });
+app.MapGet("/", (HttpRequest request) => Results.Redirect("/react/" + request.QueryString));
+app.MapGet("/index.html", (HttpRequest request) => Results.Redirect("/react/" + request.QueryString));
 app.UseDefaultFiles();
 app.UseStaticFiles();
 

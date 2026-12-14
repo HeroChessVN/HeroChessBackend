@@ -83,6 +83,8 @@ Client khai capability `army-v2`, version `2.0.0`; bản release đòi version c
 
 ## Vùng triển khai
 
+Trang gốc của BE và /index.html chuyển sang /react/. Catalog schema 2 trả slots rỗng và giới hạn minCount, maxCount từng hệ. Chỉ mở editor 16 ô khi catalog xác nhận schema 1, không có deployment động và đủ 16 slot. Nếu gặp phiên bản chưa hỗ trợ, editor khóa lưu. Với đội thuộc ruleset khác, chọn **Sao chép sang luật mới** rồi sửa bản nháp. Xem [hướng dẫn tích hợp](../docs/implementation/unity-entry-count-vi.md).
+
 Đọc `ruleset.config.armyDeploymentVersion` từ catalog. V2 dùng ba hàng. V3 dùng bốn hàng, Tốt ở hàng 4 với một Tốt bắt buộc tại cột 5. Pháo dùng hàng 1–3, Xe/Mã/Tượng dùng hàng 1–2. Đội mới ưu tiên mẫu 16 quân truyền thống khi đủ Hero, SP và kỹ năng, nếu thiếu dùng mẫu 6 quân. Sau khi deploy BE, tải lại trang để lấy catalog mới. Tốt cũ được chuyển khi đọc và ghi lại khi lưu. Trận cũ giữ nguyên snapshot.
 
 ## Build và kiểm thử

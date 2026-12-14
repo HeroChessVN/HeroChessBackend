@@ -82,17 +82,23 @@ public sealed class AdminShopService(AppDbContext db, AdminAuditWriter audit, Ad
     // BatchUpdatePricesAsync: Đổi giá nhiều hero trong một transaction; dòng lỗi được báo riêng, không làm mất dòng đã đổi.
     public async Task<AdminBatchPriceResultDto> BatchUpdatePricesAsync(Guid actorId, AdminBatchPriceRequest request, CancellationToken ct)
     {
-        if (request.Items.Count == 0) throw new ApiException(400, "EMPTY_BATCH", "At least one item is required.");
+        if (request.Items is null || request.Items.Count == 0) throw new ApiException(400, "EMPTY_BATCH", "At least one item is required.");
         if (request.Items.Count > 200) throw new ApiException(400, "BATCH_TOO_LARGE", "A batch may contain at most 200 items.");
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (request.Items.Any(x => x is null || x.HeroId == Guid.Empty) ||
+            request.Items.Select(x => x.HeroId).Distinct().Count() != request.Items.Count)
+            throw new ApiException(400, "INVALID_BATCH_ITEMS", "Provide one non-empty entry per hero.");
+        // Khóa cùng thứ tự khi hai quản trị viên cập nhật các nhóm Hero giao nhau.
+        var ids = request.Items.Select(x => x.HeroId).ToArray();
+        var heroes = await db.Heroes.FromSqlInterpolated($"SELECT * FROM hero_chess.hero WHERE id = ANY({ids}) ORDER BY id FOR UPDATE")
+            .ToDictionaryAsync(x => x.Id, ct);
         var results = new List<AdminBatchPriceItemResult>();
         foreach (var item in request.Items)
         {
             try
             {
                 var price = AdminValidation.ParseCoinPrice(item.CoinPrice);
-                var hero = await db.Heroes.FromSqlInterpolated($"SELECT * FROM hero_chess.hero WHERE id={item.HeroId} FOR UPDATE")
-                    .SingleOrDefaultAsync(ct);
+                var hero = heroes.GetValueOrDefault(item.HeroId);
                 if (hero is null) throw new ApiException(404, "HERO_NOT_FOUND", "The hero was not found.");
                 if (hero.CoinPrice != price)
                 {

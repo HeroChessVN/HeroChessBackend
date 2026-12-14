@@ -1,4 +1,4 @@
-// Vai trò file: Chọn/khóa đội hình và tạo bàn cờ frozen khi đủ xác nhận; selection trả đội đã chọn của hai phe, ID đội hình nguồn chỉ trả cho chủ.
+// Chọn và khóa đội hình. Khi cả hai xác nhận, kiểm tra khai cuộc trước khi tạo bàn cờ.
 using HeroChess.Api.Data;
 using HeroChess.Api.Infrastructure;
 using HeroChess.Contracts;
@@ -235,7 +235,7 @@ public sealed class MatchSelectionService(AppDbContext db, LineupValidator valid
         return true;
     }
 
-    // ToDto: Trả trạng thái confirm, hồ sơ người chơi và đội hình đã chọn của cả hai phe; ownLineupId chỉ ở phe người xem.
+    // ToDto chỉ trả đầy đủ đội của người xem. Khi cả hai xác nhận, đối thủ được xem các kỹ năng chỉ huy.
     private async Task<MatchSelectionDto> ToDto(GameMatch match, Guid viewer, CancellationToken ct)
     {
         var participants = match.Participants.OrderBy(x => x.Side).ToArray();

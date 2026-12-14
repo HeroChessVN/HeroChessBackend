@@ -36,6 +36,8 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
         mode = mode?.Trim().ToLowerInvariant();
         if (mode is not ("ranked" or "bot")) throw new ApiException(400, "INVALID_MODE", "Mode must be ranked or bot.");
         var botConfig = BotConfiguration.ForRequest(mode, difficulty);
+        if (mode == "bot" && botConfig.Difficulty is { } level && runtime.Value.UpgradedBotDifficulties.Contains(level))
+            botConfig = BotConfiguration.Upgraded(level);
         await ReleaseFinishedReservationAsync(playerId, cancellationToken);
 
         await _admission.WaitAsync(cancellationToken);
@@ -59,6 +61,13 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
         await RequireValidLineupAsync(db, playerId, cancellationToken);
         var elo = await db.Ratings.AsNoTracking().Where(x => x.PlayerId == playerId).Select(x => x.Elo).SingleAsync(cancellationToken);
 
+        var now = DateTimeOffset.UtcNow;
+        var window = policy?.EloWindow ?? options.Value.EloWindow;
+        bool Eligible(Ticket x) => x.Mode == "ranked" && x.Status == "waiting" && x.RulesetId == currentRuleset.Id
+            && x.ExpiresAt > now && Math.Abs((long)x.Elo - elo) <= Math.Min(x.EloWindow, window);
+        bool hasChoice;
+        lock (_gate) hasChoice = mode == "ranked" && _tickets.Values.Where(Eligible).Skip(1).Any();
+        var repeats = hasChoice ? await RankedFairPlay.RepeatOpponentsAsync(db, playerId, now, cancellationToken) : [];
         Ticket ticket;
         Ticket? opponent = null;
         lock (_gate)
@@ -70,8 +79,8 @@ public sealed partial class MatchmakingService(IServiceScopeFactory scopes, IOpt
             _playerTickets[playerId] = ticket.Id;
             _reservations[playerId] = ticket.Id;
             if (mode == "ranked")
-                opponent = _tickets.Values.Where(x => x.Id != ticket.Id && x.Mode == "ranked" && x.Status == "waiting" && x.RulesetId == ticket.RulesetId && Math.Abs((long)x.Elo - elo) <= Math.Min(x.EloWindow, ticket.EloWindow))
-                    .OrderBy(x => x.CreatedAt).FirstOrDefault();
+                opponent = _tickets.Values.Where(x => x.Id != ticket.Id && Eligible(x) && x.ExpiresAt > DateTimeOffset.UtcNow)
+                    .OrderBy(x => repeats.Contains(x.PlayerId)).ThenBy(x => x.CreatedAt).FirstOrDefault();
             if (mode == "bot") ticket.Status = "matching";
             if (opponent is not null) { ticket.Status = "matching"; opponent.Status = "matching"; }
         }

@@ -184,7 +184,7 @@ public static class MatchTurnRules
         return state.Result is null ? replies : [];
     }
 
-    // ApplyActionLimit: Khi chưa có kết quả trực tiếp và đủ giới hạn hành động, so SP frozen quân sống; bằng nhau hòa.
+    // ApplyActionLimit: Khi chưa có kết quả trực tiếp, luật draw xử hòa. Chỉ remaining_sp so SP quân còn sống.
     public static void ApplyActionLimit(GameState state, int limit, string policy = "remaining_sp")
     {
         if (state.Result is not null || state.CountedActions < limit) return;

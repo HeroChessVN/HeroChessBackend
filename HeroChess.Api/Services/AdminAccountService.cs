@@ -51,6 +51,8 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
         var reason = AdminValidation.RequireReason(request.Reason);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var target = await LockAsync(id, ct);
+        if (actorId == id && target.Status != request.Status)
+            throw new ApiException(409, "CANNOT_MODIFY_SELF", "An administrator cannot change their own account status.");
         var before = new { target.Email, target.DisplayName, target.Status };
         if (!string.Equals(target.Email, email, StringComparison.OrdinalIgnoreCase) || target.Status != request.Status)
             target.SecurityStamp = Guid.NewGuid().ToString("N");
@@ -128,10 +130,12 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
     private static AdminAccountDto ToDto(Admin target, string[] permissions) =>
         new(target.Id, target.DisplayName, target.Email, target.Status, permissions, target.CreatedAt);
 
-    // UpdatePermissionsAsync: Thay toàn bộ quyền admin qua Normalize; null/mảng rỗng tương thích thành wildcard, danh sách key không hợp lệ bị từ chối.
+    // UpdatePermissionsAsync: Thay toàn bộ quyền admin qua Normalize; chỉ cấp toàn quyền khi yêu cầu ghi rõ wildcard.
     public async Task<AdminAccountDto> UpdatePermissionsAsync(Guid actorId, Guid targetAdminId, AdminUpdatePermissionsRequest request, CancellationToken ct)
     {
         var permissions = Normalize(request.Permissions);
+        if (actorId == targetAdminId && !permissions.Contains(AdminPermissions.Wildcard) && !permissions.Contains(AdminPermissions.Admin))
+            throw new ApiException(409, "CANNOT_MODIFY_SELF", "An administrator cannot revoke their own administrator management permission.");
         var target = await db.Admins.AsNoTracking().SingleOrDefaultAsync(x => x.Id == targetAdminId && x.AdminDeletedAt == null, ct)
             ?? throw new ApiException(404, "ADMIN_NOT_FOUND", "The administrator account was not found.");
         await SetPermissionsAsync(actorId, targetAdminId, permissions, "admin.permissions.update", target.Email, ct);
@@ -157,13 +161,18 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
     // Normalize: Chuẩn hóa danh sách quyền; chỉ nhận key đã biết và giữ wildcard.
     private static string[] Normalize(IReadOnlyList<string>? permissions)
     {
-        if (permissions is null || permissions.Count == 0) return [AdminPermissions.Wildcard];
+        if (permissions is null || permissions.Count == 0)
+            throw new ApiException(400, "EMPTY_PERMISSIONS", "Select at least one permission.");
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var raw in permissions)
         {
             var key = raw?.Trim().ToLowerInvariant();
             if (string.IsNullOrWhiteSpace(key)) continue;
-            if (key == AdminPermissions.Wildcard) return [AdminPermissions.Wildcard];
+            if (key == AdminPermissions.Wildcard)
+            {
+                if (permissions.Count != 1) throw new ApiException(400, "INVALID_PERMISSIONS", "Full access must be selected on its own.");
+                return [AdminPermissions.Wildcard];
+            }
             if (!AdminPermissions.All.Contains(key))
                 throw new ApiException(400, "UNKNOWN_PERMISSION", $"Unknown permission '{key}'.");
             set.Add(key);

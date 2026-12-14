@@ -43,6 +43,13 @@ public sealed partial class UserMigrationTests
                     client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.GetProperty("accessToken").GetString());
                     return client;
                 }
+                using var rootClient = factory.CreateClient(new() { AllowAutoRedirect = false });
+                foreach (var path in new[] { "/", "/index.html" })
+                {
+                    using var redirect = await rootClient.GetAsync(path + "?demo=1");
+                    Assert.Equal(HttpStatusCode.Redirect, redirect.StatusCode);
+                    Assert.Equal("/react/?demo=1", redirect.Headers.Location?.OriginalString);
+                }
                 var admin = await Account(factory.DevelopmentAdminEmail);
                 var first = await Account("first-" + Guid.NewGuid().ToString("N") + "@hero.local");
                 var second = await Account("second-" + Guid.NewGuid().ToString("N") + "@hero.local");
@@ -73,6 +80,12 @@ public sealed partial class UserMigrationTests
                 }
                 var catalog = await Send<CatalogDto>(first, HttpMethod.Get, "/catalog");
                 Assert.Equal(3, catalog.Ruleset.Config.GetProperty("armyDeploymentVersion").GetInt32());
+                Assert.Equal(2, catalog.ArmyVersion);
+                Assert.Empty(catalog.Slots);
+                Assert.All(catalog.Classes, c => Assert.Null(c.RequiredCount));
+                var soldiers = catalog.Classes.Single(c => c.Code == "SOLDIER");
+                Assert.Equal(3, soldiers.MinCount);
+                Assert.Equal(7, soldiers.MaxCount);
                 HeroDto Hero(string code) => catalog.Heroes.Single(x => x.Code == code);
                 var entries = new List<LineupEntryInput> {
                     new(1, Hero("dev-slot-5").Id, null, 4, 0), new(2, Hero("dev-slot-4").Id, null, 3, 0), new(3, Hero("dev-slot-6").Id, null, 5, 0),
@@ -81,8 +94,23 @@ public sealed partial class UserMigrationTests
                 var input = new SaveLineupRequest("Six pieces", catalog.Ruleset.Id, entries, skills);
                 var incomplete = await Send<LineupDto>(first, HttpMethod.Post, "/lineups", input with { IsDraft = true, Entries = entries.Take(2).ToArray(), Skills = [] });
                 Assert.True(incomplete.IsDraft); Assert.False(incomplete.IsValid);
+                Assert.Empty(incomplete.ValidationErrors);
+                using var guards = await first.PostAsJsonAsync("/api/v1/lineups", input with { Entries = entries.Take(3).ToArray() });
+                Assert.Equal(HttpStatusCode.UnprocessableEntity, guards.StatusCode);
+                var errors = (await guards.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("details").EnumerateArray()
+                    .Select(e => e.GetProperty("code").GetString()).ToArray();
+                Assert.Contains("ENTRY_COUNT", errors);
+                Assert.Contains("CLASS_COUNT_SOLDIER", errors);
                 using var admission = await first.PostAsJsonAsync("/api/v1/matchmaking/tickets", new CreateMatchmakingTicketRequest("ranked"));
                 Assert.Equal(HttpStatusCode.UnprocessableEntity, admission.StatusCode);
+                using var center = await first.PostAsJsonAsync("/api/v1/lineups", input with
+                {
+                    Entries = entries.Append(new(7, Hero("dev-slot-1").Id, null, 4, 1)).ToArray()
+                });
+                Assert.Equal(HttpStatusCode.UnprocessableEntity, center.StatusCode);
+                var centerError = Assert.Single((await center.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("details").EnumerateArray());
+                Assert.Equal("PALACE_CENTER_OCCUPIED", centerError.GetProperty("code").GetString());
+                Assert.Equal(7, centerError.GetProperty("slotNo").GetInt32());
                 using var collision = await first.PostAsJsonAsync("/api/v1/lineups", input with { Entries = entries.Select(x => x.SlotNo == 6 ? x with { StartX = 4 } : x).ToArray() });
                 Assert.Equal(HttpStatusCode.UnprocessableEntity, collision.StatusCode);
                 using var oldRow = await first.PostAsJsonAsync("/api/v1/lineups", input with { Entries = entries.Select(x => x.SlotNo >= 4 ? x with { StartY = 2 } : x).ToArray() });
@@ -139,6 +167,14 @@ public sealed partial class UserMigrationTests
                 Assert.Equal("draw", GameJson.Read<RulesetSnapshot>(row.RulesetSnapshot).ActionLimitPolicy);
                 Assert.Equal(90, GameJson.Read<RulesetSnapshot>(row.RulesetSnapshot).TurnSeconds);
                 foreach (var client in new[] { first, second }) { client.DefaultRequestHeaders.Remove("X-HeroChess-Client-Version"); client.DefaultRequestHeaders.Add("X-HeroChess-Client-Version", "3.0.0"); }
+                var stale = (await Send<LineupDto[]>(first, HttpMethod.Get, "/lineups")).Single(l => l.Id == redArmy.Id);
+                Assert.Equal("RULESET_UNAVAILABLE", Assert.Single(stale.ValidationErrors).Code);
+                Assert.Equal(redArmy.TotalSp, stale.TotalSp);
+                Assert.False(stale.IsValid);
+                using var overwrite = await first.PutAsJsonAsync("/api/v1/lineups/" + redArmy.Id,
+                    input with { RulesetId = next.Release.RulesetId, ExpectedRevision = redArmy.Revision });
+                Assert.Equal(HttpStatusCode.Conflict, overwrite.StatusCode);
+                Assert.Equal("RULESET_MISMATCH", (await overwrite.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
                 async Task<LineupDto> CopyReady(HttpClient client, LineupDto source)
                 {
                     var copy = await Send<LineupDto>(client, HttpMethod.Post, "/lineups/" + source.Id + "/copy-to-current");

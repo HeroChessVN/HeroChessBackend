@@ -25,18 +25,23 @@ public sealed class SettlementService(AppDbContext db, TimeProvider clock, Match
         var ratings = await db.Ratings.FromSqlInterpolated($"SELECT * FROM hero_chess.player_rating WHERE player_id = ANY({playerIds}) ORDER BY player_id FOR UPDATE").ToDictionaryAsync(x => x.PlayerId, ct);
         var startingElo = ratings.ToDictionary(x => x.Key, x => x.Value.Elo);
         var frozenPolicy = GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot);
-        var isRankedResult = match.Mode == "ranked" && match.Status == "completed";
+        // BR-OPN-05: chỉ tính thành tích khi trận xếp hạng đã thực sự bắt đầu và hoàn tất.
+        var isRankedResult = match.Mode == "ranked" && match.Status == "completed" && match.StartedAt is not null;
+        if (isRankedResult) await RankedFairPlay.RecordAsync(db, match, ct);
         foreach (var participant in humans)
         {
             var playerId = participant.PlayerId!.Value;
             var won = match.Result == participant.Side + "_win";
             var draw = match.Result == "draw";
-            var reward = rewards.Reward(match.Mode, match.Status, match.Result, participant.Side,
-                frozenPolicy.WinnerCoinReward, frozenPolicy.DrawCoinReward);
+            var reward = isRankedResult ? rewards.Reward(match.Mode, match.Status, match.Result, participant.Side,
+                frozenPolicy.WinnerCoinReward, frozenPolicy.DrawCoinReward) : 0;
             participant.CoinReward = reward;
             if (reward > 0)
             {
-                var wallet = wallets[playerId]; wallet.Balance += reward;
+                var wallet = wallets[playerId];
+                if (reward > long.MaxValue - wallet.Balance)
+                    throw new ApiException(422, "COIN_BALANCE_OVERFLOW", "The reward exceeds the wallet balance limit.");
+                wallet.Balance += reward;
                 db.CoinTransactions.Add(new CoinTransaction { Id = Guid.NewGuid(), PlayerId = playerId, IdempotencyKey = $"match:{match.Id}", Kind = "match_reward",
                     Amount = reward, BalanceAfter = wallet.Balance, MatchId = match.Id, MatchSide = participant.Side, CreatedAt = clock.GetUtcNow() });
             }

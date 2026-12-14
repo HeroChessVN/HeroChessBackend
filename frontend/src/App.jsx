@@ -10,7 +10,7 @@ import MatchHistory from './MatchHistory.jsx';
 import Ranking from './Ranking.jsx';
 import PlayerProfile from './PlayerProfile.jsx';
 import PlayerUid from './PlayerUid.jsx';
-import { botDifficultyLabels, modeLabel, outcomeLabel, statusLabel } from './records.js';
+import { botDifficultyLabels, endReasonLabel, modeLabel, outcomeLabel, statusLabel } from './records.js';
 
 const roomsPath = '/matchmaking/rooms';
 
@@ -314,7 +314,7 @@ export default function App() {
           <button className="secondary" onClick={() => setPage('history')}>Xem tất cả</button></div>
           {matches.length ? matches.slice(0, 6).map(match => <button className="list-row" key={match.matchId} onClick={() => openDetail(match.matchId)}>
             <span>{modeLabel(match.mode)} · {statusLabel(match.status)}</span>
-            <small>{match.outcome ? outcomeLabel(match.outcome) : match.endReason || new Date(match.createdAt).toLocaleString('vi-VN')}</small></button>) : <p className="muted">Chưa có trận.</p>}</section>
+            <small>{match.outcome ? outcomeLabel(match.outcome) : match.endReason ? endReasonLabel(match.endReason) : new Date(match.createdAt).toLocaleString('vi-VN')}</small></button>) : <p className="muted">Chưa có trận.</p>}</section>
           <section className="card"><h2>Bộ sưu tập</h2><p>{catalog?.heroes?.filter(h=>h.isOwned).length??0} Hero đã sở hữu. Mở cửa hàng để mua tướng, bàn cờ, bộ quân hoặc đổi Gift Code.</p><button onClick={()=>setPage('shop')}>Mở cửa hàng</button></section></div>
       </>}
       {page === 'room' && <CustomRoom room={room} busy={busy} canStart={canStart}

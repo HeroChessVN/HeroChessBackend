@@ -35,12 +35,16 @@ public sealed record CatalogDto(
     IReadOnlyList<HeroDto> Heroes,
     IReadOnlyList<TraitDto> Traits,
     IReadOnlyList<FactionDto> Factions,
-    IReadOnlyList<TeamSkillDto> TeamSkills);
+    IReadOnlyList<TeamSkillDto> TeamSkills, int ArmyVersion = 1);
 
 // RulesetDto: Bộ luật đang bật được công khai cho client.
 public sealed record RulesetDto(Guid Id, string Code, string Name, int SetupBudget, int TurnSeconds, int ActionLimit, JsonElement Config);
-// ChessClassDto: Định nghĩa class và số quân cần.
-public sealed record ChessClassDto(string Code, string NameVi, int BaseSp, int RequiredCount, string BaseMovementCode);
+// RequiredCount chỉ dùng cho đội hình cố định. Đội hình động dùng MinCount và MaxCount.
+public sealed record ChessClassDto(string Code, string NameVi, int BaseSp, int? RequiredCount, string BaseMovementCode)
+{
+    public int? MinCount { get; init; }
+    public int? MaxCount { get; init; }
+}
 // LineupSlotDto: Slot và tọa độ xuất phát.
 public sealed record LineupSlotDto(int SlotNo, string ClassCode, int StartX, int StartY);
 // TraitDto: Metadata trait; không phải state hiệu ứng trong trận.
@@ -91,7 +95,8 @@ public sealed record CreateMatchmakingTicketRequest(string Mode = "ranked", stri
 public sealed record MatchmakingTicketDto(Guid TicketId, string Mode, string Status, Guid? MatchId, DateTimeOffset CreatedAt, BotInfoDto? Bot = null);
 // SelectLineupRequest: Chọn lineup có revision mong đợi.
 public sealed record SelectLineupRequest(Guid LineupId, int ExpectedRevision);
-// MatchSelectionSideDto: Thông tin selection của một phe; ownLineupId chỉ có ở phe người xem, selectedLineup là đội hình đã chọn cho trận này.
+// MatchSelectionSideDto: Chỉ chủ đội nhận ID nguồn và revision. Với đối thủ, selectedLineup là null trước khi cả hai xác nhận,
+// sau đó có kỹ năng chỉ huy nhưng ẩn ID, tên, tổng SP và danh sách quân.
 // IsSelf đánh dấu phe của người đang gọi API, kể cả khi họ chưa chọn đội hình.
 public sealed record MatchSelectionSideDto(string Side, bool Confirmed, bool IsBot,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlayerProfileDto? Player,

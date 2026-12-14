@@ -7,12 +7,34 @@ using HeroChess.Api.Services;
 using HeroChess.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace HeroChess.IntegrationTests;
 
 public sealed partial class MatchFlowTests
 {
+    [Theory]
+    [InlineData("easy")]
+    [InlineData("medium")]
+    [InlineData("hard")]
+    public async Task Upgraded_profile_is_frozen_and_worker_uses_the_normal_command_pipeline(string difficulty)
+    {
+        var runtime = _factory.Services.GetRequiredService<IOptions<MatchRuntimeOptions>>().Value;
+        var previous = runtime.UpgradedBotDifficulties;
+        runtime.UpgradedBotDifficulties = [difficulty];
+        try
+        {
+            await Bot_level_persists_and_worker_plays_through_normal_pipeline(difficulty);
+            await using var scope = _factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            Assert.True(await db.MatchParticipants.AnyAsync(p => p.ParticipantType == "bot" &&
+                p.BotConfig != null && p.BotConfig.RootElement.GetProperty("strategyVersion").GetString() ==
+                BotConfiguration.Upgraded(difficulty).StrategyVersion));
+        }
+        finally { runtime.UpgradedBotDifficulties = previous; }
+    }
+
     [Theory]
     [InlineData("easy")]
     [InlineData("medium")]
@@ -44,7 +66,7 @@ public sealed partial class MatchFlowTests
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var config = await db.MatchParticipants.AsNoTracking().SingleAsync(p => p.MatchId == id && p.ParticipantType == "bot");
-            Assert.Equal(difficulty, BotConfiguration.Read(config.BotConfig).Difficulty);
+            Assert.Equal(BotConfiguration.Upgraded(difficulty), BotConfiguration.Read(config.BotConfig));
             Assert.Equal(1, await db.MatchActions.CountAsync(a => a.MatchId == id && a.ActorSide == "black"));
         }
         await Post<MatchCommandResultDto>(human.Client, $"/api/v1/matches/{id}/commands", new MatchCommandRequest(Guid.NewGuid(), state.Version,

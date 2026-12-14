@@ -4,6 +4,7 @@ using HeroChess.Api.Infrastructure;
 using HeroChess.Api.Data;
 using HeroChess.Api.Services;
 using HeroChess.Contracts;
+using HeroChess.Rules;
 using HeroChess.Rules.Skills;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -43,10 +44,20 @@ public sealed class CatalogController(AppDbContext db, ICurrentUser current, IOp
         var config = matchId == null ? LineupValidator.CurrentConfig(ruleset.Config.RootElement)
             : GameJson.Read<RulesetSnapshot>(await db.Matches.Where(m => m.Id == matchId)
                 .Select(m => m.RulesetSnapshot).SingleAsync(cancellationToken)).Config;
+        var armyVersion = await db.GameReleases.AsNoTracking()
+            .Where(r => r.RulesetId == ruleset.Id && r.Status == "published")
+            .Select(r => (int?)r.SchemaVersion).SingleOrDefaultAsync(cancellationToken) ?? 1;
+        var classes = await db.ChessClasses.AsNoTracking().OrderBy(x => x.Code).ToListAsync(cancellationToken);
         return Ok(new CatalogDto(
             new(ruleset.Id, ruleset.Code, ruleset.Name, ruleset.SetupBudget, ruleset.TurnSeconds, ruleset.ActionLimit, config),
-            await db.ChessClasses.AsNoTracking().OrderBy(x => x.Code).Select(x => new ChessClassDto(x.Code, x.NameVi, x.BaseSp, x.RequiredCount, x.BaseMovementCode)).ToListAsync(cancellationToken),
-            await db.LineupSlots.AsNoTracking().OrderBy(x => x.SlotNo).Select(x => new LineupSlotDto(x.SlotNo, x.ClassCode, x.StartX, x.StartY)).ToListAsync(cancellationToken),
+            classes.Select(x =>
+            {
+                var item = new ChessClassDto(x.Code, x.NameVi, x.BaseSp, x.RequiredCount, x.BaseMovementCode);
+                if (armyVersion == 1) return item;
+                var limits = ArmyDeployment.ClassLimits(Enum.Parse<PieceClass>(x.Code, true));
+                return item with { RequiredCount = null, MinCount = limits.Min, MaxCount = limits.Max };
+            }).ToArray(),
+            armyVersion == 1 ? await db.LineupSlots.AsNoTracking().OrderBy(x => x.SlotNo).Select(x => new LineupSlotDto(x.SlotNo, x.ClassCode, x.StartX, x.StartY)).ToListAsync(cancellationToken) : [],
             heroes.Select(x => new HeroDto(x.Id, x.Code, x.Name, x.CharacterId, x.ClassCode, x.SetupPoints,
                 x.Trait is null ? null : Trait(x.Trait), factionLinks.Where(f => f.HeroId == x.Id).Select(f => f.FactionId).ToArray(),
                 x.AssetKey, owned.Contains(x.Id), prices.GetValueOrDefault(x.Id).ToString())
@@ -58,7 +69,7 @@ public sealed class CatalogController(AppDbContext db, ICurrentUser current, IOp
             balance.Skills.Where(x => x.IsEnabled).OrderBy(x => x.Code)
                 .Where(x => runtime.Value.NewFactionSkillsEnabled || !FactionSkillHandler.IsNewFactionSkill(x.ImplementationKey))
                 .Select(x => new TeamSkillDto(x.Id, x.Code, x.Name, x.FactionId, x.ImplementationKey,
-                    x.Parameters.RootElement.Clone(), x.Eligibility.RootElement.Clone(), x.MaxUses, x.CooldownTurns, x.AssetKey, x.Description)).ToArray()));
+                    x.Parameters.RootElement.Clone(), x.Eligibility.RootElement.Clone(), x.MaxUses, x.CooldownTurns, x.AssetKey, x.Description)).ToArray(), armyVersion));
     }
 
     // API: GET /api/v1/me/heroes.

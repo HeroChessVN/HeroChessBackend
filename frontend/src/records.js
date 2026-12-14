@@ -63,4 +63,5 @@ export function resultLabel(result, side) {
 
 // endReasonLabel: Lý do kết thúc trận.
 export const endReasonLabel = reason =>
-  ({ checkmate: 'Chiếu hết', resign: 'Đầu hàng', timeout: 'Hết giờ', stalemate: 'Hòa do bế tắc', draw: 'Hòa', agreement: 'Thỏa thuận' }[reason] ?? reason ?? '—');
+  ({ action_limit_draw: 'Hòa do đạt giới hạn hành động', action_limit_sp: 'Đạt giới hạn hành động, xét SP còn lại', checkmate: 'Chiếu hết', resign: 'Đầu hàng', timeout: 'Hết giờ', stalemate: 'Không còn hành động hợp lệ',
+    no_legal_actions: 'Không còn hành động hợp lệ', cancelled: 'Trận đã hủy', draw: 'Hòa', agreement: 'Thỏa thuận' }[reason] ?? reason ?? '—');

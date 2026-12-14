@@ -98,8 +98,9 @@ public sealed class AdminService(AppDbContext db, TimeProvider clock)
         if (!string.IsNullOrWhiteSpace(entityType)) query = query.Where(x => x.EntityType == entityType);
         if (!string.IsNullOrWhiteSpace(entityId)) query = query.Where(x => x.EntityId == entityId);
         if (actorUserId is not null) query = query.Where(x => x.ActorUserId == actorUserId);
-        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value);
-        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value);
+        if (from > to) throw new ApiException(400, "INVALID_DATE_RANGE", "from must not be after to.");
+        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value.ToUniversalTime());
+        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value.ToUniversalTime());
         var rows = await query.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).Take(limit + 1).ToListAsync(ct);
         var items = rows.Take(limit).Select(x => new AdminAuditDto(x.Id, x.ActorUserId, x.Action, x.EntityType, x.EntityId,
             x.BeforeData?.RootElement.Clone(), x.AfterData?.RootElement.Clone(), x.Reason, x.CreatedAt)).ToArray();

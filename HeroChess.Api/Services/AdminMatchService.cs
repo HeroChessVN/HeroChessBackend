@@ -14,14 +14,16 @@ public sealed class AdminMatchService(AppDbContext db)
 {
     // ListAsync: Danh sách trận với bộ lọc mode/status/khoảng thời gian; phân trang keyset theo thời điểm tạo.
     public async Task<AdminMatchPageDto> ListAsync(string? mode, string? status, DateTimeOffset? from, DateTimeOffset? to,
-        Guid? playerId, string? cursor, int limit, CancellationToken ct)
+        Guid? playerId, string? cursor, int limit, CancellationToken ct, bool flaggedOnly = false)
     {
         limit = Math.Clamp(limit, 1, 200);
         var query = db.Matches.AsNoTracking().AsQueryable();
+        if (flaggedOnly) query = query.Where(m => m.Participants.Any(p => p.Side == "red" && EF.Functions.JsonExists(p.Stats, "fairPlay")));
         if (!string.IsNullOrWhiteSpace(mode)) query = query.Where(x => x.Mode == mode);
         if (!string.IsNullOrWhiteSpace(status)) query = query.Where(x => x.Status == status);
-        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value);
-        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value);
+        if (from > to) throw new ApiException(400, "INVALID_DATE_RANGE", "from must not be after to.");
+        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value.ToUniversalTime());
+        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value.ToUniversalTime());
         if (playerId is not null) query = query.Where(x => db.MatchParticipants.Any(p => p.MatchId == x.Id && p.PlayerId == playerId));
         if (!string.IsNullOrWhiteSpace(cursor))
         {
@@ -78,7 +80,9 @@ public sealed class AdminMatchService(AppDbContext db)
             participants.Where(p => p.MatchId == match.Id).OrderBy(p => p.Side).Select(p => new AdminMatchSideDto(p.Side, p.PlayerId,
                 p.PlayerId is not null ? names.GetValueOrDefault(p.PlayerId.Value) : null, p.ParticipantType, p.ParticipantType == "bot",
                 BotConfiguration.Client(p.BotConfig)?.Difficulty, Outcome(match.Result, p.Side), p.EloBefore, p.EloAfter, p.CoinReward,
-                heroCounts.GetValueOrDefault((match.Id, p.Side)))).ToArray())).ToArray();
+                heroCounts.GetValueOrDefault((match.Id, p.Side)))).ToArray(),
+            participants.FirstOrDefault(p => p.MatchId == match.Id && p.Side == "red")?.Stats.RootElement
+                .TryGetProperty("fairPlay", out var flag) == true ? flag.Deserialize<AdminFairPlayDto>(GameJson.Options) : null)).ToArray();
     }
 
     // BuildLineupsAsync: Đọc lineup snapshot đã đóng băng của từng phe và bổ sung mã hero/skill/phe từ catalog.

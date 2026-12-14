@@ -209,7 +209,7 @@ public sealed class MatchHistoryService(AppDbContext db, PlayerProfileService pr
     private static double? Duration(DateTimeOffset? startedAt, DateTimeOffset? endedAt) =>
         startedAt is null || endedAt is null ? null : Math.Round((endedAt.Value - startedAt.Value).TotalSeconds, 1);
 
-    // EndReason: Quy đổi endReason nội bộ sang từ vựng client đọc: checkmate, resign, timeout, stalemate, draw, agreement.
+    // EndReason: Giữ mã giới hạn hành động theo luật từng trận. Stalemate là hết hành động hợp lệ, kết quả lấy từ Result.
     private static string? EndReason(string? endReason) => endReason switch
     {
         null => null,
@@ -220,7 +220,7 @@ public sealed class MatchHistoryService(AppDbContext db, PlayerProfileService pr
         "draw" => "draw",
         "no_legal_actions" => "stalemate",
         "afk" or "timeout_in_check" or "selection_timeout" => "timeout",
-        "action_limit_sp" or "selection_cancelled" or "server_restart" => "draw",
+        "selection_cancelled" or "server_restart" => "cancelled",
         _ => endReason
     };
 }

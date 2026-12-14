@@ -372,3 +372,7 @@ HeroChess.Api/wwwroot/avatars/
 # Local defense documents
 /docs/defense/
 /docs/defense - Copy/
+
+# Local bot measurement outputs (keep scripts visible)
+/output/bot-*/**/*.trx
+/output/bot-*/**/*.json

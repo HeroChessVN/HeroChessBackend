@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { api, defaultLineup, lineupPayload } from './api.js';
+import { api } from './api.js';
+import { defaultLineup, lineupPayload } from './legacyLineup.js';
 
 export default function LegacyLineupEditor({ token, catalog, lineups, onChanged, onError }) {
   const [editing, setEditing] = useState('new');

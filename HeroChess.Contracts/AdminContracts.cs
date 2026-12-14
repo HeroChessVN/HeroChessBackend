@@ -202,7 +202,9 @@ public sealed record AdminMatchSideDto(string Side, Guid? PlayerId, string? Disp
 // AdminMatchDto: Trận ở góc nhìn admin.
 public sealed record AdminMatchDto(Guid Id, string Mode, string Status, string? Result, string? EndReason, Guid RulesetId,
     string? RulesetCode, DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset? EndedAt, DateTimeOffset? SettledAt,
-    int ActionCount, IReadOnlyList<AdminMatchSideDto> Sides);
+    int ActionCount, IReadOnlyList<AdminMatchSideDto> Sides, AdminFairPlayDto? FairPlay = null);
+
+public sealed record AdminFairPlayDto(Guid? WinnerId, int CountedActions, IReadOnlyList<Guid> PreviousMatchIds);
 
 // AdminMatchPageDto: Trang danh sách trận.
 public sealed record AdminMatchPageDto(IReadOnlyList<AdminMatchDto> Items, string? NextCursor, int Total);

@@ -56,7 +56,6 @@ public sealed class BotTurnScheduler(IServiceScopeFactory scopes, ILogger<BotTur
                     if (row.SideToMove != participant.Side) continue;
                     if (row.TurnDeadlineAt is not null && DateTimeOffset.UtcNow >= row.TurnDeadlineAt)
                     { outcome = "expired"; continue; }
-                    BotTelemetry.StateRead.Record(Stopwatch.GetElapsedTime(readStarted).TotalSeconds);
                     var state = GameJson.Read<GameState>(row.State);
                     // Phase 3.4: v3 → v4 state schema upgrade. Idempotent.
                     state = StateSchemaUpgrade.UpgradeToCurrent(state);
@@ -68,8 +67,10 @@ public sealed class BotTurnScheduler(IServiceScopeFactory scopes, ILogger<BotTur
                     {
                         var allParticipants = await db.MatchParticipants.AsNoTracking().Where(x => x.MatchId == work.MatchId).ToListAsync(stoppingToken);
                         var lineups = allParticipants.ToDictionary(p => p.Side == "red" ? Side.Red : Side.Black, p => GameJson.Read<FrozenLineup>(p.LineupSnapshot));
-                        var history = config.StrategyVersion == BotConfiguration.PositionalStrategy
+                        var history = config.NeedsHistory
                             ? await BotSearchHistory.LoadAsync(db, work.MatchId, state.Version, stoppingToken) : [];
+                        BotTelemetry.StateRead.Record(Stopwatch.GetElapsedTime(readStarted).TotalSeconds);
+                        started = Stopwatch.GetTimestamp();
                         var decision = new BotEngine(scope.ServiceProvider.GetRequiredService<CommandSkillDispatcher>()).Choose(work.MatchId,
                             state, config == BotConfiguration.Legacy ? BotConfiguration.ForRequest("bot", "medium") : config,
                             GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot), lineups, stoppingToken, history);
@@ -79,6 +80,7 @@ public sealed class BotTurnScheduler(IServiceScopeFactory scopes, ILogger<BotTur
                             work.MatchId, work.Version, config.Difficulty, decision.Nodes, decision.CompletedDepth, decision.BudgetExhausted);
                         continue;
                     }
+                    BotTelemetry.StateRead.Record(Stopwatch.GetElapsedTime(readStarted).TotalSeconds);
                     var moves = new XiangqiRulesEngine().GenerateLegalActions(state);
                     if (moves.Count == 0)
                     {

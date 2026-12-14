@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canPlaceStructure, defaultLineup, lineupPayload, pollRetryDelay, skillTarget } from './api.js';
+import { canPlaceStructure, pollRetryDelay, skillTarget } from './api.js';
+import { defaultLineup, lineupPayload } from './legacyLineup.js';
 
 const catalog = {
   ruleset: { id: 'rules', setupBudget: 50 },

@@ -167,7 +167,7 @@ public sealed class AdminGiftCodeService(AppDbContext db, AdminAuditWriter audit
             RewardHeroId = kind == "hero" ? request.RewardHeroId : null,
             RewardCosmeticId = kind == "cosmetic" ? request.RewardCosmeticId : null,
             RewardCoins = kind == "bundle" ? request.CoinAmount : 0,
-            StartsAt = request.StartsAt ?? now, ExpiresAt = request.ExpiresAt,
+            StartsAt = request.StartsAt?.ToUniversalTime() ?? now, ExpiresAt = request.ExpiresAt?.ToUniversalTime(),
             MaxRedemptions = request.UsageMode == "single_use" ? 1 : request.MaxRedemptions, MaxPerPlayer = 1,
             Audience = request.Audience, UsageMode = request.UsageMode,
             IsActive = request.IsActive ?? true, CreatedBy = actorId, CreatedAt = now, UpdatedAt = now
@@ -191,7 +191,7 @@ public sealed class AdminGiftCodeService(AppDbContext db, AdminAuditWriter audit
             .SingleOrDefaultAsync(ct) ?? throw new ApiException(404, "GIFT_CODE_NOT_FOUND", "The gift code was not found.");
         var before = new { row.IsActive, row.ExpiresAt, row.MaxRedemptions, row.MaxPerPlayer };
         if (request.IsActive.HasValue) row.IsActive = request.IsActive.Value;
-        if (request.ExpiresAt.HasValue) row.ExpiresAt = request.ExpiresAt;
+        if (request.ExpiresAt.HasValue) row.ExpiresAt = request.ExpiresAt.Value.ToUniversalTime();
         if (request.ClearExpiry && request.ExpiresAt.HasValue) throw new ApiException(400, "INVALID_EXPIRY", "Cannot set and clear expiry together.");
         if (request.ClearExpiry) row.ExpiresAt = null;
         if (request.ExpiresAt.HasValue && row.ExpiresAt <= row.StartsAt) throw new ApiException(400, "INVALID_EXPIRY", "Expiry must be after the start time.");

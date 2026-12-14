@@ -38,5 +38,7 @@ public sealed class MatchRuntimeOptions
     public int BotThinkMilliseconds { get; set; } = 250;
     public int BotQueueCapacity { get; set; } = 128;
     public int BotWorkerCount { get; set; } = 1;
+    /// <summary>Các cấp dùng thuật toán mới. Nếu thiếu cấu hình, API bật cả ba cấp cho trận mới.</summary>
+    public string[] UpgradedBotDifficulties { get; set; } = [];
     public int SelectionSeconds { get; set; } = 120;
 }

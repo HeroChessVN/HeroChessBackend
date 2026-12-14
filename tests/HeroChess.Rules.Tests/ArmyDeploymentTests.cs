@@ -17,6 +17,23 @@ public sealed class ArmyDeploymentTests
     }
 
     [Fact] public void RepeatedSoldierIsCountedAsSeparatePiece() => Assert.Empty(ArmyDeployment.Validate(Minimum(), 50, 10));
+    [Theory]
+    [InlineData(PieceClass.Rook)]
+    [InlineData(PieceClass.Elephant)]
+    [InlineData(PieceClass.Horse)]
+    [InlineData(PieceClass.Cannon)]
+    public void FourRowDeploymentReservesPalaceCenterOnlyDuringSetup(PieceClass type)
+    {
+        var entries = Minimum();
+        entries.Add(new(7, Guid.NewGuid(), null, type, 3, new(4, 1)));
+        foreach (var draft in new[] { true, false })
+            Assert.Equal(new ArmyDeploymentError("PALACE_CENTER_OCCUPIED", 7),
+                Assert.Single(ArmyDeployment.Validate(entries, 50, 10, draft)));
+        Assert.Empty(ArmyDeployment.Validate([entries[^1]], 50, 10, draft: true, deploymentVersion: 2));
+        entries[^1] = entries[^1] with { Position = new(3, 1) };
+        Assert.Empty(ArmyDeployment.Validate(entries, 50, 10));
+    }
+
     [Fact] public void MissingScreenIsRejected()
     {
         var entries = Minimum(); entries[3] = entries[3] with { Position = new(2, 3) };

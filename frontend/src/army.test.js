@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   armyPreset,
+  editorMode,
+  replaceHero,
   armyPayload,
   armyIssues,
   deployable,
@@ -26,6 +28,28 @@ const catalog = {
   })),
   teamSkills: [1, 2, 3].map((i) => ({ id: "skill" + i, factionId: null })),
 };
+test("legacy requires explicit schema and fixed slots, unknown deployments stay locked", () => {
+  const old = { armyVersion: 1, slots: Array(16), ruleset: { config: {} } };
+  assert.equal(editorMode(old), "legacy");
+  assert.equal(editorMode({ ...old, armyVersion: undefined }), "unsupported");
+  assert.equal(editorMode({ ...old, ruleset: { config: { armyDeploymentVersion: 4 } } }), "unsupported");
+  assert.equal(editorMode({ ...catalog, armyVersion: 2 }), "army");
+  assert.equal(editorMode({ ...old, armyVersion: 2 }), "unsupported");
+});
+test("an unavailable skill cannot count towards readiness or be saved in a draft", () => {
+  const { entries } = armyPreset(catalog);
+  for (const draft of [false, true])
+    assert.match(armyIssues(catalog, entries, ["skill1", "skill2", "gone"], draft).join(), /không còn/);
+});
+test("changing hero clears its cosmetic and position but keeps entry number", () => {
+  assert.deepEqual(replaceHero({ slotNo: 17, heroId: "a1", cosmeticId: "skin", startX: 3, startY: 0 }, "a2"),
+    { slotNo: 17, heroId: "a2", cosmeticId: null, startX: null, startY: null });
+});
+test("army validator reads the class limits supplied by the server", () => {
+  const { entries, skills } = armyPreset(catalog);
+  const book = { ...catalog, classes: [{ code: "SOLDIER", minCount: 4, maxCount: 7 }] };
+  assert.match(armyIssues(book, entries, skills).join(), /Tốt: cần 4–7/);
+});
 test("six-piece preset screens General and allows repeated historical Soldier with per-piece SP", () => {
   const p = armyPreset(catalog);
   assert.equal(p.entries.length, 6);
@@ -59,6 +83,11 @@ test("four-row preset restores all traditional intersections and validates deplo
   assert.equal(deployable("SOLDIER", 4, 2, book), false);
   assert.equal(deployable("CANNON", 4, 3, book), false);
   assert.equal(deployable("ROOK", 4, 2, book), false);
+  for (const type of ["ROOK", "CANNON", "ELEPHANT", "HORSE"])
+    assert.equal(deployable(type, 4, 1, book), false);
+  const blocked = p.entries.map(e => e.startX === 0 && e.startY === 0 ? { ...e, startX: 4, startY: 1 } : e);
+  for (const draft of [true, false])
+    assert.match(armyIssues(book, blocked, p.skills, draft).join(), /ô giữa cung/);
   assert.equal(nextEntry(book, [], "s").startY, 3);
 });
 test("a pinned v2 catalog keeps three rows", () => {
@@ -66,12 +95,16 @@ test("a pinned v2 catalog keeps three rows", () => {
   const p = armyPreset(book);
   assert.equal(p.entries[3].startY, 2);
   assert.equal(deployable("CANNON", 1, 2, book), false);
+  assert.equal(deployable("CANNON", 4, 1, book), true);
   assert.deepEqual(armyIssues(book, p.entries, p.skills), []);
 });
 test("draft may omit pieces, skills and coordinates; ready cannot", () => {
   assert.deepEqual(armyIssues(catalog, [], [], true), []);
   assert.ok(armyIssues(catalog, [], [], false).length);
   const p = armyPreset(catalog);
+  const guards = p.entries.slice(0, 3);
+  assert.deepEqual(armyIssues(catalog, guards, p.skills, true), []);
+  assert.match(armyIssues(catalog, guards, p.skills).join(" "), /ít nhất 6 quân.*Tốt/);
   p.entries[0].startX = null;
   p.entries[0].startY = null;
   assert.deepEqual(armyIssues(catalog, p.entries, p.skills, true), []);

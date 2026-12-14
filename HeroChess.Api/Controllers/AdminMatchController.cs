@@ -22,8 +22,8 @@ public sealed class AdminMatchController(AdminMatchService matches) : Controller
     [Authorize(Policy = AccountPolicies.AnalyticsRead)]
     public async Task<ActionResult<AdminMatchPageDto>> Matches([FromQuery] string? mode, [FromQuery] string? status,
         [FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to, [FromQuery] Guid? playerId,
-        [FromQuery] string? cursor, [FromQuery] int limit = 50, CancellationToken ct = default) =>
-        Ok(await matches.ListAsync(mode, status, from, to, playerId, cursor, limit, ct));
+        [FromQuery] string? cursor, [FromQuery] int limit = 50, [FromQuery] bool flaggedOnly = false, CancellationToken ct = default) =>
+        Ok(await matches.ListAsync(mode, status, from, to, playerId, cursor, limit, ct, flaggedOnly));
 
     // MatchDetail: Chi tiết trận gồm snapshot luật và lineup đã đóng băng.
     // API: GET /api/v1/admin/matches/{id:guid}.

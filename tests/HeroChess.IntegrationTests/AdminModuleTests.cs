@@ -128,6 +128,10 @@ public sealed partial class AdminModuleTests : IClassFixture<HeroChessFactory>
         Assert.Equal(HttpStatusCode.OK, adjust.StatusCode);
         var adjusted = await adjust.Content.ReadFromJsonAsync<AdminCoinAdjustmentDto>(Json);
         Assert.Equal("250", adjusted!.Amount);
+        var overflow = await admin.PostAsJsonAsync($"/api/v1/admin/players/{playerId}/coins",
+            new AdminCoinAdjustmentRequest(long.MaxValue.ToString(), "overflow"), Json);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, overflow.StatusCode);
+        Assert.Contains("COIN_BALANCE_OVERFLOW", await overflow.Content.ReadAsStringAsync());
 
         var zero = await admin.PostAsJsonAsync($"/api/v1/admin/players/{playerId}/coins",
             new AdminCoinAdjustmentRequest("0", "integration zero"), Json);
@@ -166,6 +170,10 @@ public sealed partial class AdminModuleTests : IClassFixture<HeroChessFactory>
         Assert.Equal("777", updated!.CoinPrice);
         Assert.False(updated.IsInShop);
 
+        var duplicate = new AdminBatchPriceItem(hero.Id, "100");
+        foreach (var items in new[] { new[] { duplicate, duplicate }, new AdminBatchPriceItem[] { null! } })
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync("/api/v1/admin/shop/prices",
+                new AdminBatchPriceRequest(items, "invalid batch"), Json)).StatusCode);
         var batch = await admin.PatchAsJsonAsync("/api/v1/admin/shop/prices", new AdminBatchPriceRequest(
             [new AdminBatchPriceItem(hero.Id, "888"), new AdminBatchPriceItem(Guid.NewGuid(), "999")], "integration batch"), Json);
         Assert.Equal(HttpStatusCode.OK, batch.StatusCode);
@@ -191,7 +199,7 @@ public sealed partial class AdminModuleTests : IClassFixture<HeroChessFactory>
         var code = $"GIFT{Guid.NewGuid():N}"[..20].ToUpperInvariant();
 
         var created = await admin.PostAsJsonAsync("/api/v1/admin/gift-codes", new AdminGiftCodeUpsertRequest(code,
-            "coin", 500, null, null, DateTimeOffset.UtcNow.AddMinutes(-1), null, 1, 1, true, "integration gift"), Json);
+            "coin", 500, null, null, DateTimeOffset.UtcNow.AddMinutes(-1).ToOffset(TimeSpan.FromHours(7)), DateTimeOffset.UtcNow.AddDays(1).ToOffset(TimeSpan.FromHours(7)), 1, 1, true, "integration gift"), Json);
         Assert.Equal(HttpStatusCode.OK, created.StatusCode);
         var gift = await created.Content.ReadFromJsonAsync<AdminGiftCodeDto>(Json);
         Assert.Equal(1, gift!.MaxRedemptions);
@@ -240,6 +248,9 @@ public sealed partial class AdminModuleTests : IClassFixture<HeroChessFactory>
         Assert.Equal(HttpStatusCode.OK, created.StatusCode);
         var limited = await created.Content.ReadFromJsonAsync<AdminAccountDto>(Json);
 
+        foreach (var grants in new[] { Array.Empty<string>(), new[] { "*", "read" } })
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync($"/api/v1/admin/accounts/{limited!.Id}/permissions",
+                new AdminUpdatePermissionsRequest(grants), Json)).StatusCode);
         var limitedClient = await Login(restrictedEmail, restrictedPassword);
         Assert.Equal(HttpStatusCode.OK, (await limitedClient.GetAsync("/api/v1/admin/stats")).StatusCode);
         var denied = await limitedClient.GetAsync("/api/v1/admin/players");
@@ -304,6 +315,11 @@ public sealed partial class AdminModuleTests : IClassFixture<HeroChessFactory>
 
         var skills = await admin.GetFromJsonAsync<IReadOnlyList<AdminSkillDto>>("/api/v1/admin/skills", Json);
         Assert.NotNull(skills);
+        foreach (var uses in new[] { 0, 32768 })
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync($"/api/v1/admin/skills/{skills.First().Id}",
+                new AdminSkillUpdateRequest(null, null, null, uses, null, "invalid uses"), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync("/api/v1/admin/matches?from=2026-12-02&to=2026-12-01")).StatusCode);
+        (await admin.GetAsync("/api/v1/admin/matches?from=2026-01-01T00:00:00%2B07:00")).EnsureSuccessStatusCode();
 
         var factions = await admin.GetFromJsonAsync<IReadOnlyList<AdminFactionDto>>("/api/v1/admin/factions", Json);
         Assert.NotNull(factions);

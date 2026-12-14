@@ -13,7 +13,7 @@ namespace HeroChess.Api.Controllers;
 [ApiController, Authorize(Policy = AccountPolicies.Player), Route("api/v1/matches/{matchId:guid}")]
 public sealed class MatchSelectionController(MatchSelectionService service, MatchSelectionLifetime lifetime, ICurrentUser current) : ControllerBase
 {
-    // Get: Đọc đội đã chọn và trạng thái xác nhận của hai phe; ownLineupId/revision chỉ có ở phe người gọi.
+    // Get: Đọc đội của mình và trạng thái xác nhận hai bên. Kỹ năng chỉ huy đối thủ chỉ hiện sau khi cả hai xác nhận.
     // API: GET /api/v1/matches/{matchId:guid}/selection.
     // Luồng: MatchSelectionController.Get → MatchSelectionService.GetAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
     [HttpGet("selection")] public async Task<ActionResult<MatchSelectionDto>> Get(Guid matchId, CancellationToken ct) => Ok(await service.GetAsync(current.UserId, matchId, ct));

@@ -48,17 +48,27 @@ public sealed class LineupValidator(AppDbContext db, IOptions<MatchRuntimeOption
         var errors = new List<LineupValidationError>();
         if (request.Entries is null || request.Skills is null || request.Entries.Any(x => x is null) || request.Skills.Any(x => x is null))
             return new(0, 0, new[] { new LineupValidationError("INVALID_COLLECTION", "Entries and skills must be non-null lists without null items.") }, new Dictionary<int, string>());
-        var ruleset = await db.Rulesets.AsNoTracking().SingleOrDefaultAsync(x => x.Id == request.RulesetId && (x.IsActive || allowInactive), cancellationToken);
-        if (ruleset is null) errors.Add(new("RULESET_UNAVAILABLE", "The selected ruleset is not active."));
-        var budget = ruleset?.SetupBudget ?? 0;
+        var ruleset = await db.Rulesets.AsNoTracking().SingleOrDefaultAsync(x => x.Id == request.RulesetId, cancellationToken);
         var release = ruleset is null ? null : await db.GameReleases.AsNoTracking().SingleOrDefaultAsync(x => x.RulesetId == ruleset.Id && x.Status == "published", cancellationToken);
         var asymmetric = release?.SchemaVersion >= 2;
-        var balance = await ReleaseBalance.ReadAsync(db, request.RulesetId, cancellationToken);
+        // Luật hết hiệu lực hoặc thiếu bản phát hành Army không được rơi về 16 ô legacy.
+        if (ruleset is null || (!ruleset.IsActive && !allowInactive) ||
+            (!asymmetric && ruleset.Config.RootElement.TryGetProperty("armyDeploymentVersion", out _)))
+        {
+            var selected = request.Entries.ToLookup(e => e.HeroId);
+            var total = release is null ? 0 : GameJson.Read<ReleaseBalance>(release.BalanceSnapshot).Heroes
+                .Sum(h => h.SetupPoints * selected[h.Id].Count());
+            return new(total, ruleset?.SetupBudget ?? 0, [new("RULESET_UNAVAILABLE",
+                "Reload the catalog and copy older armies to the current ruleset.")], new Dictionary<int, string>());
+        }
+        var budget = ruleset.SetupBudget;
+        var balance = release is null ? await ReleaseBalance.CaptureAsync(db, cancellationToken)
+            : GameJson.Read<ReleaseBalance>(release.BalanceSnapshot);
         if (request.IsDraft && !asymmetric) errors.Add(new("DRAFT_UNSUPPORTED", "Drafts require the asymmetric ruleset."));
         if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 80)
             errors.Add(new("INVALID_NAME", "Lineup name must contain 1 to 80 characters."));
 
-        var slots = await db.LineupSlots.AsNoTracking().ToDictionaryAsync(x => (int)x.SlotNo, x => x.ClassCode, cancellationToken);
+        var slots = asymmetric ? new Dictionary<int, string>() : await db.LineupSlots.AsNoTracking().ToDictionaryAsync(x => (int)x.SlotNo, x => x.ClassCode, cancellationToken);
         if (!asymmetric && request.Entries.Count != 16) errors.Add(new("ENTRY_COUNT", "A lineup must contain exactly 16 entries."));
         foreach (var duplicate in request.Entries.GroupBy(x => x.SlotNo).Where(x => x.Count() > 1))
             errors.Add(new("DUPLICATE_SLOT", "A lineup slot may only be used once.", duplicate.Key));
@@ -84,7 +94,7 @@ public sealed class LineupValidator(AppDbContext db, IOptions<MatchRuntimeOption
             errors.AddRange(ArmyDeployment.Validate(army, config.SetupBudget, config.HeroSpMaximum, request.IsDraft, deployment)
                 .Select(e => new LineupValidationError(e.Code, DeploymentMessage(e.Code, deployment), e.EntryNo)));
         }
-        var timing = ruleset is null ? 1 : SkillTiming.Version(ruleset.Config.RootElement);
+        var timing = SkillTiming.Version(ruleset.Config.RootElement);
         if (timing == 0) errors.Add(new("INVALID_SKILL_CONFIG", "The ruleset timing version is unsupported."));
         if (timing >= 2 && runtime.Value.HeroTraitsEnabled && heroes.Values.Any(h => h.Trait is { } t &&
             !SkillTiming.ValidHero(t.ImplementationKey, t.Parameters.RootElement)))
@@ -99,7 +109,7 @@ public sealed class LineupValidator(AppDbContext db, IOptions<MatchRuntimeOption
             if (!owned.Contains(hero.Id)) errors.Add(new("HERO_NOT_OWNED", "The selected hero is not owned.", entry.SlotNo));
         }
 
-        // 5 ô Tốt phải cùng cosmetic/model
+        // Chỉ đội hình cố định phiên bản 1 yêu cầu cả năm Tốt dùng cùng cosmetic.
         var soldierEntries = request.Entries.Where(x => slots.GetValueOrDefault(x.SlotNo) == "SOLDIER").ToList();
         if (!asymmetric && soldierEntries.Count == 5)
         {
@@ -124,7 +134,7 @@ public sealed class LineupValidator(AppDbContext db, IOptions<MatchRuntimeOption
         }
 
         var totalSp = request.Entries.Where(x => heroes.ContainsKey(x.HeroId)).Sum(x => heroes[x.HeroId].SetupPoints);
-        if (ruleset is not null && totalSp > ruleset.SetupBudget) errors.Add(new("SP_BUDGET_EXCEEDED", $"Lineup costs {totalSp} SP but the budget is {ruleset.SetupBudget}."));
+        if (!asymmetric && totalSp > budget) errors.Add(new("SP_BUDGET_EXCEEDED", $"Lineup costs {totalSp} SP but the budget is {budget}."));
 
         if (request.Skills.Count > 3 || (!request.IsDraft && request.Skills.Count != 3)) errors.Add(new("SKILL_COUNT", "A lineup must contain exactly three team skills."));
         if (request.Skills.Select(x => x.SlotNo).Distinct().Count() != request.Skills.Count || request.Skills.Any(x => x.SlotNo is < 1 or > 3))
@@ -153,10 +163,11 @@ public sealed class LineupValidator(AppDbContext db, IOptions<MatchRuntimeOption
     private static string DeploymentMessage(string code, int deployment) => code switch
     {
         "POSITION_REQUIRED" => "Place every piece before marking the army ready.",
+        "PALACE_CENTER_OCCUPIED" => "Leave the palace center empty at column 5, row 2 in front of the General.",
         "INVALID_DEPLOYMENT" => "This piece is outside its deployment zone.",
         "DUPLICATE_POSITION" => "Only one piece may occupy an intersection.",
         "GENERAL_SCREEN_REQUIRED" => $"Place a Soldier at column 5, row {deployment + 1} in front of the General.",
-        "ENTRY_COUNT" => "An army requires 6 to 20 pieces.",
+        "ENTRY_COUNT" => "A ready army needs 6–20 pieces including 1 General, 2 Advisors and 3–7 Soldiers. Drafts may contain up to 20 pieces.",
         "DUPLICATE_HERO" or "DUPLICATE_CHARACTER" => "Only Soldiers may repeat a Hero or historical character.",
         "SP_BUDGET_EXCEEDED" => "The army exceeds the release SP budget.",
         "HERO_SP_OUT_OF_RANGE" => "Hero SP is outside this release's limits.",

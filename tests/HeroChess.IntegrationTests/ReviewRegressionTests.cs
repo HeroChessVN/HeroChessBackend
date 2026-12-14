@@ -75,6 +75,7 @@ public sealed partial class MatchFlowTests
         Assert.Equal(HttpStatusCode.NotFound, (await outsider.Client.DeleteAsync($"/api/v1/matches/{id}/selection")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await red.Client.DeleteAsync($"/api/v1/matches/{id}/selection")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await red.Client.DeleteAsync($"/api/v1/matches/{id}/selection")).StatusCode);
+        await AssertUnstartedMatchHasNoResult(id);
         // Hủy selection giải phóng trạng thái bận, nhưng phải tạo lại đội đã xóa trước khi được mở trận mới.
         var redId = (await red.Client.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!.UserId;
         await AssertLineupRequired(red.Client, "/api/v1/matchmaking/tickets", new CreateMatchmakingTicketRequest("bot"), redId);
@@ -87,11 +88,39 @@ public sealed partial class MatchFlowTests
         }
     }
 
+    private async Task AssertUnstartedMatchHasNoResult(Guid matchId)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var match = await db.Matches.Include(x => x.Participants).SingleAsync(x => x.Id == matchId);
+        Assert.Equal("cancelled", match.Status);
+        Assert.Null(match.StartedAt);
+        Assert.Null(match.Result);
+        Assert.NotNull(match.SettledAt);
+        Assert.False(await db.CoinTransactions.AnyAsync(t => t.MatchId == matchId));
+        var ids = match.Participants.Select(p => p.PlayerId!.Value).ToArray();
+        var ratings = await db.Ratings.Where(r => ids.Contains(r.PlayerId)).ToDictionaryAsync(r => r.PlayerId);
+        Assert.All(match.Participants, p =>
+        {
+            Assert.Equal(0, p.CoinReward);
+            // EloBefore đã được ghi khi ghép Ranked. Không được thay đổi rating của hai tài khoản mới.
+            var rating = ratings[p.PlayerId!.Value];
+            Assert.Equal(p.EloBefore, rating.Elo);
+            Assert.Equal(0, rating.GamesPlayed);
+            Assert.Null(p.EloAfter);
+        });
+    }
+
     [Fact]
     // Malformed_actions_return_400_without_state_changes: JSON sai kiểu/shape trả 400 và không sửa state.
     public async Task Malformed_actions_return_400_without_state_changes()
     {
         var (id, red, black) = await Ranked();
+        foreach (var bad in new[] { (Guid.Empty, 0), (Guid.NewGuid(), -1) })
+        {
+            var command = new MatchCommandRequest(bad.Item1, bad.Item2, JsonSerializer.SerializeToElement(new { type = "resign" }));
+            Assert.Equal(HttpStatusCode.BadRequest, (await red.Client.PostAsJsonAsync($"/api/v1/matches/{id}/commands", command, Json)).StatusCode);
+        }
         foreach (var json in new[] { "null", "[]", "{\"type\":3}", "{\"type\":\"move\",\"pieceId\":\"bad\",\"to\":{\"x\":0,\"y\":1}}", "{\"type\":\"undo\",\"targetSequence\":\"x\"}",
             "{\"type\":\"team_skill\"}", "{\"type\":\"team_skill\",\"slot\":\"1\"}", "{\"type\":\"team_skill\",\"slot\":null}",
             "{\"type\":\"team_skill\",\"slot\":{}}", "{\"type\":\"team_skill\",\"slot\":[]}",
@@ -268,6 +297,7 @@ public sealed partial class MatchFlowTests
             Assert.NotNull((await db.Matches.SingleAsync(x => x.Id == terminalId)).SettledAt);
             Assert.Equal("selection_timeout", (await db.Matches.SingleAsync(x => x.Id == expiredId)).EndReason);
         }
+        await AssertUnstartedMatchHasNoResult(expiredId);
         var after = (await red.Client.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!;
         Assert.Equal(before.CoinBalance, after.CoinBalance); Assert.Equal(before.Elo, after.Elo);
         foreach (var player in new[] { expiredRed, red, black })

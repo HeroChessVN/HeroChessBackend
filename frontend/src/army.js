@@ -8,7 +8,7 @@ export const classNames = {
   HORSE: "Mã",
   SOLDIER: "Tốt",
 };
-export const classLimits = {
+const defaultLimits = {
   GENERAL: [1, 1],
   ADVISOR: [2, 2],
   ELEPHANT: [0, 4],
@@ -19,8 +19,30 @@ export const classLimits = {
 };
 export const deploymentVersion = (catalog) =>
   catalog?.ruleset?.config?.armyDeploymentVersion;
+export function editorMode(catalog) {
+  const version = deploymentVersion(catalog);
+  if ([2, 3].includes(version) && [undefined, 2].includes(catalog?.armyVersion))
+    return "army";
+  if (catalog?.armyVersion === 1 && version == null && catalog.slots?.length === 16)
+    return "legacy";
+  return "unsupported";
+}
+
+export function classLimits(catalog, code) {
+  const row = catalog.classes?.find((c) => c.code === code);
+  return Number.isInteger(row?.minCount) && Number.isInteger(row?.maxCount)
+    ? [row.minCount, row.maxCount]
+    : defaultLimits[code] ?? [0, 0];
+}
+
+export function replaceHero(entry, heroId) {
+  return { ...entry, heroId, cosmeticId: null, startX: null, startY: null };
+}
+
 export const soldierY = (catalog) => deploymentVersion(catalog) === 2 ? 2 : 3;
+export const reservedCenter = (x, y, catalog) => deploymentVersion(catalog) === 3 && x === 4 && y === 1;
 export function deployable(type, x, y, catalog) {
+  if (reservedCenter(x, y, catalog)) return false;
   if (!Number.isInteger(x) || x < 0 || x > 8 || !Number.isInteger(y))
     return false;
   if (type === "GENERAL") return x === 4 && y === 0;
@@ -140,9 +162,11 @@ export function armyIssues(catalog, entries, skills, isDraft = false) {
   );
   const sp = chosen.reduce((n, h) => n + (h?.setupPoints || 0), 0);
   if (sp > catalog.ruleset.setupBudget) errors.push("Tổng SP vượt ngân sách.");
-  if (entries.length > 20 || (!isDraft && entries.length < 6))
-    errors.push("Đội sẵn sàng cần 6–20 quân.");
-  for (const [code, [min, max]] of Object.entries(classLimits)) {
+  if (entries.length > 20) errors.push("Đội hình có tối đa 20 quân.");
+  if (!isDraft && entries.length < 6)
+    errors.push("Cần ít nhất 6 quân để ra trận. Bạn có thể lưu nháp trước.");
+  for (const code of Object.keys(classNames)) {
+    const [min, max] = classLimits(catalog, code);
     const n = chosen.filter((h) => h?.classCode === code).length;
     if (n > max || (!isDraft && n < min))
       errors.push(classNames[code] + ": cần " + min + "–" + max + " quân.");
@@ -162,7 +186,9 @@ export function armyIssues(catalog, entries, skills, isDraft = false) {
       if (!isDraft) errors.push("Quân #" + e.slotNo + " chưa đặt vị trí.");
       return;
     }
-    if (!deployable(h?.classCode, e.startX, e.startY, catalog))
+    if (reservedCenter(e.startX, e.startY, catalog))
+      errors.push("Quân #" + e.slotNo + " phải rời ô giữa cung ngay trước Tướng (cột 5, hàng 2).");
+    else if (!deployable(h?.classCode, e.startX, e.startY, catalog))
       errors.push("Quân #" + e.slotNo + " nằm ngoài vùng triển khai.");
     if (
       entries.some(
@@ -186,6 +212,8 @@ export function armyIssues(catalog, entries, skills, isDraft = false) {
     (!isDraft && selected.length !== 3)
   )
     errors.push("Cần 3 kỹ năng khác nhau khi lưu sẵn sàng.");
+  if (selected.some((id) => !catalog.teamSkills.some((s) => s.id === id)))
+    errors.push("Kỹ năng không còn trong danh sách. Hãy bỏ hoặc thay kỹ năng đó.");
   const factionSkills = selected
     .map((id) => catalog.teamSkills.find((s) => s.id === id))
     .filter((s) => s?.factionId);

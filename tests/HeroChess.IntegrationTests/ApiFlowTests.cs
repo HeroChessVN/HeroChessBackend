@@ -25,8 +25,12 @@ public sealed class ApiFlowTests : IClassFixture<HeroChessFactory>
     // Registered_player_can_authenticate_read_catalog_and_save_lineup_atomically: Kiểm tra auth, refresh token, catalog, tạo/sửa đội hình, revision conflict và validation.
     public async Task Registered_player_can_authenticate_read_catalog_and_save_lineup_atomically()
     {
-        var web = await _client.GetStringAsync("/");
-        Assert.Contains("Hero Chess prototype", web);
+        using var page = await _client.GetAsync("/");
+        page.EnsureSuccessStatusCode();
+        Assert.Equal("/react/", page.RequestMessage?.RequestUri?.AbsolutePath);
+        var web = await page.Content.ReadAsStringAsync();
+        Assert.Contains("<div id=\"root\"></div>", web);
+        Assert.Contains("src=\"/react/assets/", web);
         var anonymous = await _client.GetAsync("/api/v1/me");
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
 
@@ -44,6 +48,8 @@ public sealed class ApiFlowTests : IClassFixture<HeroChessFactory>
         var catalog = await _client.GetFromJsonAsync<CatalogDto>("/api/v1/catalog", Json);
         Assert.NotNull(me);
         Assert.NotNull(catalog);
+        Assert.Equal(1, catalog.ArmyVersion);
+        Assert.Equal(16, catalog.Slots.Count);
         Assert.True(catalog.Heroes.Count(x => x.IsOwned) >= 16);
         Assert.All(new[] { "tran-binh-trong-elephant", "bui-thi-xuan-elephant", "da-tuong-elephant" },
             code => Assert.Contains(catalog.Heroes, x => x.Code == code && x.IsOwned));

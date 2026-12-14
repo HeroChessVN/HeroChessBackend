@@ -77,7 +77,7 @@ public sealed partial class UserMigrationTests
             var copy = await service.CopyToCurrentAsync(player, sourceId, default);
             Assert.True(copy.IsDraft); Assert.False(copy.IsValid); Assert.NotEqual(sourceId, copy.Id);
             Assert.Equal(16, copy.Entries.Count); Assert.Equal(3, copy.Skills.Count);
-            Assert.Contains(copy.ValidationErrors, e => e.Code == "SP_BUDGET_EXCEEDED");
+            Assert.Single(copy.ValidationErrors, e => e.Code == "SP_BUDGET_EXCEEDED");
             Assert.Equal(16, copy.Entries.Count(e => e.StartX != null));
             Assert.Equal(5, copy.Entries.Count(e => e.StartY == 3));
             Assert.False((await db.Lineups.SingleAsync(x => x.Id == sourceId)).IsDraft);

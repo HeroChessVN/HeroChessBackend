@@ -12,7 +12,11 @@ namespace HeroChess.Api.Services;
 /// Kết quả chọn hành động bot kèm số node đã đếm, độ sâu hoàn tất và cờ chạm ngân sách; action có thể rỗng khi không
 /// chọn được.
 /// </summary>
-public sealed record BotDecision(JsonElement? Action, int Nodes, int CompletedDepth, bool BudgetExhausted);
+public sealed record BotDecision(JsonElement? Action, int Nodes, int CompletedDepth, bool BudgetExhausted)
+{
+    public string? IncompleteReason { get; init; }
+    public int ExtensionNodes { get; init; }
+}
 
 /// <summary>
 /// Chọn/mô phỏng hành động bot và dựng biến thể Lam Sơn trên GameState clone; dùng luật chung, profile frozen và ngân
@@ -111,6 +115,8 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
             throw new InvalidDataException("Tactical bot cannot search legacy hidden or trait states.");
         var state = MatchTurnRules.Prepare(original.Clone());
         state.RiverSnares.RemoveAll(trap => trap.Owner != state.SideToMove);
+        if (config.IsUpgrade)
+            return ChooseUpgraded(matchId, state, config, rules, lineups, history ?? [], ct);
         if (config.StrategyVersion == BotConfiguration.PositionalStrategy)
         {
             var budgetStart = _clock.GetTimestamp();

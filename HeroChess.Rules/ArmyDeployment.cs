@@ -7,9 +7,16 @@ public sealed record ArmyEntry(int EntryNo, Guid HeroId, Guid? CharacterId, Piec
 /// <summary>Lỗi bố trí, có thể gắn với một quân cụ thể.</summary>
 public sealed record ArmyDeploymentError(string Code, int? EntryNo = null);
 
-/// <summary>Luật triển khai bất đối xứng, dùng chung cho BE và kiểm tra giao diện Unity.</summary>
+/// <summary>Luật bố trận bất đối xứng do máy chủ kiểm tra khi lưu và sử dụng đội hình.</summary>
 public static class ArmyDeployment
 {
+    /// <summary>Giới hạn quân của từng hệ, dùng chung cho catalog và kiểm tra đội hình.</summary>
+    public static (int Min, int Max) ClassLimits(PieceClass type) => type switch
+    {
+        PieceClass.General => (1, 1), PieceClass.Advisor => (2, 2),
+        PieceClass.Rook => (0, 3), PieceClass.Soldier => (3, 7), _ => (0, 4)
+    };
+
     /// <summary>Kiểm số quân, vị trí, SP và trùng nhân vật. Draft được thiếu quân/vị trí nhưng không được vượt giới hạn.</summary>
     public static IReadOnlyList<ArmyDeploymentError> Validate(IReadOnlyList<ArmyEntry> entries,
         int budget, int heroSpMaximum, bool draft = false, int deploymentVersion = 3)
@@ -23,11 +30,7 @@ public static class ArmyDeployment
             if (group.Key is < 1 or > 20 || group.Count() > 1) errors.Add(new("INVALID_ENTRY_NUMBER", group.Key));
         foreach (PieceClass type in Enum.GetValues(typeof(PieceClass)))
         {
-            var (min, max) = type switch
-            {
-                PieceClass.General => (1, 1), PieceClass.Advisor => (2, 2),
-                PieceClass.Rook => (0, 3), PieceClass.Soldier => (3, 7), _ => (0, 4)
-            };
+            var (min, max) = ClassLimits(type);
             var count = entries.Count(x => x.Class == type);
             if (count > max || (!draft && count < min)) errors.Add(new("CLASS_COUNT_" + type.ToString().ToUpperInvariant()));
         }
@@ -51,6 +54,9 @@ public static class ArmyDeployment
                 _ => position.Y is 0 or 1
             });
             if (!allowed) errors.Add(new("INVALID_DEPLOYMENT", entry.EntryNo));
+            // BR-DEP-11 chỉ áp dụng lúc bố trí bốn hàng. Trong trận, ô giữa cung vẫn đi được.
+            else if (deploymentVersion == 3 && position == new BoardPoint(4, 1))
+                errors.Add(new("PALACE_CENTER_OCCUPIED", entry.EntryNo));
         }
         foreach (var group in entries.Where(x => x.Position.HasValue).GroupBy(x => x.Position).Where(x => x.Count() > 1))
             foreach (var entry in group) errors.Add(new("DUPLICATE_POSITION", entry.EntryNo));
