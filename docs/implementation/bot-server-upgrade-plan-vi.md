@@ -33,7 +33,7 @@ Một ply là hành động của một bên. Ví dụ Hard đi A, người chơ
 | Cấp | Strategy | Depth / width / nodes / ms mềm | Điểm yếu cần tái hiện |
 |---|---|---|---|
 | Easy | tactical-v1 | 0 / 16 / 32 / 50 | Bốc theo hash matchId, version, strategy từ nước thường và skill đã thử. Nước thường không được chấm. Width 16 không giới hạn tổng số nước thường ở đây. |
-| Medium | tactical-v1 | 1 / 12 / 64 / 100 | Evaluate chủ yếu dùng SP × 100, Tốt tiến và chiếu. Chưa trừ nguy cơ ăn lại ở profile này. Candidates có thể bổ sung tới 8 skill ngoài nước thường. |
+| Medium | tactical-v1 | 1 / 12 / 64 / 100 | Evaluate dùng giá trị quân theo hệ và Trait, Tốt tiến và chiếu. Chưa trừ nguy cơ ăn lại ở profile này. Candidates có thể bổ sung tới 8 skill ngoài nước thường. |
 | Hard | tactical-v4 | 2 / 8 / 256 / 200 | Xét sâu tối đa 4 gốc tốt nhất, 2 phản ứng mỗi gốc. Đòn ăn quân được ước lượng riêng qua ExchangeLoss. Đợt xét sâu lọc nước ăn khỏi danh sách phản ứng thường. |
 
 Theo [benchmark Army v2](army-v2-verification.md), thế 20–20 có p95 Easy 2,7 ms, Medium 68,6 ms, Hard 207,2 ms. Có mẫu Hard chỉ xong 1 ply. Mỗi cấp chỉ 5 mẫu/thế, chạy tuần tự trên máy local. Đo lại trước khi kết luận. Ưu tiên chất lượng trong cùng ngân sách, chưa tăng thời gian chờ của người chơi.
@@ -91,8 +91,8 @@ Tính cho mỗi bên rồi lấy điểm bot trừ điểm đối thủ. Thử t
 
 | Thành phần | Giá trị khởi đầu | Mục đích |
 |---|---|---|
-| Quân còn sống | 80% giá trị theo class + 20% × SP × 100, làm tròn một lần | Đỡ lệ thuộc giá dựng đội hình. So sánh với mốc SP × 100. |
-| Giá trị class | Xe 900, Pháo 450, Mã 400, Tượng 200, Sĩ 200, Tốt 100. Tướng xử lý qua an toàn và Result | Điểm nội bộ để thử nghiệm, không đổi giá SP trong DB. Kiểm riêng hero có trait mạnh. |
+| Quân còn sống | Giá trị hệ quân + một khoản thưởng theo Trait | Dùng chung cho bot, Lam Sơn và phân tích replay. Đổi SP trong catalog không đổi giá trị chiến thuật. |
+| Giá trị class | Xe 900, Pháo 450, Mã 400, Tượng 200, Sĩ 200, Tốt 100. Tướng 10.000, thắng thua theo Result | Điểm nội bộ để thử nghiệm, không đổi giá SP trong DB. Kiểm riêng hero có trait mạnh. |
 | Vị trí | Dựa vào PositionValue, chặn tổng mỗi bên trong ±60 | Mở đường cho Xe, phát triển Mã, đưa Tốt qua sông. Tránh thưởng hai lần cùng một bước tiến. |
 | Cơ động | +1 mỗi 2 nước hợp lệ, tối đa 20 | Phân biệt quân bị kẹt với quân có nhiều lựa chọn. Dùng lại danh sách đã sinh. |
 | An toàn Tướng | −35 nếu đang bị chiếu, +2 mỗi ô thoát an toàn, tối đa +8 | Kiểm cả đường thoát bị cản. Chiếu chưa đồng nghĩa thắng. |
@@ -124,7 +124,7 @@ Kiểm danh sách ImplementationKey thực tế trước khi hứa bot sử dụ
 1. Chấm tối đa 12 gốc theo B2. Ưu tiên hoàn tất lượt chấm nông trước khi dùng node còn lại kiểm tra đổi quân. Mỗi gốc có ước lượng rủi ro từ replies.
 2. Với tối đa 4 gốc triển vọng, thử tối đa 2 đòn ăn nguy hiểm nhất của đối phương và 1 cách ăn lại hợp lệ cho mỗi đòn. Ưu tiên đòn ăn quân vừa đi và đòn ăn quân giá trị cao ở chỗ khác. Dùng Simulate để xử lý Khiên, trói và cản đường.
 3. Điểm cuối = điểm nông − tổn thất ròng lớn nhất còn lại sau khi mình đáp trả. Với mỗi đòn, lấy giá trị quân mình mất trừ giá trị thu hồi được, chặn dưới ở 0. Lấy mức lớn nhất giữa các đòn, kể cả ước lượng bảo thủ cho đòn chưa thử. Thay ước lượng cũ khi đã có kết quả, không trừ hai lần. Kết quả kết thúc thật được xét trước phép tính vật chất.
-4. Ví dụ đơn giản theo thang class, Xe ăn Tốt được 100 nhưng bị Xe địch ăn lại mất 900, không thể bắt lại thì lỗ 800. Nếu mình bắt lại được Xe địch, phần mất ròng của lượt phản công bằng 0. Dùng giá trị pha SP trong triển khai.
+4. Ví dụ đơn giản theo thang class, Xe ăn Tốt được 100 nhưng bị Xe địch ăn lại mất 900, không thể bắt lại thì lỗ 800. Nếu mình bắt lại được Xe địch, phần mất ròng của lượt phản công bằng 0. Với Hero có Trait, dùng cả phần thưởng của quân bị ăn khi tính chênh lệch.
 5. Test bỏ mồi Tốt có bảo vệ, nhận đổi quân có lời, phát triển khi yên, không tự chặn đường thoát và tránh đảo Xe khi có lựa chọn tương đương. Khi cắt giữa lượt kiểm tra, dùng bảng điểm nông có phạt rủi ro nhất quán.
 
 ## 9. B5 | Hard tính được nước chuẩn bị

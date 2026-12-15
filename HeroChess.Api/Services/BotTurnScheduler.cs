@@ -92,7 +92,7 @@ public sealed class BotTurnScheduler(IServiceScopeFactory scopes, ILogger<BotTur
                         else outcome = "no_action";
                         continue;
                     }
-                    var chosen = moves.OrderByDescending(x => x.CapturedPieceId is null ? -1 : state.Pieces.Single(p => p.PieceId == x.CapturedPieceId).SetupPoints)
+                    var chosen = moves.OrderByDescending(x => x.CapturedPieceId is null ? -1 : BotEngine.TacticalValue(state.Pieces.Single(p => p.PieceId == x.CapturedPieceId)))
                         .ThenBy(x => x.PieceId).ThenBy(x => x.To.X).ThenBy(x => x.To.Y).First();
                     if (Stopwatch.GetElapsedTime(started) > TimeSpan.FromMilliseconds(options.Value.BotThinkMilliseconds))
                         logger.LogWarning("Bot search exceeded its {Budget} ms budget for match {MatchId}.", options.Value.BotThinkMilliseconds, work.MatchId);

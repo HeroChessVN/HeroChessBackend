@@ -32,7 +32,7 @@ public sealed partial class BotEngine
             var score = Evaluate(next, actor);
             // Phản ứng nguy hiểm nhất trong các nước ăn lại, rồi thử thêm nước đáp trả ưu tiên.
             var captures = replies.Where(r => r.CapturedPieceId != null)
-                .OrderByDescending(r => next.Pieces.Single(p => p.PieceId == r.CapturedPieceId).SetupPoints);
+                .OrderByDescending(r => TacticalValue(next.Pieces.Single(p => p.PieceId == r.CapturedPieceId)));
             var responses = captures.Take(2).Concat(replies.Where(r => r.CapturedPieceId == null).Take(1));
             var complete = true;
             var check = false;

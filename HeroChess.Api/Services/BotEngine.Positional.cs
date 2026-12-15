@@ -100,7 +100,7 @@ public sealed partial class BotEngine
         var endangered = _rules.GenerateLegalActions(state, enemy).Where(x => x.CapturedPieceId is not null)
             .Select(x => x.CapturedPieceId!.Value).ToHashSet();
         return legal.OrderBy(x => x.InterceptedByStake)
-            .ThenByDescending(x => x.CapturedPieceId is not null ? 1000 + state.Pieces.Single(p => p.PieceId == x.CapturedPieceId).SetupPoints * 100 :
+            .ThenByDescending(x => x.CapturedPieceId is not null ? 1000 + TacticalValue(state.Pieces.Single(p => p.PieceId == x.CapturedPieceId)) :
                 (endangered.Contains(x.PieceId) ? 80 : 0) + PositionValue(state.Pieces.Single(p => p.PieceId == x.PieceId), x.To) -
                 PositionValue(state.Pieces.Single(p => p.PieceId == x.PieceId), x.From))
             .ThenBy(x => x.From.X).ThenBy(x => x.From.Y).ThenBy(x => x.To.X).ThenBy(x => x.To.Y).ToArray();
@@ -147,9 +147,9 @@ public sealed partial class BotEngine
                 m.From.Y == m.To.Y && point.Y == m.From.Y && Between(point.X, m.From.X, m.To.X))
                 .Select(Value).DefaultIfEmpty(-1).Max();
         }
-        // Cho điểm quân đang bị đe dọa: Tướng 1.000, các quân khác SP nhân 100; dùng xếp target phòng thủ.
+        // Cho điểm quân đang bị đe dọa: Tướng 1.000, các quân khác theo giá trị chiến thuật; dùng xếp target phòng thủ.
         int Value(LegalMove capture) => state.Pieces.Single(p => p.PieceId == capture.CapturedPieceId) is { Class: PieceClass.General } ? 1000 :
-            state.Pieces.Single(p => p.PieceId == capture.CapturedPieceId).SetupPoints * 100;
+            TacticalValue(state.Pieces.Single(p => p.PieceId == capture.CapturedPieceId));
         // Kiểm số nguyên nằm hẳn giữa hai đầu mút, dùng xác định ô skill có chắn đường ăn ngang/dọc hay không.
         static bool Between(int n, int a, int b) => n > Math.Min(a, b) && n < Math.Max(a, b);
     }
@@ -187,7 +187,7 @@ public sealed partial class BotEngine
             var mobility = side == state.SideToMove ? replies : _rules.GenerateLegalActions(state, side);
             positional += Math.Min(20, mobility.Count / 2);
             positional -= pieces.Where(p => p.Effects.Any(e => e.Code == FactionSkillHandler.Rooted && e.RemainingTurns > 0))
-                .Sum(p => Math.Min(20, p.SetupPoints * 3));
+                .Sum(RootPenalty);
             var general = pieces.FirstOrDefault(p => p.Class == PieceClass.General);
             if (general is not null)
             {

@@ -160,15 +160,33 @@ public sealed partial class BotEngine
 
     private static string Win(Side side) => side == Side.Red ? "red_win" : "black_win";
 
-    /// <summary>Giá trị chiến thuật pha 80% class và 20% SP; không thay đổi giá trong catalog.</summary>
-    private static int UpgradeValue(PieceState piece)
+    /// <summary>Giá trị quân dùng chung cho bot và Lam Sơn. Mỗi quân chỉ nhận thưởng một lần theo cơ chế Trait.</summary>
+    internal static int TacticalValue(PieceState piece)
     {
         var basis = piece.Class switch
         {
             PieceClass.General => 10000, PieceClass.Rook => 900, PieceClass.Cannon => 450,
             PieceClass.Horse => 400, PieceClass.Advisor or PieceClass.Elephant => 200, _ => 100
         };
-        return basis * 4 / 5 + piece.SetupPoints * 20;
+        // Snapshot cũ có thể chỉ lưu khóa di chuyển. Điểm vị trí được tính riêng trên bàn.
+        var bonus = (piece.TraitImplementationKey ?? piece.MovementImplementationKey) switch
+        {
+            "general.king_move" or SkillKeys.AdvisorPalaceStep => 30,
+            "general.orthogonal_range_1_no_palace" or "elephant.river_crossing" => 50,
+            SkillKeys.QuangTrungSpecialMove or "elephant.diagonal_range" or "elephant.alternating_distance" => 40,
+            SkillKeys.LeLaiSwapGeneral => 60,
+            SkillKeys.TranThuDoGeneralShield => 40,
+            SkillKeys.ThDTuongCoc => 50,
+            "rook.hoanh_soc" => 70,
+            SkillKeys.LyThuongKietXe or SkillKeys.LyThuongKietPhao => 50,
+            _ => 0
+        };
+        return basis + bonus;
+    }
+
+    private static int RootPenalty(PieceState piece)
+    {
+        return Math.Min(20, TacticalValue(piece) * 3 / 100);
     }
 
     /// <summary>Chấm vật chất, phát triển, cơ động và an toàn Tướng; dùng lại danh sách replies của mô phỏng.</summary>
@@ -180,10 +198,10 @@ public sealed partial class BotEngine
         {
             var pieces = state.Pieces.Where(p => p.Side == side && p.Status == PieceStatus.Alive && p.Position is not null).ToArray();
             var moves = side == state.SideToMove ? replies : budget.Legal(state, side, _rules);
-            var value = pieces.Sum(UpgradeValue) + Math.Clamp(pieces.Sum(p => PositionValue(p, p.Position!.Value)), -60, 60) +
+            var value = pieces.Sum(TacticalValue) + Math.Clamp(pieces.Sum(p => PositionValue(p, p.Position!.Value)), -60, 60) +
                 Math.Min(20, moves.Count / 2);
             value -= pieces.Where(p => p.Effects.Any(e => e.Code == FactionSkillHandler.Rooted && e.RemainingTurns > 0))
-                .Sum(p => Math.Min(20, p.SetupPoints * 3));
+                .Sum(RootPenalty);
             value += Math.Min(8, moves.Count(m => pieces.Any(p => p.Class == PieceClass.General && p.PieceId == m.PieceId) && !m.InterceptedByStake) * 2);
             if (budget.InCheck(state, side, _rules)) value -= 35;
             score += side == actor ? value : -value;
@@ -193,7 +211,7 @@ public sealed partial class BotEngine
 
     private static int CaptureRisk(GameState state, IReadOnlyList<LegalMove> replies) => replies
         .Where(x => x.CapturedPieceId is not null)
-        .Select(x => UpgradeValue(state.Pieces.Single(p => p.PieceId == x.CapturedPieceId))).DefaultIfEmpty(0).Max();
+        .Select(x => TacticalValue(state.Pieces.Single(p => p.PieceId == x.CapturedPieceId))).DefaultIfEmpty(0).Max();
 
     /// <summary>Chi phí cơ hội và lặp, không phạt kết quả terminal hoặc nước bắt buộc cứu Tướng.</summary>
     private int EdgeCost(GameState before, JsonElement action, GameState after, IReadOnlyList<GameState> history, Side observer, SearchBudget budget)
@@ -222,7 +240,7 @@ public sealed partial class BotEngine
         var general = state.Pieces.FirstOrDefault(p => p.Side == enemy && p.Class == PieceClass.General && p.Status == PieceStatus.Alive)?.Position;
         var checks = general is null ? [] : legal.Where(m => CouldCheck(m, general.Value)).ToArray();
         var ordered = legal.OrderBy(x => x.InterceptedByStake).ThenByDescending(x =>
-            x.CapturedPieceId is { } id ? UpgradeValue(state.Pieces.Single(p => p.PieceId == id)) + 1000 :
+            x.CapturedPieceId is { } id ? TacticalValue(state.Pieces.Single(p => p.PieceId == id)) + 1000 :
             (checks.Contains(x) ? 900 : danger.Contains(x.PieceId) ? 500 : 0) + PositionValue(state.Pieces.Single(p => p.PieceId == x.PieceId), x.To) -
                 PositionValue(state.Pieces.Single(p => p.PieceId == x.PieceId), x.From)).ToArray();
         var skills = new List<(JsonElement Action, int Benefit)>();
@@ -282,7 +300,7 @@ public sealed partial class BotEngine
         IReadOnlyDictionary<Side, FrozenLineup> lineups, SearchBudget budget)
     {
         var losses = replies.Where(x => x.CapturedPieceId is not null)
-            .Select(x => (Move: x, Loss: UpgradeValue(state.Pieces.Single(p => p.PieceId == x.CapturedPieceId))))
+            .Select(x => (Move: x, Loss: TacticalValue(state.Pieces.Single(p => p.PieceId == x.CapturedPieceId))))
             .OrderByDescending(x => x.Loss).ToArray();
         var worst = 0;
         for (var i = 0; i < losses.Length; i++)
@@ -299,7 +317,7 @@ public sealed partial class BotEngine
                     {
                         var after = Simulate(next, Move(counter), rules, lineups);
                         if (after is not null && after.Result == Win(after.SideToMove == Side.Red ? Side.Black : Side.Red)) loss = 0;
-                        else if (after is not null) loss = Math.Max(0, loss - UpgradeValue(next.Pieces.Single(p => p.PieceId == counter.CapturedPieceId)));
+                        else if (after is not null) loss = Math.Max(0, loss - TacticalValue(next.Pieces.Single(p => p.PieceId == counter.CapturedPieceId)));
                     }
                 }
             }
@@ -345,7 +363,7 @@ public sealed partial class BotEngine
         var candidates = UpgradeCandidates(state, legal, width, budget);
         if (depth == 0 && !inCheck)
             candidates = legal.Where(x => x.CapturedPieceId is not null)
-                .OrderByDescending(x => UpgradeValue(state.Pieces.Single(p => p.PieceId == x.CapturedPieceId))).Take(2).Select(Move);
+                .OrderByDescending(x => TacticalValue(state.Pieces.Single(p => p.PieceId == x.CapturedPieceId))).Take(2).Select(Move);
         var found = false;
         foreach (var action in candidates)
         {

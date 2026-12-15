@@ -9,6 +9,35 @@ namespace HeroChess.IntegrationTests;
 public sealed class BotUpgradeTests
 {
     [Fact]
+    public void Repricing_a_rook_preserves_bot_moves_replay_scores_and_Lam_Son_advice()
+    {
+        var engine = BotDifficultyTests.Engine();
+        var rules = BotDifficultyTests.Rules() with { ActionLimitPolicy = "draw" };
+        var lineups = BotDifficultyTests.Lineups();
+        var original = Trade();
+        var repriced = original.Clone();
+        var rook = repriced.Pieces[2];
+        repriced.Pieces[2] = new PieceState
+        {
+            PieceId = rook.PieceId, HeroId = rook.HeroId, Class = rook.Class, Side = rook.Side,
+            Position = rook.Position, StartPosition = rook.StartPosition, Status = rook.Status, SetupPoints = 1
+        };
+        foreach (var level in new[] { "easy", "medium", "hard" })
+        {
+            var config = BotConfiguration.Upgraded(level);
+            JsonElement Choose(GameState state) => engine.Choose(Guid.Empty, state, config, rules, lineups, default).Action!.Value;
+            Assert.True(JsonElement.DeepEquals(Choose(original), Choose(repriced)));
+        }
+        var move = GameJson.Element(new { type = "move", pieceId = rook.PieceId, to = new { x = 0, y = 3 } });
+        int? Score(GameState state) => engine.AnalyseReplayMove(state, move, rules, lineups, default).Played.Score;
+        var score = Score(original);
+        Assert.NotNull(score);
+        Assert.Equal(score, Score(repriced));
+        JsonElement Advice(GameState state) => GameJson.Element(engine.Advice(state, rules, lineups, default));
+        Assert.True(JsonElement.DeepEquals(Advice(original), Advice(repriced)));
+    }
+
+    [Fact]
     public void Hard_400ms_keeps_old_profiles_and_other_levels_unchanged()
     {
         var hard = BotConfiguration.Upgraded("hard");

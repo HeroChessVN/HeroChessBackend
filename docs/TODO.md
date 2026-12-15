@@ -1,6 +1,6 @@
 # HeroChess · Hàng đợi phát triển
 
-Cập nhật 14/12/2026. Chủ trì kỹ thuật là Codex. Thứ tự từ trên xuống. Chỉ đánh dấu xong khi có minh chứng. Thay đổi đang thử nghiệm giữ ở local cho đến khi được duyệt phát hành.
+Cập nhật 15/12/2026. Chủ trì kỹ thuật là Codex. Thứ tự từ trên xuống. Chỉ đánh dấu xong khi có minh chứng. Thay đổi đang thử nghiệm giữ ở local cho đến khi được duyệt phát hành.
 
 | Thứ tự | Trạng thái | Việc cần làm | Điều kiện hoàn tất |
 |---|---|---|---|
@@ -8,7 +8,7 @@ Cập nhật 14/12/2026. Chủ trì kỹ thuật là Codex. Thứ tự từ trê
 | 02 | Đã tính và đối chiếu | [SP 44 Hero](implementation/hero-workshop-sp-vi.md) | 42 mức khớp. Hai biến thể Xe tính tự động 9 SP. Bản đã phát hành vẫn là 8 SP. Đã chạy 8 ván đảo màu. |
 | 03 | Đã viết và đối chiếu code | [Business Rule cho Sĩ](implementation/business-rules-si-vi.md) | BR-ADV-01–06 phân biệt bố trí, nước thường, đặc tính tám hướng và đổi chỗ. Có ví dụ sau đổi chỗ và kiểm tra an toàn Tướng. |
 | 04 | Đã đo 500 ván cơ bản | Đo lợi thế đi trước | Ghép đội hợp lệ khác thành phần, đảo màu cùng seed, ghi thắng/hòa/thua, tỷ lệ điểm theo màu và khoảng bất định. |
-| 05 | Chờ | Tách giá trị chiến thuật khỏi SP | Thử thay giá khi giữ nguyên thế cờ, so quyết định bot, đánh giá ăn lại và dự báo Lam Sơn. Bản local còn 20% SP. |
+| 05 | Xong giai đoạn 1 ở local | Tách giá trị chiến thuật khỏi SP | Dùng điểm hệ quân và Trait cho bot, replay và Lam Sơn. Test đổi SP và 20 ván đối kháng bên dưới. |
 | 06 | Đã đọc code, chờ demo | Kiểm tra Unity xử lý INVALID_OPENING | Xác minh HTTP 422, thông báo, bỏ xác nhận hai bên, chọn lại và vào trận. Ghi hướng dẫn cho Unity nếu thiếu. |
 | 07 | Xong local | SP tự động trong Admin | Tự điền khi tạo hoặc đổi Trait, cho ghi đè kèm lý do. Đồng bộ catalog trong giao dịch phát hành. Chặn ghi đè khi xung đột. |
 | 08 | Đã có bản tra cứu | [Chức năng](features.html) | Liệt kê BE, Admin Web, Unity, có bộ lọc và nguồn kiểm tra. |
@@ -55,6 +55,13 @@ Cập nhật 14/12/2026. Chủ trì kỹ thuật là Codex. Thứ tự từ trê
 - [ ] Kiểm tra lại truyền thống gặp 4 Pháo với kỹ năng và bố trí do người chơi chọn trước khi cân nhắc chỉnh SP.
 
 [Đợt cân bằng 500 ván](implementation/bot-650-vi.md) · Đỏ thắng 244, hòa 80, thua 176, đạt 56,8% điểm. Cao nhất ở nhóm truyền thống gặp 4 Pháo (64,5%). 3 Xe đạt 61,5% trước truyền thống.
+
+## 05 · Kiểm tra giá trị chiến thuật ngày 15/12/2026
+
+- [x] Dùng chung [TacticalValue](../HeroChess.Api/Services/BotEngine.Upgraded.cs) cho giá trị quân. Giữ cách tính vị trí và giới hạn tìm kiếm cũ. Các trọng số Trait là mức khởi đầu, chưa hiệu chỉnh theo từng giai đoạn ván đấu.
+- [x] Repricing_a_rook_preserves_bot_moves_replay_scores_and_Lam_Son_advice đổi Xe 7 xuống 1 SP trên cùng một thế. Ba cấp bot giữ nguyên nước chọn, điểm replay và kết quả Lam Sơn không đổi.
+- [x] PriceTrial chạy Medium với Xe Hoành Sóc và Xe Lý Thường Kiệt, 8 và 9 SP, đổi màu. Cả 4 cặp khớp kết quả và số hành động. Hoành Sóc 55 và 81, Lý Thường Kiệt 55 và 150. Không so toàn bộ lịch sử từng nước.
+- [x] Measure_latency_and_paired_self_play với HERO_CHESS_BOT_EVALUATION=1 và HERO_CHESS_BOT_EVALUATION_SEEDS=2, đồng hồ cố định cho đối kháng. Thắng/hòa/thua lần lượt là Medium gặp Easy 3/0/1, Hard gặp Medium 3/1/0, Hard tactical-v5 gặp tactical-v4 3/0/1. Đây là kiểm tra hồi quy ngắn. Hai profile Hard cùng dùng điểm mới.
 
 ## 06 · Unity
 

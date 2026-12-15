@@ -245,14 +245,14 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
             ct.ThrowIfCancellationRequested();
             var capture = captures[i];
             if (i == 2 || exhausted())
-                return Math.Max(loss, position.Pieces.Single(p => p.PieceId == capture.CapturedPieceId).SetupPoints * 100);
+                return Math.Max(loss, TacticalValue(position.Pieces.Single(p => p.PieceId == capture.CapturedPieceId)));
 
             nodes++;
             var after = Simulate(position, Move(capture), rules, lineups, out var counters);
             if (after is null) continue;
             var replyScore = Evaluate(after, actor);
             if (after.Result is null && counters.Any(m => m.CapturedPieceId == capture.PieceId))
-                replyScore += after.Pieces.Single(p => p.PieceId == capture.PieceId).SetupPoints * 100;
+                replyScore += TacticalValue(after.Pieces.Single(p => p.PieceId == capture.PieceId));
             loss = Math.Max(loss, score - replyScore);
         }
         return loss;
@@ -303,17 +303,17 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
     // One opponent action can capture one piece. This is a short-horizon material estimate for cutoff, not a full exchange search.
     private static int ImmediateCaptureLoss(GameState state, IReadOnlyList<LegalMove> replies) => replies
         .Where(move => move.CapturedPieceId is not null)
-        .Select(move => state.Pieces.Single(p => p.PieceId == move.CapturedPieceId).SetupPoints * 100)
+        .Select(move => TacticalValue(state.Pieces.Single(p => p.PieceId == move.CapturedPieceId)))
         .DefaultIfEmpty(0).Max();
 
     // OrderedMoves: Sinh nước đi hợp lệ và chuyển sang thứ tự ưu tiên để các nhánh bot cũ có fallback ổn định.
     private IReadOnlyList<LegalMove> OrderedMoves(GameState state) => OrderMoves(state, _rules.GenerateLegalActions(state));
 
-    // OrderMoves: Xếp nước thường tránh Cọc trước rồi ưu tiên ăn quân SP cao, dùng tọa độ làm tie-break ổn định.
+    // OrderMoves: Xếp nước thường tránh Cọc trước rồi ưu tiên ăn quân có giá trị chiến thuật cao, dùng tọa độ làm tie-break ổn định.
     private static IReadOnlyList<LegalMove> OrderMoves(GameState state, IReadOnlyList<LegalMove> moves)
     {
         return moves.OrderBy(m => m.InterceptedByStake)
-            .ThenByDescending(m => m.CapturedPieceId is null ? -1 : state.Pieces.Single(p => p.PieceId == m.CapturedPieceId).SetupPoints)
+            .ThenByDescending(m => m.CapturedPieceId is null ? -1 : TacticalValue(state.Pieces.Single(p => p.PieceId == m.CapturedPieceId)))
             .ThenBy(m => m.From.X).ThenBy(m => m.From.Y).ThenBy(m => m.To.X).ThenBy(m => m.To.Y).ToArray();
     }
 
@@ -366,7 +366,7 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
             IEnumerable<object> targets = skill.ImplementationKey switch
             {
                 SkillKeys.Khien => state.Pieces.Where(p => p.Side == state.SideToMove && p.Status == PieceStatus.Alive)
-                    .OrderByDescending(p => p.SetupPoints).ThenBy(p => p.Position?.X).ThenBy(p => p.Position?.Y).Select(p => (object)new { pieceId = p.PieceId }),
+                    .OrderByDescending(TacticalValue).ThenBy(p => p.Position?.X).ThenBy(p => p.Position?.Y).Select(p => (object)new { pieceId = p.PieceId }),
                 SkillKeys.Thanh or SkillKeys.Rao => Enumerable.Range(0, 9).SelectMany(x => Enumerable.Range(0, 10).Select(y => new BoardPoint(x, y)))
                     .Where(pos => SkillPlacement.IsCellFree(state, pos, state.SideToMove))
                     .OrderBy(pos => Math.Abs(pos.Y - (state.SideToMove == Side.Red ? 2 : 7))).ThenBy(pos => Math.Abs(pos.X - 4))
@@ -383,14 +383,14 @@ public sealed partial class BotEngine(CommandSkillDispatcher dispatcher, TimePro
     private static JsonElement Move(LegalMove move) => JsonSerializer.SerializeToElement(new
         { type = "move", pieceId = move.PieceId, to = new { x = move.To.X, y = move.To.Y } }, GameJson.Options);
 
-    // Evaluate: Chấm kết quả terminal hoặc chênh lệch SP, tiến Tốt và chiếu theo actor; score tìm kiếm không phải Elo hay xác suất thắng.
+    // Evaluate: Chấm kết quả terminal hoặc chênh lệch giá trị quân, tiến Tốt và chiếu theo actor; score tìm kiếm không phải Elo hay xác suất thắng.
     private int Evaluate(GameState state, Side actor)
     {
         if (state.Result is not null) return state.Result == "draw" ? 0 : state.Result == (actor == Side.Red ? "red_win" : "black_win") ? 1_000_000 : -1_000_000;
         var score = 0;
         foreach (var p in state.Pieces.Where(p => p.Status == PieceStatus.Alive && p.Position is not null))
         {
-            var value = p.SetupPoints * 100;
+            var value = TacticalValue(p);
             // Small positional terms never outweigh a normal piece's material value.
             if (p.Class == PieceClass.Soldier) value += (p.Side == Side.Red ? p.Position!.Value.Y : 9 - p.Position!.Value.Y) * 2;
             score += p.Side == actor ? value : -value;
