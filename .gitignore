@@ -376,3 +376,7 @@ HeroChess.Api/wwwroot/avatars/
 # Local bot measurement outputs (keep scripts visible)
 /output/bot-*/**/*.trx
 /output/bot-*/**/*.json
+
+# Local release backups and browser captures
+/output/*-backup.json
+/output/playwright/
