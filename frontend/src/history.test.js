@@ -1,6 +1,51 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionLabel, skillNotice, squareName } from './history.js';
+import { actionLabel, canAnalyseReplayStep, replayArrows, replayDestination, replayRatingLabel, skillNotice, squareName } from './history.js';
+
+test('board badge follows the resolved destination even without an arrow', () => {
+  const target = { x: 0, y: 0 };
+  const analysis = { played: { variation: [{ action: { target: { position: target } } }] } };
+  assert.deepEqual(replayDestination({}, analysis), target);
+  assert.deepEqual(replayDestination({ resolvedEvents: [{ type: 'river_stake.hit', position: target }] }), target);
+  assert.equal(replayDestination({ kind: 'start' }), undefined);
+});
+
+test('replay only requests analysis for supported steps and rotates actual and suggested arrows with the board', () => {
+  const move = { sequenceNo: 1, kind: 'move', resolvedEvents: [{ type: 'piece.moved', pieceId: 'rook', to: { x: 2, y: 4 } }] };
+  const previous = { stateAfter: { pieces: [{ pieceId: 'rook', position: { x: 2, y: 1 } }] } };
+  const analysis = { recommended: { variation: [{ from: { x: 2, y: 1 }, to: { x: 2, y: 5 } }] } };
+  assert.ok(canAnalyseReplayStep(move));
+  assert.ok(canAnalyseReplayStep({ sequenceNo: 2, kind: 'hero_active',
+    resolvedEvents: [{ type: 'hero_skill.activated', code: 'quang_trung.special_move' }] }));
+  assert.ok(canAnalyseReplayStep({ sequenceNo: 2, kind: 'team_skill' }));
+  assert.equal(canAnalyseReplayStep({ sequenceNo: 3, kind: 'resign' }), false);
+  assert.deepEqual(replayArrows(move, previous, analysis, false), [
+    { kind: 'played', from: { x: 2.5, y: 8.5 }, to: { x: 2.5, y: 5.5 } },
+    { kind: 'suggested', from: { x: 2.5, y: 8.5 }, to: { x: 2.5, y: 4.5 } }
+  ]);
+  assert.deepEqual(replayArrows(move, previous, analysis, true)[0], {
+    kind: 'played', from: { x: 6.5, y: 1.5 }, to: { x: 6.5, y: 4.5 }
+  });
+  const hit = { ...move, resolvedEvents: [{ type: 'river_stake.hit', pieceId: 'rook', position: { x: 2, y: 5 } }] };
+  assert.deepEqual(replayArrows(hit, previous, analysis, false), [
+    { kind: 'played', from: { x: 2.5, y: 8.5 }, to: { x: 2.5, y: 4.5 } }
+  ]);
+  assert.deepEqual(replayArrows({ kind: 'start' }, null, null, false), []);
+});
+
+test('replay uses the API rating and marks provisional ratings', () => {
+  assert.equal(replayRatingLabel({ rating: 1 }), '1/5 · Sai lầm nghiêm trọng');
+  assert.equal(replayRatingLabel({ rating: 2 }), '2/5 · Sai lầm');
+  assert.equal(replayRatingLabel({ rating: 3, budgetExhausted: true }), '3/5 · Thiếu chính xác · Điểm tạm');
+  assert.equal(replayRatingLabel({ rating: 4 }), '4/5 · Tốt');
+  assert.equal(replayRatingLabel({ rating: 5, scoreLoss: 300 }), '5/5 · Tối ưu');
+  assert.equal(replayRatingLabel({ rating: null, scoreLoss: 0 }), null);
+  assert.equal(replayRatingLabel({ played: { score: 100 }, recommended: { score: 100 } }), null);
+  assert.equal(replayRatingLabel({ rating: 6 }), null);
+  assert.equal(replayRatingLabel({ rating: 5, annotation: '!!' }), '5/5 · Nước xuất sắc');
+  assert.equal(replayRatingLabel({ rating: 5, annotation: '!' }), '5/5 · Nước tốt');
+  assert.equal(replayRatingLabel({ rating: 4, annotation: '=' }), '4/5 · Bình thường');
+});
 
 test('public skill names are shared by the banner and history and a stake hit has its own label', () => {
   const skill = { type: 'hero_skill.activated', side: 'red', skillName: 'Bạch Đằng Giang', heroName: 'Trần Hưng Đạo', pieceClass: 'elephant' };
