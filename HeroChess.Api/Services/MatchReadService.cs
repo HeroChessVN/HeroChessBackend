@@ -235,11 +235,13 @@ public sealed partial class MatchReadService(AppDbContext db, TimeProvider clock
         if (result.State is null) throw new ApiException(409, "MATCH_NOT_STARTED", "The match has not started.");
         var queryMs = Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
         var row = result.State;
-        var sides = await SidesAsync(matchId, playerId, ct);
+        var participants = await db.MatchParticipants.AsNoTracking().Where(x => x.MatchId == matchId).OrderBy(x => x.Side).ToListAsync(ct);
+        var sides = await BuildSidesAsync(participants, playerId, ct);
         var names = await heroNames.MissingAsync(db, [row.State.RootElement], ct);
         var dto = new MatchStateDto(result.Id, result.Mode, result.Status, row.Version, row.SideToMove, row.TurnIndex,
             row.CountedActions, row.TurnDeadlineAt, clock.GetUtcNow(), row.StateSchemaVersion,
-            MatchStateProjection.State(row.State.RootElement, result.Side == "red" ? Side.Red : Side.Black, names), result.SettledAt, sides, sides.FirstOrDefault(x => x.IsBot)?.Bot);
+            MatchStateProjection.State(row.State.RootElement, result.Side == "red" ? Side.Red : Side.Black, names), result.SettledAt,
+            sides, sides.FirstOrDefault(x => x.IsBot)?.Bot, MatchOpening.StartsAt(participants, row.Version));
         logger.LogDebug("match.state timing match={MatchId} version={Version} queryMs={QueryMs:F1} totalMs={TotalMs:F1}",
             matchId, row.Version, queryMs, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
         return dto;
@@ -283,6 +285,12 @@ public sealed partial class MatchReadService(AppDbContext db, TimeProvider clock
     public async Task<IReadOnlyList<MatchSidePlayerDto>> SidesAsync(Guid matchId, Guid viewerId, CancellationToken ct)
     {
         var participants = await db.MatchParticipants.AsNoTracking().Where(x => x.MatchId == matchId).OrderBy(x => x.Side).ToListAsync(ct);
+        return await BuildSidesAsync(participants, viewerId, ct);
+    }
+
+    private async Task<IReadOnlyList<MatchSidePlayerDto>> BuildSidesAsync(
+        IReadOnlyList<MatchParticipant> participants, Guid viewerId, CancellationToken ct)
+    {
         var playerIds = participants.Where(x => x.PlayerId is not null).Select(x => x.PlayerId!.Value).ToArray();
         var playerProfiles = await profiles.ForPlayersAsync(playerIds, null, ct);
         return participants.Select(x => new MatchSidePlayerDto(x.Side, x.ParticipantType == "bot",
@@ -293,5 +301,7 @@ public sealed partial class MatchReadService(AppDbContext db, TimeProvider clock
     // ToDto: Gộp metadata trận, state, deadline và giờ server thành DTO đồng bộ client.
     public static MatchStateDto ToDto(GameMatch match, MatchState state, DateTimeOffset now, Side viewer) =>
         new(match.Id, match.Mode, match.Status, state.Version, state.SideToMove, state.TurnIndex, state.CountedActions,
-            state.TurnDeadlineAt, now, state.StateSchemaVersion, MatchStateProjection.State(state.State.RootElement, viewer), match.SettledAt, Bot: BotConfiguration.Client(match.Participants.FirstOrDefault(p => p.ParticipantType == "bot")?.BotConfig));
+            state.TurnDeadlineAt, now, state.StateSchemaVersion, MatchStateProjection.State(state.State.RootElement, viewer), match.SettledAt,
+            Bot: BotConfiguration.Client(match.Participants.FirstOrDefault(p => p.ParticipantType == "bot")?.BotConfig),
+            OpeningStartsAt: MatchOpening.StartsAt(match.Participants, state.Version));
 }
