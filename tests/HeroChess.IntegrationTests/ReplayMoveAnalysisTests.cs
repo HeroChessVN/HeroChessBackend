@@ -1,10 +1,60 @@
 using System.Text.Json;
+using System.Net.Http.Json;
+using HeroChess.Api.Data;
+using HeroChess.Contracts;
+using HeroChess.Rules;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using HeroChess.Api.Infrastructure;
 using HeroChess.Api.Services;
-using HeroChess.Rules;
 using Xunit;
 
 namespace HeroChess.IntegrationTests;
+
+public sealed partial class MatchFlowTests
+{
+    [Fact]
+    public async Task Replay_persists_completed_endgame_once_for_both_players()
+    {
+        var red = await CreatePlayerWithLineup();
+        var black = await CreatePlayerWithLineup();
+        const string tickets = "/api/v1/matchmaking/tickets";
+        await Post<MatchmakingTicketDto>(red.Client, tickets, new CreateMatchmakingTicketRequest("ranked"));
+        var id = (await Post<MatchmakingTicketDto>(black.Client, tickets, new CreateMatchmakingTicketRequest("ranked"))).MatchId!.Value;
+        await Select(red, id);
+        await Select(black, id);
+        var url = $"/api/v1/matches/{id}";
+        (await red.Client.PostAsync(url + "/confirm", null)).EnsureSuccessStatusCode();
+        (await black.Client.PostAsync(url + "/confirm", null)).EnsureSuccessStatusCode();
+        var moves = await red.Client.GetFromJsonAsync<LegalMoveDto[]>(url + "/legal-actions", Json);
+        await Post<MatchCommandResultDto>(red.Client, url + "/commands", Command(0, moves![0]));
+        await Post<MatchCommandResultDto>(black.Client, url + "/commands", new MatchCommandRequest(Guid.NewGuid(), 1, GameJson.Element(new { type = "resign" })));
+
+        // Use a small deterministic endgame so even an instrumented CI run completes the search.
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var actions = await db.MatchActions.Where(a => a.MatchId == id).OrderBy(a => a.SequenceNo).ToListAsync();
+        var state = new GameState { SideToMove = Side.Red, PublicRiverStakes = true, SkillTimingVersion = 2 };
+        var pawn = BotDifficultyTests.Piece(PieceClass.Soldier, Side.Red, 0, 4, 1);
+        state.Pieces.AddRange([pawn, BotDifficultyTests.Piece(PieceClass.General, Side.Red, 3, 0, 0),
+            BotDifficultyTests.Piece(PieceClass.General, Side.Black, 5, 9, 0)]);
+        actions[0].StateAfter = GameJson.Document(state);
+        actions[1].RequestPayload = GameJson.Document(new { type = "move", pieceId = pawn.PieceId, to = new { x = 0, y = 5 } });
+        pawn.Position = new(0, 5);
+        state.SideToMove = Side.Black;
+        actions[1].StateAfter = GameJson.Document(state);
+        await db.SaveChangesAsync();
+
+        var path = url + "/replay/1/analysis";
+        var pair = await Task.WhenAll(red.Client.GetFromJsonAsync<JsonElement>(path), black.Client.GetFromJsonAsync<JsonElement>(path));
+        Assert.True(JsonElement.DeepEquals(pair[0], pair[1]));
+        var json = await db.Database.SqlQuery<string>($"SELECT analysis_data::text AS \"Value\" FROM hero_chess.match_action_analysis WHERE match_id={id}").SingleAsync();
+        Console.WriteLine($"Replay JSONB text bytes={System.Text.Encoding.UTF8.GetByteCount(json)}");
+        // JSONB uses string sides, MVC uses numeric enum values. Compare the full HTTP representation.
+        var restored = JsonSerializer.Deserialize<ReplayMoveAnalysis>(json, GameJson.Options);
+        Assert.True(JsonElement.DeepEquals(pair[0], JsonSerializer.SerializeToElement(restored, Json)));
+    }
+}
 
 public sealed class ReplayMoveAnalysisTests
 {
@@ -37,7 +87,7 @@ public sealed class ReplayMoveAnalysisTests
         Assert.Equal("!!", comparison.Annotation);
         Assert.Equal("!", (comparison with { AlternativeScore = 50 }).Annotation);
         Assert.Equal("!", (comparison with { CompletedDepth = 1 }).Annotation);
-        Assert.Equal("=", (comparison with { ComparedOptions = 1 }).Annotation);
+        Assert.Null((comparison with { ComparedOptions = 1 }).Annotation);
         Assert.Equal("=", Lose(25).Annotation);
         Assert.Equal("?!", Lose(75).Annotation);
         Assert.Equal("?", Lose(150).Annotation);
@@ -55,7 +105,7 @@ public sealed class ReplayMoveAnalysisTests
 
         Assert.Null(analysis.ScoreLoss);
         Assert.Null(analysis.Rating);
-        Assert.Equal(5, (analysis with { BudgetExhausted = false }).Rating);
+        Assert.Null((analysis with { BudgetExhausted = false }).Rating);
         Assert.Null((analysis with { Recommended = null, BudgetExhausted = false }).Rating);
         Assert.Null((analysis with { Played = played with { Completed = false }, ComparedOptions = 2 }).Rating);
         Assert.Null((analysis with { Recommended = played with { Score = null }, ComparedOptions = 2 }).Rating);
@@ -86,6 +136,7 @@ public sealed class ReplayMoveAnalysisTests
         Assert.Contains(rook.PieceId, analysis.Played.Variation[1].CapturedPieceIds);
         var recommended = Assert.IsType<HeroChess.Api.Services.ReplayMoveOption>(analysis.Recommended);
         Assert.True(recommended.Score > analysis.Played.Score);
+        if (!analysis.BudgetExhausted) Assert.Equal("bad_trade", analysis.Feedback);
         Assert.InRange(analysis.CompletedDepth, 2, 3);
         Assert.InRange(recommended.Variation.Length, 2, 7);
         var simulated = state;

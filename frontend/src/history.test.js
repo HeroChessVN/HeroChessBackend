@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionLabel, canAnalyseReplayStep, replayArrows, replayDestination, replayRatingLabel, skillNotice, squareName } from './history.js';
+import { replayLesson, previewMove, actionLabel, canAnalyseReplayStep, replayArrows, replayDestination, replayRatingLabel, skillNotice, squareName } from './history.js';
 
 test('board badge follows the resolved destination even without an arrow', () => {
   const target = { x: 0, y: 0 };
@@ -67,4 +67,39 @@ test('replay starts at sequence zero and move labels use previous board', () => 
   assert.equal(actionLabel({ kind: 'team_skill', actorSide: 'black', resolvedEvents: [{ type: 'team_skill.activated', code: 'thanh' }] }, null,
     { teamSkills: [{ implementationKey: 'thanh', name: 'Thành' }] }), 'Đen: dùng Thành');
   assert.equal(actionLabel({ kind: 'undo', actorSide: 'red', resolvedEvents: [{ type: 'match.undone', targetSequence: 0 }] }), 'Đỏ: hoàn tác về bước 0');
+});
+
+test('replay leaves quiet, incomplete and single-option moves unmarked', () => {
+  for (const data of [{}, { feedback: 'exposed', budgetExhausted: true }, { feedback: 'bad_trade', comparedOptions: 1 }])
+    assert.equal(replayLesson(data), null);
+  for (const feedback of ['hidden_trap', 'support']) {
+    const lesson = replayLesson({ feedback });
+    assert.ok(lesson.note);
+    assert.equal(lesson.mistake, undefined);
+  }
+});
+
+test('replay shows one alternative and a hypothetical reply without editing history', () => {
+  const before = { pieces: [{ pieceId: 'r', class: 'rook' }, { pieceId: 'h', class: 'horse' }] };
+  const move = { side: 'red', pieceId: 'r', action: { type: 'move' }, from: {x:0,y:0}, to:{x:0,y:1} };
+  const reply = { ...move, side: 'black', pieceId: 'h', capturedPieceIds: ['r'] };
+  const alternative = { ...move, to:{x:1,y:0} };
+  const lesson = replayLesson({ feedback: 'exposed', comparedOptions: 3, completedDepth: 3,
+    played: {variation:[move, reply]}, recommended: {variation:[alternative]} }, before);
+  assert.match(lesson.counter, /Mã .*ăn Xe/);
+  assert.match(lesson.best, /Xe a1 → b1/);
+  assert.equal(previewMove(previewMove(before, move), reply).pieces.length, 1);
+  assert.equal(before.pieces.length, 2);
+  assert.equal(before.pieces[0].position, undefined);
+});
+
+test('replay handles numeric HTTP sides and names the correct frozen skill', () => {
+  const skill = { side: 0, action: { type: 'team_skill', slot: 2, target: { position: { x:4, y:3 } } } };
+  const before = { skillStates: { red: [{ slotNo: 2, name: 'Thành' }], black: [{ slotNo: 2, name: 'Rào' }] } };
+  const report = { played: { variation: [skill] }, recommended: { variation: [skill] }, comparedOptions: 4, completedDepth: 3 };
+  assert.equal(replayLesson({ ...report, feedback: 'standout' }, before).best, 'Thành e4');
+  assert.equal(replayLesson({ ...report, feedback: 'standout' }, before).mistake, false);
+  for (const feedback of ['missed_win', 'allows_loss', 'missed_capture', 'bad_trade'])
+    assert.equal(replayLesson({ ...report, feedback }, before).mistake, true);
+  assert.equal(replayLesson({ ...report, rating: 4, feedback: null }, before), null);
 });

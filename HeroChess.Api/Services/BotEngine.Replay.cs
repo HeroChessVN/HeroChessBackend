@@ -5,13 +5,15 @@ namespace HeroChess.Api.Services;
 
 public sealed partial class BotEngine
 {
-    public const string ReplayAnalysisProfile = "hard-minimax-replay-v2";
+    public const string ReplayAnalysisProfile = "hard-minimax-replay-v3";
+
+    public const int ReplayNodeLimit = 480;
 
     public ReplayMoveAnalysis AnalyseReplayMove(GameState original, JsonElement played, RulesetSnapshot rules,
         IReadOnlyDictionary<Side, FrozenLineup> lineups, CancellationToken ct, IReadOnlyList<GameState>? history = null)
     {
         const int width = 8;
-        var budget = new SearchBudget(_clock, BotConfiguration.Upgraded("hard"), ct, (480, 550), evaluateCheckAtHorizon: true);
+        var budget = new SearchBudget(_clock, BotConfiguration.Upgraded("hard"), ct, (ReplayNodeLimit, 550), evaluateCheckAtHorizon: true);
         var state = MatchTurnRules.Prepare(original.Clone());
         var actor = state.SideToMove;
         state.RiverSnares.Clear();
@@ -75,11 +77,32 @@ public sealed partial class BotEngine
         }
 
         var recommended = alternative?.Score > actual.Score ? alternative : actual;
-        return new(actual, recommended, roots.Count, budget.Nodes, incomplete)
+        var analysis = new ReplayMoveAnalysis(actual, recommended, roots.Count, budget.Nodes, incomplete)
         {
             CompletedDepth = depth,
             AlternativeScore = alternative?.Score
         };
+
+        return analysis with { Feedback = Feedback() };
+
+        // Chỉ gắn nhận xét khi có bằng chứng trong nhánh đã duyệt, kể cả nước ăn bù.
+        string? Feedback()
+        {
+            if (incomplete || depth < 2 || analysis.ScoreLoss is not int loss) return null;
+            if (analysis.Annotation == "!!") return "standout";
+            if (loss < 75) return null;
+            if (recommended.Score == 1_000_000 && actual.Score != 1_000_000) return "missed_win";
+            if (actual.Score == -1_000_000 && recommended.Score != -1_000_000) return "allows_loss";
+            int Material(ReplayMoveOption option) => option.Variation.SelectMany(step => step.CapturedPieceIds)
+                .Select(id => state.Pieces.Single(piece => piece.PieceId == id))
+                .Sum(piece => (piece.Side == actor ? -1 : 1) * TacticalValue(piece));
+            var balance = Material(actual);
+            var better = Material(recommended);
+            if (better <= balance) return null;
+            if (balance < 0 && actual.Variation.Length > 1 && actual.Variation[1].CapturedPieceIds.Length > 0)
+                return actual.Variation[0].CapturedPieceIds.Length > 0 ? "bad_trade" : "exposed";
+            return better > 0 && recommended.Variation[0].CapturedPieceIds.Length > 0 ? "missed_capture" : null;
+        }
 
         IEnumerable<JsonElement> CandidatesForReplay()
         {
@@ -105,13 +128,13 @@ public sealed record ReplayVariationStep(Side Side, JsonElement Action, Guid? Pi
 public sealed record ReplayMoveOption(int? Score, ReplayVariationStep[] Variation, bool EscapedCapture, Guid[] ThreatenedPieceIds, bool Completed);
 public sealed record ReplayMoveAnalysis(ReplayMoveOption Played, ReplayMoveOption? Recommended, int ComparedOptions, int Nodes, bool BudgetExhausted, string ProfileVersion = BotEngine.ReplayAnalysisProfile)
 {
+    public string? Feedback { get; init; }
     public int CompletedDepth { get; init; }
     public int? AlternativeScore { get; init; }
 
     public string? Annotation => Rating switch
     {
         5 when CompletedDepth >= 2 && ComparedOptions > 1 && Played.Score - AlternativeScore >= 150 => "!!",
-        5 when ComparedOptions == 1 => "=",
         5 => "!",
         4 => "=",
         3 => "?!",
@@ -123,7 +146,7 @@ public sealed record ReplayMoveAnalysis(ReplayMoveOption Played, ReplayMoveOptio
     public int? ScoreLoss =>
         Played is { Completed: true, Score: int playedScore } &&
         Recommended is { Completed: true, Score: int recommendedScore } &&
-        (!BudgetExhausted || ComparedOptions > 1)
+        ComparedOptions > 1 && Feedback is not ("hidden_trap" or "support")
             ? Math.Max(0, recommendedScore - playedScore)
             : null;
 

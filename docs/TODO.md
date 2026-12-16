@@ -1,6 +1,8 @@
 # HeroChess · Hàng đợi phát triển
 
-Cập nhật 15/12/2026. Chủ trì kỹ thuật là Codex. Thứ tự từ trên xuống. Chỉ đánh dấu xong khi có minh chứng. Thay đổi đang thử nghiệm giữ ở local cho đến khi được duyệt phát hành.
+[Replay và CI](TODO-replay.md) · Đã triển khai local. 969 lượt kiểm thử chức năng và 1 benchmark đạt. Còn đo cảnh báo sai trên replay đã được đánh giá độc lập.
+
+Cập nhật 16/12/2026. Chủ trì kỹ thuật là Codex. Thứ tự từ trên xuống. Chỉ đánh dấu xong khi có minh chứng. Thay đổi đang thử nghiệm giữ ở local cho đến khi được duyệt phát hành.
 
 | Thứ tự | Trạng thái | Việc cần làm | Điều kiện hoàn tất |
 |---|---|---|---|

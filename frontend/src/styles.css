@@ -84,11 +84,11 @@
 .replay-arrows { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; }
 .replay-arrows line { stroke: currentColor; stroke-width: .12; stroke-linecap: round; }
 .replay-arrows path { fill: currentColor; stroke: #131a21; stroke-width: .025; }
-.replay-arrow-played { color: var(--replay-tone, #f5e6bf); }
-.replay-arrow-suggested { color: #7ddcf4; }
+.replay-arrow-played { color: #ff6778; }
+.replay-arrow-suggested { color: #51e5a4; }
 .replay-arrow-suggested line { stroke-dasharray: .18 .1; stroke-width: .09; }
 .replay-arrow-legend { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
-.replay-arrow-legend span:last-child:not(:first-child) { color: #7ddcf4; }
+.replay-arrows[data-annotation="!!"] .replay-arrow-played { color: #5ee3e5; }
 .replay-rating[data-rating="5"], .replay-arrows[data-rating="5"] { --replay-tone: #6ee7c2; }
 .replay-rating[data-rating="4"], .replay-arrows[data-rating="4"] { --replay-tone: #a5d879; }
 .replay-rating[data-rating="3"], .replay-arrows[data-rating="3"] { --replay-tone: #f7d277; }

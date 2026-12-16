@@ -17,6 +17,7 @@ namespace HeroChess.IntegrationTests;
 
 public sealed class BotWorkerCapacityTests(HeroChessFactory factory) : IClassFixture<HeroChessFactory>
 {
+    [Trait("Category", "Benchmark")]
     [BotEvaluation]
     public async Task Measure_ranked_commands_with_upgraded_bot_load()
     {

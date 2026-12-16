@@ -25,12 +25,16 @@ Open the run's **Build and test backend** job for execution logs. Download **bac
 
 - `rules/rules.trx` and `rules/rules.html`: individual Rules test results.
 - `api/api.trx` and `api/api.html`: individual API, policy and algorithm test results.
+- `frontend.xml` contains Node JUnit cases from `frontend/src/*.test.js`.
+- `summary.md` and `test-cases.csv` contain suite totals, feature/test names, known BR links, outcomes, durations in seconds, SHA, run URL and source files. Empty BR cells require manual mapping. Local runs with uncommitted changes are labelled.
+- `rules/**/*.cobertura.xml` and `api/**/*.cobertura.xml` measure .NET line coverage per assembly in each run. Overlapping assemblies must not be added together. Use the rates in the summary independently.
+- The Army v2 search benchmark runs separately on every build. Five additional long bot evaluations share `Category=Benchmark`. Select **Run five extended bot benchmarks** on manual dispatch to include them. A missing benchmark is not a passed test. Keep performance evidence separate from functional totals.
 - `run.md`: tested commit, workflow-run URL, attempt and UTC timestamp.
 - `dotnet-info.txt`: SDK/runtime and runner environment details.
 
 Reports are uploaded even when a test fails, provided the runner reaches the upload step. Artifacts are retained for 90 days subject to repository policy; download the submission evidence before it expires. For pull requests, the tested commit is normally GitHub's merge commit, recorded in `run.md`.
 
-Use the run URL and tested commit as evidence in the test workbook. Match automated runner cases to the workbook scenarios before reporting an automation percentage; parameterized instances and feature scenarios are different counts. This CI does not execute manual Unity/UI checks or collect statement/branch coverage. The Azure deployment workflow remains independent and has no CI test gate. Configure the CI job as a required check in GitHub branch protection/rulesets to block pull-request merges when tests fail; direct pushes and manual deployments need separate protection.
+Use the run URL and tested commit as evidence in the test workbook. Match automated runner cases to the workbook scenarios before reporting an automation percentage; parameterized instances and feature scenarios are different counts. The frontend suite runs Node tests, with no Unity client or browser interaction. The Azure deployment workflow remains independent and has no CI test gate. Configure the CI job as a required check in GitHub branch protection/rulesets to block pull-request merges when tests fail; direct pushes and manual deployments need separate protection.
 
 For measured production-assembly coverage, use the installed Microsoft collector:
 

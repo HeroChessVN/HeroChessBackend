@@ -12,6 +12,53 @@ export function replayRatingLabel(analysis) {
   return `${rating}/5 · ${label}${analysis.budgetExhausted ? ' · Điểm tạm' : ''}`;
 }
 
+// Chỉ mô tả những gì có trong biến phân tích. Không suy diễn ý định của người chơi.
+export function replayLesson(analysis, before) {
+  const reason = analysis?.feedback;
+  if (reason === 'hidden_trap') return { note: 'Bẫy ẩn đã làm thay đổi nước đi. Bước này được miễn đánh giá.' };
+  if (reason === 'support') return { note: 'Lam Sơn giữ lượt. Xem nhận xét ở nước đi tiếp theo.' };
+  if (!reason || analysis.budgetExhausted || analysis.comparedOptions < 2 || analysis.completedDepth < 2) return null;
+  const [played, reply] = analysis.played.variation;
+  const best = analysis.recommended?.variation?.[0];
+  if (!best || !played) return null;
+  const name = id => {
+    const p = before?.pieces?.find(x => x.pieceId === id);
+    return p?.heroName || classes[p?.class] || 'quân';
+  };
+  const describe = step => {
+    const a = step.action, target = a.target;
+    const side = ['red', 'black'][step.side] ?? step.side;
+    const skill = before?.skillStates?.[side]?.find(x => x.slotNo === a.slot);
+    const label = a.type === 'team_skill' ? skill?.name || 'Kỹ năng ô ' + a.slot : step.heroName || name(step.pieceId);
+    const to = step.to || target?.position || target?.to;
+    return label + (a.type === 'hero_active' ? ' dùng kỹ năng' : '') +
+      (step.from && to ? ' ' + squareName(step.from) + ' → ' : ' ') +
+      (to ? squareName(to) : target?.pieceId ? 'cho ' + name(target.pieceId) : '') +
+      (step.capturedPieceIds?.length ? ' ăn ' + step.capturedPieceIds.map(name).join(', ') : '');
+  };
+  const counter = reply && reply.side !== played.side ? describe(reply) : null;
+  const reasons = {
+    exposed: 'Đối phương có thể ăn quân và giành lợi thế trong chuỗi đã xét.',
+    bad_trade: 'Đổi quân bất lợi. Đối phương có thể ăn lại một quân giá trị hơn quân bạn vừa lấy.',
+    missed_capture: 'Có phương án ăn quân đem lại lợi thế vật chất lớn hơn trong chuỗi đã xét.',
+    missed_win: 'Máy tìm thấy một nhánh dẫn tới chiến thắng.',
+    allows_loss: 'Máy tìm thấy một nhánh đối phương có thể thắng.',
+    standout: 'Nước này vượt trội so với những phương án máy đã xét.'
+  };
+  if (!reasons[reason]) return null;
+  const mistake = reason !== 'standout';
+  return { mistake, note: reasons[reason], counter: mistake ? counter : null, best: describe(best),
+    title: mistake ? (analysis.rating === 1 ? 'Sai lầm nghiêm trọng' : analysis.rating === 2 ? 'Sai lầm' : 'Bỏ lỡ cơ hội') : 'Nước vượt trội' };
+}
+
+// Chỉ dựng lại nước thường. Các kỹ năng dùng mô tả từ engine để tránh tự suy diễn hiệu ứng.
+export function previewMove(board, step) {
+  if (!board || step?.action?.type !== 'move' || !step.to) return board;
+  return { ...board, pieces: board.pieces.filter(p => !step.capturedPieceIds?.includes(p.pieceId))
+    .map(p => p.pieceId === step.pieceId ? { ...p, position: step.to } : p),
+    obstacles: board.obstacles?.filter(o => o.position.x !== step.to.x || o.position.y !== step.to.y) };
+}
+
 export function canAnalyseReplayStep(entry) {
   return entry?.sequenceNo > 0 && ['move', 'hero_active', 'team_skill'].includes(entry.kind);
 }

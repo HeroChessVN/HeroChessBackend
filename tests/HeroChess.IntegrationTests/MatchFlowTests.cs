@@ -230,6 +230,18 @@ public sealed partial class MatchFlowTests : IClassFixture<HeroChessFactory>
         Assert.NotNull(replay.NextAfterSequence);
         var replayTail = await red.Client.GetFromJsonAsync<ReplayPageDto>($"/api/v1/matches/{matchId}/replay?afterSequence={replay.NextAfterSequence}&limit=20", Json);
         Assert.Contains(replayTail!.Entries, x => x.Kind == "resign");
+        // Cold RAM, mixed page. Sequence 1 has only an obsolete row, sequence 2 is already analysed.
+        await using var replayScope = _factory.Services.CreateAsyncScope();
+        var replayDb = replayScope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var profile = BotEngine.ReplayAnalysisProfile;
+        var saved = new ReplayMoveOption(123, [], false, [], true);
+        var cached = new ReplayMoveAnalysis(saved, saved, 3, 42, false) { CompletedDepth = 3 };
+        var data = JsonSerializer.Serialize(cached, Json);
+        await replayDb.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO hero_chess.match_action_analysis(match_id,sequence_no,engine_version,analysis_data)
+            VALUES ({matchId},1,'obsolete',CAST({data} AS jsonb)), ({matchId},2,{profile},CAST({data} AS jsonb))
+            """);
+        Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync(analysisPath)).StatusCode);
         var page1 = (await red.Client.GetFromJsonAsync<ReplayAnalysisPage>(analysisPagePath, Json))!;
         var firstAnalysis = Assert.Single(page1.Entries);
         Assert.Equal(1, firstAnalysis.SequenceNo);
@@ -237,7 +249,16 @@ public sealed partial class MatchFlowTests : IClassFixture<HeroChessFactory>
         Assert.NotNull(firstAnalysis.Analysis);
         var page2 = (await red.Client.GetFromJsonAsync<ReplayAnalysisPage>(analysisPagePath + "&afterSequence=1", Json))!;
         Assert.Equal(2, Assert.Single(page2.Entries).SequenceNo);
-        Assert.NotNull(page2.Entries[0].Analysis);
+        Assert.Equal(123, page2.Entries[0].Analysis!.Played.Score);
+        var shared = await black.Client.GetFromJsonAsync<ReplayAnalysisPage>($"/api/v1/matches/{matchId}/replay/analysis?limit=2", Json);
+        Assert.Equal(123, shared!.Entries[1].Analysis!.Played.Score);
+        var firstResult = firstAnalysis.Analysis!;
+        var bytes = await replayDb.Database.SqlQuery<int>($"""
+            SELECT pg_column_size(analysis_data) AS "Value" FROM hero_chess.match_action_analysis
+            WHERE match_id={matchId} AND engine_version={profile} AND sequence_no=1
+            """).SingleOrDefaultAsync();
+        Console.WriteLine($"Replay JSONB bytes={bytes}, depth={firstResult.CompletedDepth}, exhausted={firstResult.BudgetExhausted}");
+        Assert.Equal(!firstResult.BudgetExhausted && firstResult.CompletedDepth >= 2 && firstResult.ComparedOptions > 1, bytes > 0);
         Assert.Null(page2.NextAfterSequence);
         var analysis = await red.Client.GetFromJsonAsync<JsonElement>(analysisPath, Json);
         var rating = analysis.GetProperty("rating");
@@ -245,7 +266,7 @@ public sealed partial class MatchFlowTests : IClassFixture<HeroChessFactory>
         var scoreLoss = analysis.GetProperty("scoreLoss");
         if (rating.ValueKind == JsonValueKind.Null)
         {
-            Assert.True(analysis.GetProperty("budgetExhausted").GetBoolean());
+            Assert.True(analysis.GetProperty("budgetExhausted").GetBoolean() || firstResult.ComparedOptions < 2);
             Assert.Equal(JsonValueKind.Null, scoreLoss.ValueKind);
         }
         else

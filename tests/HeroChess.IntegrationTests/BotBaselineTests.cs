@@ -3,6 +3,9 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net.Http.Json;
 using System.Text.Json;
+using HeroChess.Api.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using HeroChess.Api.Services;
 using HeroChess.Contracts;
 using Xunit;
@@ -22,7 +25,11 @@ public sealed partial class MatchFlowTests
             if (instrument.Meter.Name == BotTelemetry.MeterName) l.EnableMeasurementEvents(instrument);
         };
         listener.SetMeasurementEventCallback<double>((instrument, value, tags, state) =>
-            timings.GetOrAdd(instrument.Name, _ => new()).Add(value));
+        {
+            // Countdown and stale work also emit timings. Only count committed turns.
+            if (instrument.Name == "herochess.bot.total" && (tags.IsEmpty || tags[0].Value is not "success")) return;
+            timings.GetOrAdd(instrument.Name, _ => new()).Add(value);
+        });
         listener.Start();
         var human = await CreatePlayerWithLineup();
         var ticket = await Post<MatchmakingTicketDto>(human.Client, "/api/v1/matchmaking/tickets", new CreateMatchmakingTicketRequest("bot"));
@@ -48,7 +55,13 @@ public sealed partial class MatchFlowTests
                 new MatchCommandRequest(Guid.NewGuid(), after.Version, JsonSerializer.SerializeToElement(new { type = "undo", targetSequence = 0 }, Json)));
         }
         Assert.True(timings.TryGetValue("herochess.bot.total", out var totals));
-        Assert.Equal(30, totals!.Count);
+        Assert.NotEmpty(totals!);
+        // Process-wide histograms can include turns from other matches. Undo retains committed actions.
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var sequences = await db.MatchActions.Where(a => a.MatchId == matchId && a.ActorSide == "black")
+            .OrderBy(a => a.SequenceNo).Select(a => a.SequenceNo).ToListAsync();
+        Assert.Equal(Enumerable.Range(0, 30).Select(i => 3 * i + 2), sequences);
         foreach (var (name, samples) in timings.OrderBy(x => x.Key))
         {
             var sorted = samples.Order().ToArray();

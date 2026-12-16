@@ -25,8 +25,7 @@ public sealed partial class MatchReadService
         if (!rows.TryGetValue(sequence, out var action))
             throw new ApiException(404, "REPLAY_ACTION_NOT_FOUND", "The replay action was not found.");
 
-        using var lease = TakeReplayWorker();
-        return AnalyseReplayAction(match, participants, action, rows, new BotEngine(dispatcher, clock), ct);
+        return await AnalyseReplayActionAsync(match, participants, action, rows, new BotEngine(dispatcher, clock), ct);
     }
 
     public async Task<ReplayAnalysisPage> AnalyseReplayPageAsync(Guid playerId, Guid matchId, int afterSequence, int limit,
@@ -43,7 +42,6 @@ public sealed partial class MatchReadService
 
         var page = sequences.Take(limit).ToArray();
         var rows = await ReplayAnalysisRowsAsync(matchId, page, ct);
-        using var lease = TakeReplayWorker();
         var bot = new BotEngine(dispatcher, clock);
         var entries = new List<ReplayAnalysisEntry>(page.Length);
         foreach (var sequence in page)
@@ -54,7 +52,7 @@ public sealed partial class MatchReadService
                 entries.Add(new(sequence, null, "REPLAY_ACTION_NOT_FOUND"));
                 continue;
             }
-            try { entries.Add(new(sequence, AnalyseReplayAction(match, participants, action, rows, bot, ct), null)); }
+            try { entries.Add(new(sequence, await AnalyseReplayActionAsync(match, participants, action, rows, bot, ct), null)); }
             catch (ApiException error) when (error.StatusCode == 422) { entries.Add(new(sequence, null, error.Code)); }
         }
         return new(entries, sequences.Count > limit ? page[^1] : null);
@@ -99,12 +97,33 @@ public sealed partial class MatchReadService
             .ToDictionaryAsync(a => a.SequenceNo, ct);
     }
 
-    private ReplayMoveAnalysis AnalyseReplayAction(GameMatch match, List<MatchParticipant> participants,
+    private async Task<ReplayMoveAnalysis> AnalyseReplayActionAsync(GameMatch match, List<MatchParticipant> participants,
         MatchAction played, Dictionary<int, MatchAction> rows, BotEngine bot, CancellationToken ct)
     {
         if (played.Kind is not ("move" or "hero_active" or "team_skill")) throw UnsupportedAction();
         var cacheKey = (match.Id, played.SequenceNo, BotEngine.ReplayAnalysisProfile);
         if (ReplayAnalysisCache.TryGetValue<ReplayMoveAnalysis>(cacheKey, out var cached)) return cached!;
+        // Serialize misses for this move across API instances. A cache hit never needs the search worker.
+        var version = BotEngine.ReplayAnalysisProfile;
+        var sequence = played.SequenceNo;
+        var lockKey = $"{match.Id:N}/{sequence}/{version}";
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))", ct);
+        if (ReplayAnalysisCache.TryGetValue<ReplayMoveAnalysis>(cacheKey, out cached)) return cached!;
+        var stored = await db.Database.SqlQuery<string>($"""
+            SELECT analysis_data::text AS "Value" FROM hero_chess.match_action_analysis
+            WHERE match_id={match.Id} AND sequence_no={sequence} AND engine_version={version}
+            """).SingleOrDefaultAsync(ct);
+        if (stored is not null)
+        {
+            var hit = JsonSerializer.Deserialize<ReplayMoveAnalysis>(stored, GameJson.Options)!;
+            await transaction.CommitAsync(ct);
+            return Remember(hit);
+        }
+
+        ReplayMoveAnalysis Remember(ReplayMoveAnalysis value) =>
+            ReplayAnalysisCache.Set(cacheKey, value, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10) });
+
         try
         {
             if (!rows.TryGetValue(played.SequenceNo - 1, out var preceding))
@@ -115,10 +134,22 @@ public sealed partial class MatchReadService
                 throw new InvalidDataException("The replay position does not support analysis.");
 
             var payload = played.RequestPayload.RootElement;
+            ReplayMoveAnalysis Note(string feedback) => new(new(null, [], false, [], false), null, 0, 0, false)
+                { Feedback = feedback };
+            if (played.Kind == "move")
+            {
+                var id = payload.GetProperty("pieceId").GetGuid();
+                var after = GameJson.Read<GameState>(played.StateAfter);
+                if (after.EndReason == "river_snare" || after.Pieces.Any(p => p.PieceId == id &&
+                    p.Effects.Any(e => e.Code == FactionSkillHandler.Rooted && e.RemainingTurns > 0)))
+                    return Remember(Note("hidden_trap"));
+            }
             // Never expose real hidden trap targets, even in a completed participant replay.
             if (played.Kind == "team_skill")
             {
                 var slot = payload.GetProperty("slot").GetInt32();
+                if (state.SkillStates[state.SideToMove].Any(skill => skill.SlotNo == slot && MatchTurnRules.IsSupport(skill)))
+                    return Remember(Note("support"));
                 if (state.SkillStates[state.SideToMove].Any(skill => skill.SlotNo == slot && skill.ImplementationKey == FactionSkillHandler.Trap))
                     throw UnsupportedAction();
             }
@@ -129,9 +160,19 @@ public sealed partial class MatchReadService
             var history = BotSearchHistory.FromActions(rows.Values.Where(row => row.SequenceNo <= preceding.SequenceNo).ToArray(),
                 preceding.SequenceNo);
             foreach (var previous in history) previous.RiverSnares.Clear();
+            using var lease = TakeReplayWorker();
             var analysis = bot.AnalyseReplayMove(state, ReplaySearchAction(played.Kind, payload), rules, lineups, ct, history);
-            ReplayAnalysisCache.Set(cacheKey, analysis, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10) });
-            return analysis;
+            if (!analysis.BudgetExhausted && analysis.CompletedDepth >= 2 && analysis.ComparedOptions > 1)
+            {
+                var json = JsonSerializer.Serialize(analysis, GameJson.Options);
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO hero_chess.match_action_analysis(match_id,sequence_no,engine_version,analysis_data)
+                    VALUES ({match.Id},{sequence},{version},CAST({json} AS jsonb))
+                    ON CONFLICT DO NOTHING
+                    """, ct);
+            }
+            await transaction.CommitAsync(ct);
+            return Remember(analysis);
         }
         catch (Exception error) when (error is JsonException or InvalidDataException or ArgumentException or InvalidOperationException or KeyNotFoundException or FormatException)
         {

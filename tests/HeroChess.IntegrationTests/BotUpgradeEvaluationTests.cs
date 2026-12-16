@@ -19,6 +19,7 @@ public sealed class BotEvaluationAttribute : FactAttribute
 
 public sealed class BotUpgradeEvaluationTests
 {
+    [Trait("Category", "Benchmark")]
     [BotEvaluation]
     public void Measure_latency_and_paired_self_play()
     {
@@ -209,6 +210,7 @@ public sealed class BotUpgradeEvaluationTests
         [("classic", "3R"), ("classic", "4C"), ("3R", "4H"), ("4C", "7S"), ("3R", "3R")];
 
     // So 2 mức giá của cùng một Trait trên cùng thế khai cuộc, cùng seed và đổi bên.
+    [Trait("Category", "Benchmark")]
     [BotEvaluation]
     public void PriceTrial()
     {
@@ -311,6 +313,7 @@ public sealed class BotUpgradeEvaluationTests
         }
     }
 
+    [Trait("Category", "Benchmark")]
     [BotEvaluation]
     public void Measure_army_balance()
     {
@@ -381,6 +384,7 @@ public sealed class BotUpgradeEvaluationTests
         Assert.NotNull(engine.Simulate(state, current.Action!.Value, rules, lineups));
     }
 
+    [Trait("Category", "Benchmark")]
     [BotEvaluation]
     public void Measure_hard_cutoffs()
     {

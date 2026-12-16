@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      run_benchmarks:
+        description: Run five extended bot benchmarks after functional tests
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,7 +23,7 @@ jobs:
   tests:
     name: Build and test backend
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: ${{ inputs.run_benchmarks && 180 || 25 }}
     services:
       postgres:
         image: postgres:18-alpine
@@ -47,6 +52,10 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Record test environment
         run: |
           mkdir -p artifacts/ci
@@ -61,7 +70,7 @@ jobs:
             echo
             echo 'Environment: Ubuntu runner, .NET 10, disposable PostgreSQL 18.'
             echo
-            echo 'Download the backend-tests artifact for TRX results and HTML reports. These are automated backend runner cases, not manual UI results or code coverage.'
+            echo 'Download the backend-tests artifact for TRX, HTML, frontend JUnit, Cobertura and the Report 5 index.'
           } | tee artifacts/ci/run.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Restore
@@ -78,6 +87,7 @@ jobs:
           --configuration Release --no-build --no-restore
           --logger "trx;LogFileName=rules.trx"
           --logger "html;LogFileName=rules.html"
+          --collect:"Code Coverage;Format=cobertura"
           --results-directory artifacts/ci/rules
           -- RunConfiguration.TreatNoTestsAsError=true
 
@@ -88,8 +98,33 @@ jobs:
           --configuration Release --no-build --no-restore
           --logger "trx;LogFileName=api.trx"
           --logger "html;LogFileName=api.html"
+          --filter "Category!=Benchmark"
+          --collect:"Code Coverage;Format=cobertura"
           --results-directory artifacts/ci/api
           -- RunConfiguration.TreatNoTestsAsError=true
+
+      - name: Frontend tests
+        if: ${{ !cancelled() }}
+        run: node --test --test-reporter=junit --test-reporter-destination=artifacts/ci/frontend.xml frontend/src/*.test.js
+
+      - name: Bot benchmarks
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          BENCHMARK_FILTER: ${{ inputs.run_benchmarks && 'Category=Benchmark' || 'FullyQualifiedName~ArmyV2SearchBenchmarkTests' }}
+          HERO_CHESS_BOT_EVALUATION: ${{ inputs.run_benchmarks && '1' || '0' }}
+          HERO_CHESS_BOT_EVALUATION_OUT: ${{ github.workspace }}/artifacts/ci/benchmark
+        run: >-
+          dotnet test tests/HeroChess.IntegrationTests -c Release --no-build --no-restore
+          --filter "$BENCHMARK_FILTER" --logger "trx;LogFileName=benchmark.trx"
+          --results-directory artifacts/ci/benchmark
+          -- RunConfiguration.TreatNoTestsAsError=true
+
+      - name: Export Report 5 evidence
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          ./tests/Export-Evidence.ps1
+          Get-Content artifacts/ci/summary.md >> $env:GITHUB_STEP_SUMMARY
 
       - name: Upload test evidence
         if: ${{ always() }}

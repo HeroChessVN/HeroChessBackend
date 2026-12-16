@@ -40,7 +40,7 @@ public sealed class AsymmetricBotTests
         Assert.Equal(BotEngine.ReplayAnalysisProfile, result.ProfileVersion);
         Assert.NotNull(result.Played.Score);
         Assert.True(result.Recommended!.Score >= result.Played.Score);
-        Assert.InRange(result.Nodes, 1, 180);
+        Assert.InRange(result.Nodes, 1, BotEngine.ReplayNodeLimit);
         Assert.NotNull(bot.Simulate(state, result.Recommended.Variation[0].Action, rules, lineups));
         Assert.True(JsonElement.DeepEquals(before, GameJson.Element(state)));
         using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
