@@ -5,104 +5,90 @@ namespace HeroChess.Api.Services;
 
 public sealed partial class BotEngine
 {
-    public const string ReplayAnalysisProfile = "selective-replay-three-ply-v1";
+    public const string ReplayAnalysisProfile = "hard-minimax-replay-v2";
+
     public ReplayMoveAnalysis AnalyseReplayMove(GameState original, JsonElement played, RulesetSnapshot rules,
-        IReadOnlyDictionary<Side, FrozenLineup> lineups, CancellationToken ct)
+        IReadOnlyDictionary<Side, FrozenLineup> lineups, CancellationToken ct, IReadOnlyList<GameState>? history = null)
     {
-        const int width = 8, replyWidth = 4, continuationWidth = 4, nodeLimit = 180;
-        var started = _clock.GetTimestamp();
-        var nodes = 0;
+        const int width = 8;
+        var budget = new SearchBudget(_clock, BotConfiguration.Upgraded("hard"), ct, (480, 550), evaluateCheckAtHorizon: true);
         var state = MatchTurnRules.Prepare(original.Clone());
         var actor = state.SideToMove;
-        // Search both sides with the same public information as the replay board.
         state.RiverSnares.Clear();
-        var actual = Analyse(played) ?? throw new InvalidDataException("The stored action cannot be simulated.");
-        var best = actual;
-        var options = 1;
-        var exhausted = Stop();
-        if (!exhausted && actual.Completed)
+        var branch = (history ?? []).Append(state).ToArray();
+        var roots = new List<(SearchOption Root, int Cost, ReplayMoveOption View, bool Played)>();
+        foreach (var action in CandidatesForReplay())
         {
-            foreach (var action in PositionCandidates(state, PositionMoves(state, _rules.GenerateLegalActions(state)), width)
-                         .DistinctBy(a => a.GetRawText()).Where(a => !JsonElement.DeepEquals(a, played)).Take(width - 1))
-            {
-                if (Stop()) { exhausted = true; break; }
-                var option = Analyse(action);
-                if (option is null) continue;
-                if (!option.Completed) { exhausted = true; break; }
-                options++;
-                if (option.Score > best.Score) best = option;
-            }
-        }
-
-        return new(actual.Completed ? actual : actual with { Score = null }, best.Completed ? best : null, options, nodes, exhausted || !actual.Completed);
-
-        bool Stop()
-        {
-            ct.ThrowIfCancellationRequested();
-            return nodes >= nodeLimit || _clock.GetElapsedTime(started).TotalMilliseconds >= 500;
-        }
-
-        ReplayMoveOption? Analyse(JsonElement action)
-        {
-            ct.ThrowIfCancellationRequested();
-            nodes++;
+            if (!budget.Take()) break;
             var next = Simulate(state, action, rules, lineups, out var replies);
-            if (next is null) return null;
+            if (next is null) continue;
+            var isPlayed = JsonElement.DeepEquals(action, played);
+            var cost = EdgeCost(state, action, next, history ?? [], actor, budget);
+            var score = UpgradeScore(next, actor, replies, budget);
+            if (next.Result is null) score -= cost + CaptureRisk(next, replies);
             var first = Step(state, action, next);
-            var score = PositionScore(next, actor, replies);
-            var line = new[] { first };
-            var movedId = first.PieceId;
-            var threatenedBefore = movedId is not null && _rules.GenerateLegalActions(state, actor == Side.Red ? Side.Black : Side.Red)
-                .Any(move => move.CapturedPieceId == movedId);
-            var attacks = movedId is not null && next.Result is null
-                ? _rules.GenerateLegalActions(next, actor).Where(move => move.PieceId == movedId && move.CapturedPieceId.HasValue)
+            var enemy = actor == Side.Red ? Side.Black : Side.Red;
+            var attacks = first.PieceId is { } id && next.Result is null
+                ? budget.Legal(next, actor, _rules).Where(move => move.PieceId == id && move.CapturedPieceId.HasValue)
                     .Select(move => move.CapturedPieceId!.Value).Distinct().ToArray()
                 : [];
-            var stillThreatened = movedId is not null && replies.Any(move => move.CapturedPieceId == movedId);
-            if (next.Result is not null || next.SideToMove == actor)
-                return new(score, line, threatenedBefore && !stillThreatened && next.Result is null, attacks, true);
-
-            var worst = int.MaxValue;
-            foreach (var response in Branch(next, replies, replyWidth))
-            {
-                if (Stop()) return new(null, [first], threatenedBefore && !stillThreatened, attacks, false);
-                nodes++;
-                var after = Simulate(next, response, rules, lineups, out var counters);
-                if (after is null) continue;
-                var reply = Step(next, response, after);
-                var replyScore = PositionScore(after, actor, counters);
-                ReplayVariationStep? counter = null;
-                if (after.Result is null && after.SideToMove == actor)
-                {
-                    var highest = int.MinValue;
-                    foreach (var follow in Branch(after, counters, continuationWidth))
-                    {
-                        if (Stop()) return new(null, [first], threatenedBefore && !stillThreatened, attacks, false);
-                        nodes++;
-                        var final = Simulate(after, follow, rules, lineups, out var following);
-                        if (final is null) continue;
-                        var value = PositionScore(final, actor, following) - (final.Result is null && final.SideToMove != actor ? ImmediateCaptureLoss(final, following) : 0);
-                        if (value <= highest) continue;
-                        highest = value;
-                        counter = Step(after, follow, final);
-                    }
-                    if (counter is not null) replyScore = highest;
-                }
-                if (replyScore >= worst) continue;
-                worst = replyScore;
-                line = counter is null ? [first, reply] : [first, reply, counter];
-            }
-
-            return new(worst == int.MaxValue ? score : worst, line, threatenedBefore && !stillThreatened, attacks, true);
+            var escaped = first.PieceId is { } moved && next.Result is null &&
+                budget.Legal(state, enemy, _rules).Any(move => move.CapturedPieceId == moved) &&
+                !replies.Any(move => move.CapturedPieceId == moved);
+            roots.Add((new(action, next, replies, score), cost, new(score, [first], escaped, attacks, true), isPlayed));
         }
-    }
 
-    // ponytail: use a selective beam with two reserved captures. Increase widths only after measuring replay CPU.
-    private IEnumerable<JsonElement> Branch(GameState state, IReadOnlyList<LegalMove> moves, int width)
-    {
-        var captures = OrderMoves(state, moves.Where(move => move.CapturedPieceId.HasValue).ToArray()).Take(2).Select(Move);
-        return captures.Concat(PositionCandidates(state, PositionMoves(state, moves), width))
-            .DistinctBy(action => action.GetRawText()).Take(width);
+        if (roots.Count == 0 || !roots[0].Played)
+            throw new InvalidDataException("The stored action cannot be simulated.");
+
+        var actual = roots[0].View;
+        var alternatives = roots.Where(root => !root.Played).OrderByDescending(root => root.View.Score).ToArray();
+        var alternative = alternatives.FirstOrDefault().View;
+        var depth = 1;
+        var incomplete = budget.Stop();
+        // As in the in-game Hard bot, retain the last iteration in which all compared moves reached the same depth.
+        for (var targetDepth = 2; targetDepth <= 3 && !incomplete; targetDepth++)
+        {
+            budget.CaptureLimit = targetDepth == 2 ? 12 : 32;
+            var iteration = new List<(SearchOption Root, int Cost, ReplayMoveOption View, bool Played)>();
+            foreach (var candidate in alternatives.Prepend(roots[0]))
+            {
+                // Equal tactical extension limits for the played move and every alternative.
+                budget.ResetExtensions();
+                var variation = new List<ReplayVariationStep>();
+                var root = candidate.Root;
+                var value = Search(root.Next, root.Replies, targetDepth - 1, -2_000_000, 2_000_000,
+                    actor, branch, rules, lineups, budget, out var finished, variation: variation);
+                if (!finished) { incomplete = true; break; }
+                if (Math.Abs(value) < 1_000_000) value -= candidate.Cost;
+                iteration.Add((root, candidate.Cost,
+                    candidate.View with { Score = value, Variation = [candidate.View.Variation[0], .. variation] }, candidate.Played));
+            }
+            if (incomplete) break;
+            depth = targetDepth;
+            actual = iteration[0].View;
+            alternatives = iteration.Skip(1).OrderByDescending(root => root.View.Score).ToArray();
+            alternative = alternatives.FirstOrDefault().View;
+            // ponytail: cap the last iteration to the played move and the best four alternatives.
+            if (targetDepth == 2) alternatives = alternatives.Take(4).ToArray();
+            if (targetDepth < 3 && budget.Stop()) incomplete = true;
+        }
+
+        var recommended = alternative?.Score > actual.Score ? alternative : actual;
+        return new(actual, recommended, roots.Count, budget.Nodes, incomplete)
+        {
+            CompletedDepth = depth,
+            AlternativeScore = alternative?.Score
+        };
+
+        IEnumerable<JsonElement> CandidatesForReplay()
+        {
+            // Always search the actual move, even when Hard would cut it from the beam.
+            yield return played;
+            foreach (var action in UpgradeCandidates(state, budget.Legal(state, actor, _rules), width, budget)
+                         .Where(action => !JsonElement.DeepEquals(action, played)).Take(width - 1))
+                yield return action;
+        }
     }
 
     private static ReplayVariationStep Step(GameState before, JsonElement action, GameState after)
@@ -117,4 +103,38 @@ public sealed partial class BotEngine
 
 public sealed record ReplayVariationStep(Side Side, JsonElement Action, Guid? PieceId, string? HeroName, BoardPoint? From, BoardPoint? To, Guid[] CapturedPieceIds);
 public sealed record ReplayMoveOption(int? Score, ReplayVariationStep[] Variation, bool EscapedCapture, Guid[] ThreatenedPieceIds, bool Completed);
-public sealed record ReplayMoveAnalysis(ReplayMoveOption Played, ReplayMoveOption? Recommended, int ComparedOptions, int Nodes, bool BudgetExhausted, string ProfileVersion = BotEngine.ReplayAnalysisProfile);
+public sealed record ReplayMoveAnalysis(ReplayMoveOption Played, ReplayMoveOption? Recommended, int ComparedOptions, int Nodes, bool BudgetExhausted, string ProfileVersion = BotEngine.ReplayAnalysisProfile)
+{
+    public int CompletedDepth { get; init; }
+    public int? AlternativeScore { get; init; }
+
+    public string? Annotation => Rating switch
+    {
+        5 when CompletedDepth >= 2 && ComparedOptions > 1 && Played.Score - AlternativeScore >= 150 => "!!",
+        5 when ComparedOptions == 1 => "=",
+        5 => "!",
+        4 => "=",
+        3 => "?!",
+        2 => "?",
+        1 => "??",
+        _ => null
+    };
+
+    public int? ScoreLoss =>
+        Played is { Completed: true, Score: int playedScore } &&
+        Recommended is { Completed: true, Score: int recommendedScore } &&
+        (!BudgetExhausted || ComparedOptions > 1)
+            ? Math.Max(0, recommendedScore - playedScore)
+            : null;
+
+    // ponytail: fixed thresholds in engine score units. Calibrate against real HeroChess replays when available.
+    public int? Rating => ScoreLoss switch
+    {
+        null => null,
+        < 25 => 5,
+        < 75 => 4,
+        < 150 => 3,
+        < 300 => 2,
+        _ => 1
+    };
+}

@@ -23,6 +23,17 @@ public sealed class MatchTimeoutHostedService(IServiceScopeFactory scopes, TimeP
                 await using var scope = scopes.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                 var now = clock.GetUtcNow();
+                var openingCutoff = now - MatchOpening.ReadyTimeout;
+                var stalledOpenings = await db.MatchStates.AsNoTracking().Where(x => x.Version == 0 &&
+                    x.TurnDeadlineAt == null &&
+                    db.Matches.Any(m => m.Id == x.MatchId && m.Status == "active" && m.StartedAt <= openingCutoff))
+                    .OrderBy(x => x.UpdatedAt).Select(x => x.MatchId).Take(100).ToListAsync(stoppingToken);
+                foreach (var id in stalledOpenings)
+                {
+                    await using var openingScope = scopes.CreateAsyncScope();
+                    await openingScope.ServiceProvider.GetRequiredService<MatchSelectionService>()
+                        .TryScheduleOpeningAsync(id, null, stoppingToken);
+                }
                 var due = await db.MatchStates.AsNoTracking().Where(x => x.TurnDeadlineAt != null && x.TurnDeadlineAt <= now &&
                     db.Matches.Any(m => m.Id == x.MatchId && m.Status == "active")).Select(x => new { x.MatchId, x.Version }).Take(100).ToListAsync(stoppingToken);
                 foreach (var item in due)

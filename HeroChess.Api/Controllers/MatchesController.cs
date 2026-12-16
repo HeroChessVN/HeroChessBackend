@@ -54,6 +54,11 @@ public sealed class MatchesController(ICurrentUser current, MatchReadService rea
     // Luồng: MatchesController.Replay → MatchHistoryService.ReplayAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
     [HttpGet("{id:guid}/replay")] public async Task<ActionResult<ReplayPageDto>> Replay(Guid id, [FromQuery] int afterSequence = -1, [FromQuery] int limit = 50, CancellationToken ct = default) => Ok(await history.ReplayAsync(current.UserId, id, afterSequence, limit, ct));
 
+    [HttpGet("{id:guid}/replay/analysis")]
+    public Task<ReplayAnalysisPage> AnalyseReplayPage(Guid id, [FromServices] HeroChess.Rules.Skills.CommandSkillDispatcher dispatcher,
+        [FromQuery] int afterSequence = 0, [FromQuery] int limit = 6, CancellationToken ct = default) =>
+        read.AnalyseReplayPageAsync(current.UserId, id, afterSequence, limit, dispatcher, ct);
+
     [HttpGet("{id:guid}/replay/{sequence:int:min(1)}/analysis")]
     public Task<ReplayMoveAnalysis> AnalyseReplay(Guid id, int sequence,
         [FromServices] HeroChess.Rules.Skills.CommandSkillDispatcher dispatcher, CancellationToken ct) =>

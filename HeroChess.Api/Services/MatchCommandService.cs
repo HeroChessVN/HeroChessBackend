@@ -66,6 +66,9 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
                 ?? throw new ApiException(409, "MATCH_NOT_STARTED", "The match has not started.");
             if (match.Status != "active") throw new ApiException(409, "MATCH_NOT_ACTIVE", "The match is not active.");
             if (request.ExpectedVersion != row.Version) throw new ApiException(409, "STALE_STATE", "The state has changed.", new { currentVersion = row.Version });
+            bool openingHeld = MatchOpening.Held(row, match.Participants, received);
+            if (type != "resign" && openingHeld)
+                throw new ApiException(409, "MATCH_OPENING_COUNTDOWN", "The first turn starts after the board countdown.");
             if (row.TurnDeadlineAt is not null && received >= row.TurnDeadlineAt)
                 throw new ApiException(409, "TURN_DEADLINE_PASSED", "The turn deadline has passed.", new { currentVersion = row.Version, deadlineAt = row.TurnDeadlineAt });
 
@@ -189,7 +192,12 @@ public sealed class MatchCommandService(AppDbContext db, MatchLockRegistry locks
             row.TurnDeadlineAt = next.Result is not null ? null : next.ForecastReview is not null || MatchTurnRules.MoveOnly(next)
                 ? row.TurnDeadlineAt ?? now.AddSeconds(rules.TurnSeconds) : now.AddSeconds(rules.TurnSeconds);
             row.UpdatedAt = now;
-            if (next.Result is not null) CompleteMatch(match, next, now);
+            if (next.Result is not null)
+            {
+                // A resignation during the opening has no elapsed playing time.
+                if (openingHeld) match.StartedAt = now;
+                CompleteMatch(match, next, now);
+            }
             var resolved = GameJson.Document(events);
             var log = new MatchAction { Id = Guid.NewGuid(), MatchId = matchId, SequenceNo = next.Version, CommandId = request.CommandId,
                 ActorSide = participant.Side, Kind = type, RequestPayload = GameJson.Document(request.Action), ResolvedEvents = resolved,

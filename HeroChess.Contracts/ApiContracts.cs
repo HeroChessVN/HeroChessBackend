@@ -131,7 +131,7 @@ public sealed record MatchStateDto(
     int StateSchemaVersion,
     JsonElement State,
     DateTimeOffset? SettledAt,
-    IReadOnlyList<MatchSidePlayerDto>? Sides = null, BotInfoDto? Bot = null);
+    IReadOnlyList<MatchSidePlayerDto>? Sides = null, BotInfoDto? Bot = null, DateTimeOffset? OpeningStartsAt = null);
 
 // LegalMoveDto: Nước hợp lệ server tính để UI tô ô.
 public sealed record LegalMoveDto(Guid PieceId, int FromX, int FromY, int ToX, int ToY, Guid? CapturedPieceId);

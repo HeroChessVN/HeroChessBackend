@@ -14,7 +14,7 @@ namespace HeroChess.Api.Services;
 /// active.
 /// </summary>
 public sealed class MatchSelectionService(AppDbContext db, LineupValidator validator, MatchLockRegistry locks, TimeProvider clock,
-    CatalogVersionService catalogVersions, PlayerProfileService profiles, CommandSkillDispatcher dispatcher)
+    CatalogVersionService catalogVersions, PlayerProfileService profiles, CommandSkillDispatcher dispatcher, MatchConnectionHub hub)
 {
     // SelectAsync: Kiểm tra quyền/revision/ruleset, validate và snapshot đội hình; bot dùng bản sao đội hình người chơi.
     public async Task<MatchSelectionDto> SelectAsync(Guid playerId, Guid matchId, SelectLineupRequest request, CancellationToken ct)
@@ -61,7 +61,7 @@ public sealed class MatchSelectionService(AppDbContext db, LineupValidator valid
     }
 
     // ConfirmAsync: Participant đã khóa thì trả lại trạng thái; còn lại kiểm tra catalog và lineup, khóa rồi start nếu đủ hai bên.
-    public async Task<MatchSelectionDto> ConfirmAsync(Guid playerId, Guid matchId, CancellationToken ct)
+    public async Task<MatchSelectionDto> ConfirmAsync(Guid playerId, Guid matchId, CancellationToken ct, bool waitForCountdown = false)
     {
         var gate = locks.For(matchId); await gate.WaitAsync(ct);
         try
@@ -98,6 +98,7 @@ public sealed class MatchSelectionService(AppDbContext db, LineupValidator valid
                 var frozen = GameJson.Read<FrozenLineup>(participant.LineupSnapshot);
                 bot.LineupSnapshot = GameJson.Document(frozen with { LineupId = Guid.Empty, Revision = 1 });
             }
+            MatchOpening.Confirm(participant, waitForCountdown);
             participant.ConfirmedAt ??= clock.GetUtcNow();
             if (match.Participants.All(x => x.ConfirmedAt is not null) && !Start(match))
             {
@@ -110,6 +111,39 @@ public sealed class MatchSelectionService(AppDbContext db, LineupValidator valid
             return await ToDto(match, playerId, ct);
         }
         finally { gate.Release(); }
+    }
+
+    public Task BoardReadyAsync(Guid playerId, Guid matchId, CancellationToken ct) =>
+        TryScheduleOpeningAsync(matchId, playerId, ct);
+
+    public async Task TryScheduleOpeningAsync(Guid matchId, Guid? playerId, CancellationToken ct)
+    {
+        var gate = locks.For(matchId);
+        await gate.WaitAsync(ct);
+        bool scheduled = false;
+        try
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            var match = await LoadLockedMatch(matchId, ct);
+            var participant = playerId.HasValue ? RequireHuman(match, playerId.Value) : null;
+            if (match.Status != "active" || (participant != null && !MatchOpening.WantsCountdown(participant)) ||
+                !match.Participants.Any(MatchOpening.WantsCountdown)) return;
+            var state = await db.MatchStates.SingleOrDefaultAsync(x => x.MatchId == matchId, ct);
+            if (state is not { Version: 0, TurnDeadlineAt: null }) return;
+
+            var now = clock.GetUtcNow();
+            if (participant != null) MatchOpening.Ready(participant);
+            if (MatchOpening.AllReady(match) || match.StartedAt <= now - MatchOpening.ReadyTimeout)
+            {
+                MatchOpening.Schedule(match, state, now);
+                scheduled = true;
+            }
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        finally { gate.Release(); }
+        if (scheduled)
+            await hub.BroadcastAsync(matchId, new { type = "match.opening_ready", payload = new { matchId } }, CancellationToken.None);
     }
 
     // GetAsync: Đọc selection đã lọc dữ liệu theo người xem.
@@ -228,7 +262,8 @@ public sealed class MatchSelectionService(AppDbContext db, LineupValidator valid
         match.Status = "active"; match.StartedAt = now;
         var stateDoc = GameJson.Document(state);
         match.State = new MatchState { MatchId = match.Id, Version = 0, SideToMove = "red", TurnIndex = 0, CountedActions = 0,
-            TurnDeadlineAt = now.AddSeconds(rules.TurnSeconds), StateSchemaVersion = state.StateSchemaVersion, State = stateDoc, UpdatedAt = now };
+            TurnDeadlineAt = match.Participants.Any(MatchOpening.WantsCountdown) ? null : now.AddSeconds(rules.TurnSeconds),
+            StateSchemaVersion = state.StateSchemaVersion, State = stateDoc, UpdatedAt = now };
         db.MatchActions.Add(new MatchAction { Id = Guid.NewGuid(), MatchId = match.Id, SequenceNo = 0, CommandId = Guid.NewGuid(), Kind = "start",
             RequestPayload = GameJson.Document(new { }), ResolvedEvents = GameJson.Document(new[] { new { type = "match.started" } }),
             StateAfter = GameJson.Document(state), StateSchemaVersion = state.StateSchemaVersion, ReceivedAt = now, CommittedAt = now });

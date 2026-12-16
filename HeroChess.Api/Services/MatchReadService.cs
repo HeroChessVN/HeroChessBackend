@@ -31,64 +31,6 @@ public sealed partial class MatchReadService(AppDbContext db, TimeProvider clock
         PermitLimit = 1, QueueLimit = 4, QueueProcessingOrder = QueueProcessingOrder.OldestFirst
     });
 
-    public async Task<ReplayMoveAnalysis> AnalyseReplayAsync(Guid playerId, Guid matchId, int sequence,
-        CommandSkillDispatcher dispatcher, CancellationToken ct)
-    {
-        using var requestLease = ForecastRequests.AttemptAcquire(playerId);
-        if (!requestLease.IsAcquired) throw TrafficLimits.Rejected("REPLAY_ANALYSIS_RATE_LIMITED", 60);
-        var match = await db.Matches.AsNoTracking().SingleOrDefaultAsync(m => m.Id == matchId, ct);
-        var participants = await db.MatchParticipants.AsNoTracking().Where(p => p.MatchId == matchId).ToListAsync(ct);
-        if (match is null || !participants.Any(p => p.PlayerId == playerId))
-            throw new ApiException(404, "MATCH_NOT_FOUND", "The match was not found.");
-        if (match.Status != "completed" || match.EndedAt is null)
-            throw new ApiException(409, "REPLAY_ANALYSIS_NOT_AVAILABLE", "Analysis is available after the match ends.");
-
-        var cacheKey = ("replay-analysis", playerId, matchId, sequence, BotEngine.ReplayAnalysisProfile);
-        if (ForecastCache.TryGetValue<ReplayMoveAnalysis>(cacheKey, out var cachedAnalysis)) return cachedAnalysis!;
-        var actions = await db.MatchActions.AsNoTracking()
-            .Where(a => a.MatchId == matchId && (a.SequenceNo == sequence || a.SequenceNo == sequence - 1))
-            .OrderBy(a => a.SequenceNo).ToListAsync(ct);
-        var played = actions.SingleOrDefault(a => a.SequenceNo == sequence)
-            ?? throw new ApiException(404, "REPLAY_ACTION_NOT_FOUND", "The replay action was not found.");
-        // Only expose stored payloads for piece moves and active hero movement.
-        if (played.Kind is not ("move" or "hero_active"))
-            throw new ApiException(422, "REPLAY_ACTION_UNSUPPORTED", "This replay action cannot be analysed.");
-
-        using var lease = ForecastLimiter.AttemptAcquire(1);
-        if (!lease.IsAcquired) throw TrafficLimits.Rejected("REPLAY_ANALYSIS_BUSY", 1);
-        try
-        {
-            if (actions.Count != 2) throw new InvalidDataException("The preceding replay snapshot is missing.");
-            var state = StateSchemaUpgrade.UpgradeToCurrent(GameJson.Read<GameState>(actions[0].StateAfter));
-            if (!BotEngine.Supports(state) || state.Result is not null || state.ForecastReview is not null ||
-                played.ActorSide != (state.SideToMove == Side.Red ? "red" : "black"))
-                throw new InvalidDataException("The replay position does not support analysis.");
-
-            var rules = GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot);
-            var lineups = participants.ToDictionary(p => p.Side == "red" ? Side.Red : Side.Black,
-                p => GameJson.Read<FrozenLineup>(p.LineupSnapshot));
-            var payload = played.RequestPayload.RootElement;
-            var pieceId = payload.GetProperty("pieceId").GetGuid();
-            var isHeroMove = played.Kind == "hero_active";
-            if (isHeroMove && !payload.GetProperty("skillCode").ValueEquals(SkillKeys.QuangTrungSpecialMove))
-                throw new ApiException(422, "REPLAY_ACTION_UNSUPPORTED", "This replay action cannot be analysed.");
-            var destination = (isHeroMove ? payload.GetProperty("target") : payload).GetProperty("to");
-            // Rebuild from the fields required by the rules engine, discarding arbitrary client payload fields.
-            var to = new { x = destination.GetProperty("x").GetInt32(), y = destination.GetProperty("y").GetInt32() };
-            var action = isHeroMove
-                ? GameJson.Element(new { type = played.Kind, pieceId, skillCode = SkillKeys.QuangTrungSpecialMove, target = new { to } })
-                : GameJson.Element(new { type = played.Kind, pieceId, to });
-            var analysis = new BotEngine(dispatcher, clock).AnalyseReplayMove(state, action, rules, lineups, ct);
-            ForecastCache.Set(cacheKey, analysis, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(2) });
-            return analysis;
-        }
-        catch (Exception error) when (error is JsonException or InvalidDataException or ArgumentException or InvalidOperationException or KeyNotFoundException or FormatException)
-        {
-            logger.LogWarning(error, "Invalid replay snapshot for match {MatchId} at sequence {Sequence}", matchId, sequence);
-            throw new ApiException(422, "INVALID_REPLAY_ANALYSIS_SNAPSHOT", "The stored replay position cannot be analysed.");
-        }
-    }
-
     // ForecastAsync: Xác thực lần kích hoạt Lam Sơn, gom request trùng, giới hạn tài nguyên và cache kết quả; không cho client gửi bàn cờ tự chọn để phân tích.
     public async Task<object> ForecastAsync(Guid playerId, Guid matchId, int version, CommandSkillDispatcher dispatcher, CancellationToken ct)
     {
@@ -235,11 +177,13 @@ public sealed partial class MatchReadService(AppDbContext db, TimeProvider clock
         if (result.State is null) throw new ApiException(409, "MATCH_NOT_STARTED", "The match has not started.");
         var queryMs = Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
         var row = result.State;
-        var sides = await SidesAsync(matchId, playerId, ct);
+        var participants = await db.MatchParticipants.AsNoTracking().Where(x => x.MatchId == matchId).OrderBy(x => x.Side).ToListAsync(ct);
+        var sides = await BuildSidesAsync(participants, playerId, ct);
         var names = await heroNames.MissingAsync(db, [row.State.RootElement], ct);
         var dto = new MatchStateDto(result.Id, result.Mode, result.Status, row.Version, row.SideToMove, row.TurnIndex,
             row.CountedActions, row.TurnDeadlineAt, clock.GetUtcNow(), row.StateSchemaVersion,
-            MatchStateProjection.State(row.State.RootElement, result.Side == "red" ? Side.Red : Side.Black, names), result.SettledAt, sides, sides.FirstOrDefault(x => x.IsBot)?.Bot);
+            MatchStateProjection.State(row.State.RootElement, result.Side == "red" ? Side.Red : Side.Black, names), result.SettledAt,
+            sides, sides.FirstOrDefault(x => x.IsBot)?.Bot, MatchOpening.StartsAt(participants, row.Version));
         logger.LogDebug("match.state timing match={MatchId} version={Version} queryMs={QueryMs:F1} totalMs={TotalMs:F1}",
             matchId, row.Version, queryMs, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
         return dto;
@@ -283,6 +227,12 @@ public sealed partial class MatchReadService(AppDbContext db, TimeProvider clock
     public async Task<IReadOnlyList<MatchSidePlayerDto>> SidesAsync(Guid matchId, Guid viewerId, CancellationToken ct)
     {
         var participants = await db.MatchParticipants.AsNoTracking().Where(x => x.MatchId == matchId).OrderBy(x => x.Side).ToListAsync(ct);
+        return await BuildSidesAsync(participants, viewerId, ct);
+    }
+
+    private async Task<IReadOnlyList<MatchSidePlayerDto>> BuildSidesAsync(
+        IReadOnlyList<MatchParticipant> participants, Guid viewerId, CancellationToken ct)
+    {
         var playerIds = participants.Where(x => x.PlayerId is not null).Select(x => x.PlayerId!.Value).ToArray();
         var playerProfiles = await profiles.ForPlayersAsync(playerIds, null, ct);
         return participants.Select(x => new MatchSidePlayerDto(x.Side, x.ParticipantType == "bot",
@@ -293,5 +243,7 @@ public sealed partial class MatchReadService(AppDbContext db, TimeProvider clock
     // ToDto: Gộp metadata trận, state, deadline và giờ server thành DTO đồng bộ client.
     public static MatchStateDto ToDto(GameMatch match, MatchState state, DateTimeOffset now, Side viewer) =>
         new(match.Id, match.Mode, match.Status, state.Version, state.SideToMove, state.TurnIndex, state.CountedActions,
-            state.TurnDeadlineAt, now, state.StateSchemaVersion, MatchStateProjection.State(state.State.RootElement, viewer), match.SettledAt, Bot: BotConfiguration.Client(match.Participants.FirstOrDefault(p => p.ParticipantType == "bot")?.BotConfig));
+            state.TurnDeadlineAt, now, state.StateSchemaVersion, MatchStateProjection.State(state.State.RootElement, viewer), match.SettledAt,
+            Bot: BotConfiguration.Client(match.Participants.FirstOrDefault(p => p.ParticipantType == "bot")?.BotConfig),
+            OpeningStartsAt: MatchOpening.StartsAt(match.Participants, state.Version));
 }

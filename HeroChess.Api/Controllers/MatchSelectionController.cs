@@ -24,7 +24,16 @@ public sealed class MatchSelectionController(MatchSelectionService service, Matc
     // Confirm: POST khóa lựa chọn; đủ hai bên thì tạo state start.
     // API: POST /api/v1/matches/{matchId:guid}/confirm.
     // Luồng: MatchSelectionController.Confirm → MatchSelectionService.ConfirmAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
-    [HttpPost("confirm")] public async Task<ActionResult<MatchSelectionDto>> Confirm(Guid matchId, CancellationToken ct) => Ok(await service.ConfirmAsync(current.UserId, matchId, ct));
+    [HttpPost("confirm")]
+    public async Task<ActionResult<MatchSelectionDto>> Confirm(Guid matchId, CancellationToken ct, [FromQuery] bool waitForCountdown = false) =>
+        Ok(await service.ConfirmAsync(current.UserId, matchId, ct, waitForCountdown));
+
+    [HttpPost("board-ready")]
+    public async Task<IActionResult> BoardReady(Guid matchId, CancellationToken ct)
+    {
+        await service.BoardReadyAsync(current.UserId, matchId, ct);
+        return NoContent();
+    }
     // Cancel: DELETE selection của participant; active match phải resign qua command.
     // API: DELETE /api/v1/matches/{matchId:guid}/selection.
     // Luồng: MatchSelectionController.Cancel → MatchSelectionLifetime.CancelAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.

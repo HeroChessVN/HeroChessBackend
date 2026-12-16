@@ -2,6 +2,49 @@ const classes = { general: 'Tướng', advisor: 'Sĩ', elephant: 'Tượng', roo
 const sideName = side => side === 'red' ? 'Đỏ' : side === 'black' ? 'Đen' : 'Trận';
 export const squareName = point => point ? `${String.fromCharCode(97 + point.x)}${point.y + 1}` : '?';
 
+const replayRatingLabels = ['Sai lầm nghiêm trọng', 'Sai lầm', 'Thiếu chính xác', 'Tốt', 'Tối ưu'];
+
+export function replayRatingLabel(analysis) {
+  const rating = analysis?.rating;
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) return null;
+  const label = analysis.annotation === '!!' ? 'Nước xuất sắc' : analysis.annotation === '=' ? 'Bình thường'
+    : analysis.annotation === '!' ? 'Nước tốt' : replayRatingLabels[rating - 1];
+  return `${rating}/5 · ${label}${analysis.budgetExhausted ? ' · Điểm tạm' : ''}`;
+}
+
+export function canAnalyseReplayStep(entry) {
+  return entry?.sequenceNo > 0 && ['move', 'hero_active', 'team_skill'].includes(entry.kind);
+}
+
+export function replayDestination(entry, analysis) {
+  const move = entry?.resolvedEvents?.find(event => event.type === 'piece.moved' || event.type === 'river_stake.hit');
+  const first = analysis?.played?.variation?.[0];
+  const target = first?.action?.target;
+  if (target?.pieceId) return entry?.stateAfter?.pieces?.find(piece => piece.pieceId === target.pieceId)?.position;
+  return move?.to ?? move?.position ?? target?.position ?? first?.to ?? target?.to ?? first?.action?.to;
+}
+
+export function replayArrows(entry, previous, analysis, flipped) {
+  const move = entry?.resolvedEvents?.find(event => event.type === 'piece.moved' || event.type === 'river_stake.hit');
+  const origin = move?.from ?? previous?.stateAfter?.pieces?.find(piece => piece.pieceId === move?.pieceId)?.position;
+  // Use the committed movement on the board, including a move stopped by a stake.
+  const played = move ? { from: origin, to: move.to ?? move.position } : analysis?.played?.variation?.[0];
+  const suggested = analysis?.recommended?.variation?.[0];
+  const arrows = [];
+  for (const [kind, step] of [['played', played], ['suggested', suggested]]) {
+    const { from, to } = step ?? {};
+    if (!from || !to || (from.x === to.x && from.y === to.y)) continue;
+    if (kind === 'suggested' && played?.from?.x === from.x && played?.from?.y === from.y &&
+        played?.to?.x === to.x && played?.to?.y === to.y) continue;
+    const center = point => ({
+      x: (flipped ? 8 - point.x : point.x) + 0.5,
+      y: (flipped ? point.y : 9 - point.y) + 0.5
+    });
+    arrows.push({ kind, from: center(from), to: center(to) });
+  }
+  return arrows;
+}
+
 export function skillNotice(event, fallbackSide, fallbackSkill) {
   if (event?.type === 'team_skill.activated')
     return `${sideName(event.side || fallbackSide)}: dùng ${event.skillName || fallbackSkill || event.code || 'Command skill'}`;

@@ -59,6 +59,21 @@ public sealed partial class MatchFlowTests : IClassFixture<HeroChessFactory>
         Assert.Equal("black", accepted.Snapshot.SideToMove);
         Assert.Equal(skill.CooldownTurns!.Value, accepted.Snapshot.State.GetProperty("skillStates").GetProperty("red")[0].GetProperty("cooldownRemaining").GetInt32());
         Assert.True((await Post<MatchCommandResultDto>(human.Client, $"/api/v1/matches/{matchId}/commands", request)).Duplicate);
+
+        var state = accepted.Snapshot;
+        for (var i = 0; i < 100 && state.SideToMove != "red"; i++)
+        {
+            await Task.Delay(50);
+            state = (await human.Client.GetFromJsonAsync<MatchStateDto>($"/api/v1/matches/{matchId}/state", Json))!;
+        }
+        Assert.Equal("red", state.SideToMove);
+        await Post<MatchCommandResultDto>(human.Client, $"/api/v1/matches/{matchId}/commands",
+            new MatchCommandRequest(Guid.NewGuid(), state.Version, JsonSerializer.SerializeToElement(new { type = "resign" }, Json)));
+        var page = (await human.Client.GetFromJsonAsync<ReplayAnalysisPage>($"/api/v1/matches/{matchId}/replay/analysis?limit=1", Json))!;
+        var reviewed = Assert.Single(page.Entries);
+        Assert.Equal(1, reviewed.SequenceNo);
+        Assert.NotNull(reviewed.Analysis);
+        Assert.True(JsonElement.DeepEquals(action, reviewed.Analysis.Played.Variation[0].Action));
     }
 
     [Theory]
@@ -168,8 +183,11 @@ public sealed partial class MatchFlowTests : IClassFixture<HeroChessFactory>
         Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync($"/api/v1/matches/{matchId}/state")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync($"/api/v1/matches/{matchId}/replay")).StatusCode);
         var analysisPath = $"/api/v1/matches/{matchId}/replay/1/analysis";
+        var analysisPagePath = $"/api/v1/matches/{matchId}/replay/analysis?limit=1";
         Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync(analysisPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await observer.Client.GetAsync(analysisPagePath)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await red.Client.GetAsync(analysisPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await red.Client.GetAsync(analysisPagePath)).StatusCode);
         var activeHistory = await red.Client.GetFromJsonAsync<ReplayPageDto>($"/api/v1/matches/{matchId}/replay", Json);
         Assert.Equal(0, Assert.Single(activeHistory!.Entries).SequenceNo);
 
@@ -200,7 +218,10 @@ public sealed partial class MatchFlowTests : IClassFixture<HeroChessFactory>
         Assert.Equal(1, retry.SequenceNo);
         var conflictingRetry = acceptedRequest with { Action = JsonSerializer.SerializeToElement(new { type = "resign" }, Json) };
         Assert.Equal(HttpStatusCode.Conflict, (await red.Client.PostAsJsonAsync($"/api/v1/matches/{matchId}/commands", conflictingRetry, Json)).StatusCode);
-        var current = await black.Client.GetFromJsonAsync<MatchStateDto>($"/api/v1/matches/{matchId}/state", Json);
+        var blackTurn = await black.Client.GetFromJsonAsync<MatchStateDto>($"/api/v1/matches/{matchId}/state", Json);
+        var blackMoves = await black.Client.GetFromJsonAsync<LegalMoveDto[]>($"/api/v1/matches/{matchId}/legal-actions", Json);
+        await Post<MatchCommandResultDto>(black.Client, $"/api/v1/matches/{matchId}/commands", Command(blackTurn!.Version, blackMoves![0]));
+        var current = await red.Client.GetFromJsonAsync<MatchStateDto>($"/api/v1/matches/{matchId}/state", Json);
         var resign = new MatchCommandRequest(Guid.NewGuid(), current!.Version, JsonSerializer.SerializeToElement(new { type = "resign" }, Json));
         await Post<MatchCommandResultDto>(black.Client, $"/api/v1/matches/{matchId}/commands", resign);
 
@@ -209,7 +230,30 @@ public sealed partial class MatchFlowTests : IClassFixture<HeroChessFactory>
         Assert.NotNull(replay.NextAfterSequence);
         var replayTail = await red.Client.GetFromJsonAsync<ReplayPageDto>($"/api/v1/matches/{matchId}/replay?afterSequence={replay.NextAfterSequence}&limit=20", Json);
         Assert.Contains(replayTail!.Entries, x => x.Kind == "resign");
+        var page1 = (await red.Client.GetFromJsonAsync<ReplayAnalysisPage>(analysisPagePath, Json))!;
+        var firstAnalysis = Assert.Single(page1.Entries);
+        Assert.Equal(1, firstAnalysis.SequenceNo);
+        Assert.Equal(1, page1.NextAfterSequence);
+        Assert.NotNull(firstAnalysis.Analysis);
+        var page2 = (await red.Client.GetFromJsonAsync<ReplayAnalysisPage>(analysisPagePath + "&afterSequence=1", Json))!;
+        Assert.Equal(2, Assert.Single(page2.Entries).SequenceNo);
+        Assert.NotNull(page2.Entries[0].Analysis);
+        Assert.Null(page2.NextAfterSequence);
         var analysis = await red.Client.GetFromJsonAsync<JsonElement>(analysisPath, Json);
+        var rating = analysis.GetProperty("rating");
+        Assert.True(analysis.TryGetProperty("annotation", out _));
+        var scoreLoss = analysis.GetProperty("scoreLoss");
+        if (rating.ValueKind == JsonValueKind.Null)
+        {
+            Assert.True(analysis.GetProperty("budgetExhausted").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, scoreLoss.ValueKind);
+        }
+        else
+        {
+            Assert.InRange(rating.GetInt32(), 1, 5);
+            Assert.Equal(Math.Max(0, analysis.GetProperty("recommended").GetProperty("score").GetInt32() -
+                analysis.GetProperty("played").GetProperty("score").GetInt32()), scoreLoss.GetInt32());
+        }
         Assert.True(JsonElement.DeepEquals(acceptedRequest.Action,
             analysis.GetProperty("played").GetProperty("variation")[0].GetProperty("action")));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await red.Client.GetAsync(

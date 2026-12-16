@@ -10,13 +10,16 @@ namespace HeroChess.Api.Services;
 public sealed partial class BotEngine
 {
     /// <summary>Đếm mọi lần mô phỏng của bản mới, dùng chung ngân sách cho gốc, phản ứng và trao đổi.</summary>
-    private sealed class SearchBudget(TimeProvider clock, BotConfiguration config, CancellationToken cancellation)
+    private sealed class SearchBudget(TimeProvider clock, BotConfiguration config, CancellationToken cancellation,
+        (int Nodes, int Milliseconds)? limits = null, bool evaluateCheckAtHorizon = false)
     {
         private readonly long _started = clock.GetTimestamp();
         public int Nodes { get; private set; }
         public int Extensions { get; private set; }
         public string? Reason { get; set; }
         public bool SeparateEvasions => config.SearchProfileVersion == "bounded-v4";
+        public bool EvaluateCheckAtHorizon => evaluateCheckAtHorizon;
+        public void ResetExtensions() => Extensions = 0;
         public int CaptureLimit { get; set; } = 32;
         // Search positions are immutable after Simulate. Reuse by object identity within this one decision,
         // never by the approximate repetition key and never across matches.
@@ -37,8 +40,8 @@ public sealed partial class BotEngine
         public bool Stop()
         {
             cancellation.ThrowIfCancellationRequested();
-            if (Nodes >= config.Limits.Nodes) Reason ??= "nodes";
-            else if (clock.GetElapsedTime(_started).TotalMilliseconds >= config.Limits.Milliseconds) Reason ??= "time";
+            if (Nodes >= (limits?.Nodes ?? config.Limits.Nodes)) Reason ??= "nodes";
+            else if (clock.GetElapsedTime(_started).TotalMilliseconds >= (limits?.Milliseconds ?? config.Limits.Milliseconds)) Reason ??= "time";
             else return false;
             return true;
         }
@@ -329,7 +332,7 @@ public sealed partial class BotEngine
     /// <summary>Minimax theo bên đi thật, alpha-beta và mở rộng tối đa hai ply ăn quân và hai ply giải chiếu ở v4.</summary>
     private int Search(GameState state, IReadOnlyList<LegalMove> legal, int depth, int alpha, int beta, Side actor,
         IReadOnlyList<GameState> history, RulesetSnapshot rules, IReadOnlyDictionary<Side, FrozenLineup> lineups,
-        SearchBudget budget, out bool complete, int extension = 2, int evasions = 2)
+        SearchBudget budget, out bool complete, int extension = 2, int evasions = 2, List<ReplayVariationStep>? variation = null)
     {
         complete = true;
         if (state.Result is not null) return Evaluate(state, actor);
@@ -339,6 +342,8 @@ public sealed partial class BotEngine
         var forced = depth == 0 && inCheck && budget.SeparateEvasions;
         if (forced && evasions == 0)
         {
+            // Replay needs comparable finite-depth scores for every root, including unresolved checks at the horizon.
+            if (budget.EvaluateCheckAtHorizon) return UpgradeScore(state, actor, legal, budget);
             budget.Reason = "check_depth";
             complete = false;
             return 0;
@@ -374,16 +379,32 @@ public sealed partial class BotEngine
             if (next is null) continue;
             found = true;
             var cost = EdgeCost(state, action, next, history, actor, budget) * (maximizing ? -1 : 1);
+            List<ReplayVariationStep>? continuation = variation is null ? null : [];
             var score = Search(next, replies, Math.Max(0, depth - 1), alpha - cost, beta - cost, actor,
                 history.Append(state).ToArray(), rules, lineups, budget, out var finished,
-                depth == 0 && !forced ? extension - 1 : extension, forced ? evasions - 1 : evasions);
+                depth == 0 && !forced ? extension - 1 : extension, forced ? evasions - 1 : evasions, continuation);
             if (!finished) { complete = false; return 0; }
             if (next.Result is null && Math.Abs(score) < 1_000_000) score += cost;
-            best = maximizing ? Math.Max(best, score) : Math.Min(best, score);
+            if (maximizing ? score > best : score < best)
+            {
+                best = score;
+                if (variation is not null)
+                {
+                    variation.Clear();
+                    variation.Add(Step(state, action, next));
+                    variation.AddRange(continuation!);
+                }
+            }
             if (maximizing) alpha = Math.Max(alpha, best); else beta = Math.Min(beta, best);
             if (alpha >= beta) break;
         }
-        if (!found && inCheck) { budget.Reason = "no_evasion"; complete = false; return 0; }
+        if (!found && inCheck)
+        {
+            if (budget.EvaluateCheckAtHorizon) return UpgradeScore(state, actor, legal, budget);
+            budget.Reason = "no_evasion";
+            complete = false;
+            return 0;
+        }
         return found || depth == 0 ? best : UpgradeScore(state, actor, legal, budget);
     }
 }

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, canPlaceStructure, skillTarget } from './api.js';
-import { actionLabel, skillNotice } from './history.js';
+import { actionLabel, canAnalyseReplayStep, replayArrows, replayDestination, replayRatingLabel, skillNotice } from './history.js';
 import { botDifficultyLabels, endReasonLabel, modeLabel, playerAvatar, playerName, sideLabel } from './records.js';
 import MatchSelection from './MatchSelection.jsx';
 import { createMatchRefresh, mergeMatchSnapshot, syncDelay } from './matchSync.js';
@@ -11,6 +11,33 @@ const trapSkill = 'bach_dang_tran_phap';
 const forecastSkill = 'lam_son_quan_luoc';
 const untargetedSkills = new Set([forecastSkill, 'hich_xuat_quan']);
 const knownSkills = new Set([...pointSkills, ...untargetedSkills, trapSkill, 'khien']);
+const ratingSymbols = ['??', '?', '?!', '=', '!'];
+
+function ReplayRating({ analysis }) {
+  const label = replayRatingLabel(analysis);
+  return label && <span className="replay-rating" data-rating={analysis.rating} data-annotation={analysis.annotation}>
+    <span className="replay-rating-symbol" aria-hidden="true">{analysis.annotation ?? ratingSymbols[analysis.rating - 1]}</span>
+    {label}
+  </span>;
+}
+
+function ReplayArrows({ arrows, analysis }) {
+  if (!arrows.length) return null;
+  const annotation = analysis?.annotation;
+  return <svg className="replay-arrows" data-rating={analysis?.rating} data-annotation={annotation} aria-hidden="true" viewBox="0 0 9 10" preserveAspectRatio="none">
+    {arrows.map(({ kind, from, to }) => {
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+      return <g key={kind} className={`replay-arrow-${kind}`} transform={`translate(${from.x} ${from.y}) rotate(${angle})`}>
+        <g transform={`translate(${Math.hypot(dx, dy) - 0.14} 0)`}>
+          <line x1={0.27 - Math.hypot(dx, dy)} x2={-0.27} y1="0" y2="0" />
+          <path d="M0 0 L-.32 -.19 L-.32 .19 Z" />
+        </g>
+      </g>;
+    })}
+  </svg>;
+}
 
 function forecastLabel({ side, action, from, pieceClass, pieceName, skillName }) {
   const coordinate = point => `${String.fromCharCode(97 + point.x)}${point.y + 1}`;
@@ -24,8 +51,8 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog: l
   const [context,setContext]=useState(null);
   const catalog=context?.catalog??lobbyCatalog;
   const lineups=context?.lineups??[];
-  const [analysis,setAnalysis]=useState(null),[analysisError,setAnalysisError]=useState(''),[analysing,setAnalysing]=useState(false);
-  const analysisFlight=useRef(null);
+  const [replayAnalyses, setReplayAnalyses] = useState(null);
+  const [analysisProgress, setAnalysisProgress] = useState(null);
   useEffect(()=>{
     if(publicReplayPath){setContext({catalog:lobbyCatalog,lineups:[]});return;}
     const controller=new AbortController();
@@ -288,11 +315,53 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog: l
     return () => { current = false; };
   }, [token, matchId, publicReplayPath, snapshot?.version, snapshot?.status, historyRetry]);
 
-  useEffect(()=>{analysisFlight.current?.abort();setAnalysis(null);setAnalysisError('');setAnalysing(false);return()=>analysisFlight.current?.abort();},[matchId,replayIndex]);
-  async function analyseMove(){
-    analysisFlight.current?.abort();const controller=new AbortController();analysisFlight.current=controller;setAnalysing(true);setAnalysis(null);setAnalysisError('');
-    try{const result=await api(token,'/matches/'+matchId+'/replay/'+replay[replayIndex].sequenceNo+'/analysis',{signal:controller.signal});if(!controller.signal.aborted)setAnalysis(result);}catch(e){if(!controller.signal.aborted)setAnalysisError(e.message+(e.retryAfterMs?' Thử lại sau '+Math.ceil(e.retryAfterMs/1000)+' giây.':''));}finally{if(!controller.signal.aborted)setAnalysing(false);}
-  }
+  const replayStep = replay?.[replayIndex];
+  const analysesBySequence = !publicReplayPath && replayAnalyses?.matchId === matchId ? replayAnalyses.bySequence : null;
+  const analysisEntry = analysesBySequence?.[replayStep?.sequenceNo];
+  const analysis = analysisEntry?.analysis;
+  const annotation = analysis?.annotation ?? ratingSymbols[analysis?.rating - 1];
+  const destination = annotation && replayDestination(replayStep, analysis);
+  const batchProgress = analysisProgress?.matchId === matchId ? analysisProgress : null;
+  const analyseMatch = !publicReplayPath && !!replay;
+
+  useEffect(() => {
+    if (!analyseMatch) return;
+    const controller = new AbortController();
+    let timer;
+    let after = 0, processed = 0, failures = 0;
+    const progress = (message = '', done = false) => setAnalysisProgress({ matchId, processed, message, done });
+
+    async function loadPage() {
+      progress();
+      try {
+        const page = await api(token, `/matches/${matchId}/replay/analysis?afterSequence=${after}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (page.nextAfterSequence != null && page.nextAfterSequence <= after) throw new Error('Replay trả về sai thứ tự nước đi.');
+        const entries = Object.fromEntries(page.entries.map(entry => [entry.sequenceNo, entry]));
+        setReplayAnalyses(previous => ({
+          matchId,
+          bySequence: { ...(previous?.matchId === matchId ? previous.bySequence : {}), ...entries }
+        }));
+        processed += page.entries.length;
+        failures = 0;
+        if (page.nextAfterSequence == null) { progress('', true); return; }
+        after = page.nextAfterSequence;
+        timer = setTimeout(loadPage, 0);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error.status === 429 || ((!error.status || error.status >= 500) && failures++ < 3)) {
+          progress('Máy chủ đang bận. Sẽ tự thử lại.');
+          timer = setTimeout(loadPage, Math.max(1000, error.retryAfterMs ?? 1000));
+        } else {
+          progress(error.message, true);
+        }
+      }
+    }
+
+    loadPage();
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [token, matchId, analyseMatch]);
+
   // Replay autoplay: Bước tiếp theo mỗi 900ms; dừng ở bước cuối.
   useEffect(() => {
     if (!replayPlaying || !replay) return;
@@ -331,7 +400,7 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog: l
   }, [token, matchId, selectedPiece, heroTargetMode, snapshot?.version, ourTurn]);
   const view = replay ? replay[replayIndex]?.stateAfter : snapshot?.state;
   const status = replay ? 'replay' : snapshot?.status || selection?.status || 'đang tải';
-  const replayStep = replay?.[replayIndex];
+  const arrows = replayArrows(replayStep, replay?.[replayIndex - 1], analysis, flipped);
   const replayEnd = replay?.at(-1)?.sequenceNo ?? 0;
   const pieces = (view?.pieces || []).filter(piece => piece.status === 'alive' && piece.position);
   const obstacles = view?.obstacles || [];
@@ -415,10 +484,18 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog: l
         legalMove && advice.risks.some(at) ? 'risk' :
         legalMove && advice.captures.some(at) ? 'gain' : legalMove && advice.suggestions.some(at) ? 'suggest' :
         piece && advice.threats.some(t => t.pieceId === piece.pieceId) ? 'threat' : '';
-      return <button data-advice={mark} type="button" role="gridcell" key={`${x}-${y}`} className={`cell ${legalMove ? 'legal' : ''} ${inEffect || ownTrap ? 'effect-cell' : ''} ${(selectingTrap || heroTargetMode === 'stake') && (y === 4 || y === 5) && !piece && !obstacle && !ownTrap ? 'hero-target' : ''} ${picked ? 'target-cell' : ''}`} title={`(${x},${y})${piece ? ` · ${piece.side} ${piece.class}` : ''}${obstacle ? ` · ${obstacle.kind}` : ''}${ownTrap ? ' · Bẫy Bạch Đằng' : ''}`} onClick={() => clickCell(x, y, piece)}>
+      const rated = destination?.x === x && destination?.y === y;
+      return <button data-advice={mark} data-annotation={rated ? annotation : undefined} type="button" role="gridcell" key={`${x}-${y}`} className={`cell ${legalMove ? 'legal' : ''} ${inEffect || ownTrap ? 'effect-cell' : ''} ${(selectingTrap || heroTargetMode === 'stake') && (y === 4 || y === 5) && !piece && !obstacle && !ownTrap ? 'hero-target' : ''} ${picked ? 'target-cell' : ''}`} title={`(${x},${y})${piece ? ` · ${piece.side} ${piece.class}` : ''}${obstacle ? ` · ${obstacle.kind}` : ''}${ownTrap ? ' · Bẫy Bạch Đằng' : ''}${rated ? ' · ' + replayRatingLabel(analysis) : ''}`} onClick={() => clickCell(x, y, piece)}>
+        {rated && <span className="replay-board-annotation" aria-label={replayRatingLabel(analysis)}>{annotation}</span>}
         <span className="coord">{x},{y}</span>{obstacle && obstacle !== stake && <span className="obstacle" title={obstacle.kind}>▣</span>}{stake && <span className={`river-stake ${stakeOwner || ''}`} title={`Bạch Đằng Giang · ${sideLabel(stakeOwner)}`}>Cọc</span>}{piece && <span className={`piece ${piece.side} ${selectedPiece === piece.pieceId ? 'selected' : ''}`}><span>{classes[piece.class] || piece.class}{piece.effects?.some(effect => effect.code === 'shield') ? ' 🛡' : ''}</span><small>{piece.heroName || catalog?.heroes?.find(hero => hero.id === piece.heroId)?.name || ''}</small></span>}
         {legalMove && <span className="move-dot" />}</button>;
-    }))}</div><p className="board-note">Chọn quân của bạn rồi chọn ô sáng. Viền vàng: ô có hiệu ứng; ▣: vật cản. Nước hợp lệ do API tính.</p>
+    }))}<ReplayArrows arrows={arrows} analysis={analysis} />
+      {annotation && !destination && <div className="replay-board-summary"><ReplayRating analysis={analysis} /></div>}
+    </div>
+      {replay ? arrows.length > 0 && <p className="board-note replay-arrow-legend">
+        {arrows.some(arrow => arrow.kind === 'played') && <span>→ Nước đã đi</span>}
+        {arrows.some(arrow => arrow.kind === 'suggested') && <span>⇢ Nước bot đề xuất</span>}
+      </p> : <p className="board-note">Chọn quân của bạn rồi chọn ô sáng. Viền vàng: ô có hiệu ứng; ▣: vật cản. Nước hợp lệ do API tính.</p>}
       {inspectedPiece && <div className="card hero-card"><h2>{inspectedPiece.heroName || inspectedHero?.name || classes[inspectedPiece.class]}</h2><p>{inspectedPiece.side} · {classes[inspectedPiece.class]} · {inspectedPiece.traitDescription || 'Nước đi cơ bản'}</p>
         {inspectedPiece.effects?.filter(effect => ['bach_dang_rooted', 'hich_xuat_quan'].includes(effect.code)).map(effect => <p key={effect.code}>{effect.code === 'bach_dang_rooted' ? 'Khóa chân' : 'Hịch Xuất Quân'} · còn {effect.remainingTurns} lượt</p>)}
         {inspectedPiece.effects?.some(effect => effect.code === 'shield') && <p>🛡 Khiên: còn {inspectedPiece.effects.find(effect => effect.code === 'shield')?.remainingTurns} lượt</p>}
@@ -487,8 +564,45 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog: l
           <span>Bước {replayStep?.sequenceNo ?? 0}/{replayEnd}</span>
           <button className="secondary" disabled={replayIndex === replay.length - 1} onClick={() => { setReplayPlaying(false); setReplayIndex(replayIndex + 1); }}>→</button>
           <button className="secondary" onClick={() => { setReplayPlaying(false); setReplayIndex(0); }}>⏮</button></div>}</section>
-      {replay&&!publicReplayPath&&<section className="card"><h2>Phân tích nước đi</h2><p>Chỉ sau trận. Bộ tìm kiếm có giới hạn; không phải xác suất thắng. Hỗ trợ nước di chuyển và kỹ năng Quang Trung.</p><button disabled={analysing||replayIndex===0||replayPlaying} onClick={analyseMove}>{analysing?'Đang phân tích…':'Phân tích bước đang xem'}</button>{analysisError&&<p role="alert">{analysisError}</p>}{analysis&&<><p>Điểm nước đã đi: {analysis.played?.score??'Chưa đủ ngân sách'} · đề xuất: {analysis.recommended?.score??'Chưa đủ ngân sách'}</p><p>{analysis.nodes} node · {analysis.comparedOptions} ứng viên{analysis.budgetExhausted?' · Hết ngân sách mềm':''}</p><ol>{analysis.recommended?.variation?.map((step,i)=><li key={i}>{sideLabel(step.side)} · {step.heroName||step.action?.type}{step.from&&' ('+step.from.x+','+step.from.y+')'}{step.to&&' → ('+step.to.x+','+step.to.y+')'}</li>)}</ol><small>{analysis.profileVersion}</small></>}</section>}
-      <section className="card"><h2>Lịch sử nước đi</h2><p className="muted">Bước 0 là bàn cờ ban đầu. Skill, hết giờ và hoàn tác cũng là một bước.</p><div className="history-list">{history.length > 1 ? history.slice(1).map((entry, index) => <button key={entry.sequenceNo} type="button" className={`history-row ${replayStep?.sequenceNo === entry.sequenceNo ? 'active' : ''}`} onClick={() => replay && setReplayIndex(index + 1)} disabled={!replay}><strong>#{entry.sequenceNo}</strong><span>{actionLabel(entry, history[index], catalog)}</span></button>) : <p className="muted">Chưa có nước đi.</p>}</div></section>
+      {replay && !publicReplayPath && <section className="card">
+        <h2>Phân tích nước đi</h2>
+        <p className="replay-analysis-progress">
+          {batchProgress?.message || (batchProgress?.done
+            ? `Đã xử lý ${batchProgress.processed} nước trong trận.`
+            : `Đang phân tích cả trận · ${batchProgress?.processed ?? 0} nước đã xử lý`)}
+        </p>
+        <p role="status" className="replay-analysis-status">
+          {analysis ? (analysis.rating == null ? 'Chưa đủ dữ liệu để đánh giá nước này.' : <ReplayRating analysis={analysis} />)
+            : analysisEntry?.errorCode ? 'Nước này chưa hỗ trợ phân tích.'
+            : !replayStep?.sequenceNo ? 'Các ký hiệu sẽ xuất hiện trong lịch sử khi bot phân tích xong từng nước.'
+            : !canAnalyseReplayStep(replayStep) ? 'Bước này không phải nước được chấm.'
+            : batchProgress?.done ? 'Chưa có đánh giá cho nước này.' : 'Đang chờ bot phân tích nước này…'}
+        </p>
+        {analysis && <>
+          <p>Điểm bot của nước đã đi: {analysis.played?.score ?? 'Chưa có'} · nước đề xuất: {analysis.recommended?.score ?? 'Chưa có'}</p>
+          <p>{analysis.completedDepth ?? '—'} ply · {analysis.comparedOptions} phương án</p>
+          <ol>{analysis.recommended?.variation?.map((step, i) => <li key={i}>
+            {sideLabel(step.side)} · {step.heroName || step.action?.type}
+            {step.from && ` (${step.from.x},${step.from.y})`}{step.to && ` → (${step.to.x},${step.to.y})`}
+          </li>)}</ol>
+          <small>{analysis.profileVersion}</small>
+        </>}
+      </section>}
+      <section className="card">
+        <h2>Lịch sử nước đi</h2>
+        <p className="muted">Bước 0 là bàn cờ ban đầu. Skill, hết giờ và hoàn tác cũng là một bước.</p>
+        <div className="history-list">{history.length > 1 ? history.slice(1).map((entry, index) => {
+          const entryAnalysis = analysesBySequence?.[entry.sequenceNo]?.analysis;
+          return <button key={entry.sequenceNo} type="button"
+            className={`history-row ${replayStep?.sequenceNo === entry.sequenceNo ? 'active' : ''}`}
+            onClick={() => { setReplayPlaying(false); setReplayIndex(index + 1); }} disabled={!replay}>
+            <strong>#{entry.sequenceNo}</strong>
+            <span>{actionLabel(entry, history[index], catalog)}
+              {entryAnalysis?.rating != null && <small className="replay-history-rating"><ReplayRating analysis={entryAnalysis} /></small>}
+            </span>
+          </button>;
+        }) : <p className="muted">Chưa có nước đi.</p>}</div>
+      </section>
       <section className="card"><h2>Hiệu ứng trên bàn</h2><p className="muted">{effects.length} hiệu ứng · {obstacles.length} vật cản</p>{effects.map(effect => <p key={effect.effectId}>{effect.code || effect.effectId} · còn {effect.remainingDuration} lượt</p>)}{obstacles.map(obstacle => <p key={obstacle.obstacleId || `${obstacle.position?.x}-${obstacle.position?.y}`}>{obstacle.kind} · ô {obstacle.position?.x},{obstacle.position?.y}</p>)}<details className="event-debug"><summary>Sự kiện kỹ thuật (API)</summary><p>turn.started: bắt đầu lượt; piece.moved: quân đã di chuyển. Đây là log server, không phải ký hiệu nước cờ.</p><div className="event-list">{events.map((event, index) => <div key={index}>{event.type || JSON.stringify(event)}</div>)}</div></details></section>
     </aside></div>}
   </div>;
