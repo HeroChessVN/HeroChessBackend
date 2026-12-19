@@ -58,6 +58,8 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
                 .GroupBy(x => x.MatchId).Select(g => new { MatchId = g.Key, Side = g.OrderBy(x => x.SequenceNo).Select(x => x.ActorSide).First() })
                 .ToDictionaryAsync(x => x.MatchId, x => x.Side, ct);
         var durationsForHumans = new List<double>();
+        var usersByHero = new Dictionary<Guid, HashSet<Guid>>();
+        var exclusive = new Dictionary<Guid, (int Matches, int Wins, int Draws)>();
         var heroStats = new Dictionary<Guid, (int Picks, int Matches, int Wins, int Draws, int Losses)>();
         var factionStats = new Dictionary<string, (int Matches, int Wins, int Draws, int Losses)>();
         var skillUses = new Dictionary<Guid, int>();
@@ -80,13 +82,28 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
                     if (match.Result == first + "_win") firstMoveWins++;
                 }
             }
+            var picksBySide = sides.ToDictionary(x => x.Side,
+                x => PickedHeroes(x.LineupSnapshot).Where(heroes.ContainsKey).ToHashSet());
             foreach (var side in sides)
             {
                 var outcome = Outcome(match.Result, side.Side);
-                var picked = PickedHeroes(side.LineupSnapshot).Where(heroes.ContainsKey).Distinct().ToArray();
+                var picked = picksBySide[side.Side];
                 var pickedFactions = picked.SelectMany(id => factionsByHero.GetValueOrDefault(id) ?? []).Distinct();
                 foreach (var heroId in picked)
                 {
+                    if (side.ParticipantType == "human" && side.PlayerId is Guid player)
+                    {
+                        if (!usersByHero.TryGetValue(heroId, out var users)) usersByHero[heroId] = users = [];
+                        users.Add(player);
+                    }
+                    // A mirror pick contributes to popularity but cannot distinguish the two lineups.
+                    if (human.Count == 2 &&
+                        picksBySide.Values.All(set => set.Count > 0) && picksBySide.Values.Count(set => set.Contains(heroId)) == 1)
+                    {
+                        var sample = exclusive.GetValueOrDefault(heroId);
+                        exclusive[heroId] = (sample.Matches + 1, sample.Wins + (outcome == "win" ? 1 : 0),
+                            sample.Draws + (outcome == "draw" ? 1 : 0));
+                    }
                     var current = heroStats.GetValueOrDefault(heroId);
                     heroStats[heroId] = (current.Picks + 1, current.Matches + 1,
                         current.Wins + (outcome == "win" ? 1 : 0), current.Draws + (outcome == "draw" ? 1 : 0),
@@ -113,10 +130,16 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
         {
             var hero = heroes.GetValueOrDefault(entry.Key);
             var stats = entry.Value;
+            var sample = exclusive.GetValueOrDefault(entry.Key);
             return new AdminHeroWinRateDto(entry.Key, hero?.Code ?? "?", hero?.Name ?? "?",
                 factionByHero.GetValueOrDefault(entry.Key), stats.Picks, stats.Matches, stats.Wins, stats.Draws, stats.Losses,
                 WinRate(stats.Wins, stats.Matches),
-                totalPicks == 0 ? null : Math.Round(100.0 * stats.Picks / totalPicks, 2));
+                totalPicks == 0 ? null : Math.Round(100.0 * stats.Picks / totalPicks, 2))
+            {
+                ClassCode = hero?.ClassCode ?? "",
+                PlayerCount = usersByHero.GetValueOrDefault(entry.Key)?.Count ?? 0,
+                ExclusiveMatches = sample.Matches, ExclusiveWins = sample.Wins, ExclusiveDraws = sample.Draws
+            };
         }).OrderByDescending(x => x.Picks).ThenBy(x => x.HeroCode).ToArray();
 
         var factionDtos = factionStats.Select(entry => new AdminFactionUsageDto(entry.Key, entry.Value.Matches, entry.Value.Wins,

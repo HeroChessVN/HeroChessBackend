@@ -5,13 +5,13 @@ namespace HeroChess.Api.Services;
 
 public sealed partial class AdminAnalyticsService
 {
-    public sealed record Leader(string Metric, string Label, string? Uid, string? PreviousScore, string Score, long Rank, long Total, long Tied, double? Ratio);
+    public sealed record Leader(Guid EntityId, string Metric, string Label, string? Uid, string? PreviousScore, string Score, long Rank, long Total, long Tied, double? Ratio, long? Wins, long? Played);
 
     public async Task<List<Leader>> LeadersAsync(string? metric, int page, DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct)
     {
         ValidateRange(from, to);
         if (page < 1 || metric is not (null or "bought" or "revenue" or "online" or "picks" or "heroWins" or "played" or "wins" or "logins"
-            or "losses" or "heroLosses" or "leastPicks"))
+            or "winRate" or "heroLosses" or "leastPicks"))
             throw new ApiException(400, "INVALID_RANKING", "Invalid ranking or page.");
         var start = from?.ToUniversalTime() ?? DateTimeOffset.MinValue;
         var end = to?.ToUniversalTime() ?? clock.GetUtcNow();
@@ -47,8 +47,7 @@ public sealed partial class AdminAnalyticsService
                 WHERE NOT h.is_test_fixture AND h.code NOT LIKE 'dev-%' AND h.class_code <> 'SOLDIER'
                 GROUP BY prior, h.id, h.name
             ), players AS (
-                SELECT prior, player_id, display_name, uid, count(*) AS played, count(*) FILTER (WHERE won) AS wins,
-                       count(*) FILTER (WHERE lost) AS losses
+                SELECT prior, player_id, display_name, uid, count(*) AS played, count(*) FILTER (WHERE won) AS wins
                 FROM sides GROUP BY prior, player_id, display_name, uid
             ), scores(metric, prior, id, label, uid, score) AS (
                 SELECT 'bought', prior, id, name, NULL::text, bought FROM sales UNION ALL
@@ -62,7 +61,7 @@ public sealed partial class AdminAnalyticsService
                 LEFT JOIN heroes a ON a.id = h.id AND a.prior = periods.prior
                 WHERE h.is_enabled AND NOT h.is_test_fixture AND h.code NOT LIKE 'dev-%' AND h.class_code <> 'SOLDIER'
                 UNION ALL
-                SELECT 'losses', prior, player_id, display_name, uid, losses FROM players UNION ALL
+                SELECT 'winRate', prior, player_id, display_name, uid, 100.0 * wins / played FROM players WHERE played >= 5 UNION ALL
                 SELECT 'played', prior, player_id, display_name, uid, played FROM players UNION ALL
                 SELECT 'wins', prior, player_id, display_name, uid, wins FROM players UNION ALL
                 SELECT 'logins', e.occurred_at < {start}, u.id, u.display_name, u.uid, count(*)
@@ -78,7 +77,7 @@ public sealed partial class AdminAnalyticsService
                 FROM scores WHERE prior GROUP BY metric
             ), current_scores AS (
                 SELECT *, CASE WHEN metric = 'leastPicks' THEN -score ELSE score END AS sort_score
-                FROM scores WHERE NOT prior AND (score > 0 OR metric = 'leastPicks') AND ({filter} = '' OR metric = {filter})
+                FROM scores WHERE NOT prior AND (score > 0 OR metric IN ('leastPicks', 'winRate')) AND ({filter} = '' OR metric = {filter})
             ), ranked AS (
                 SELECT *, rank() OVER (PARTITION BY metric ORDER BY sort_score DESC) AS place,
                     row_number() OVER (PARTITION BY metric ORDER BY sort_score DESC, label, id) AS pos,
@@ -87,14 +86,16 @@ public sealed partial class AdminAnalyticsService
                     count(*) OVER (PARTITION BY metric, score) AS tied
                 FROM current_scores
             )
-            SELECT metric AS "Metric", label AS "Label", uid AS "Uid", best::text AS "PreviousScore", score::text AS "Score", place AS "Rank", total AS "Total", tied AS "Tied",
+            SELECT ranked.id AS "EntityId", metric AS "Metric", label AS "Label", ranked.uid AS "Uid", best::text AS "PreviousScore", score::text AS "Score", place AS "Rank", total AS "Total", tied AS "Tied",
                 (100.0 * score / nullif(CASE
-                    WHEN metric IN ('wins','losses') THEN (SELECT played FROM players p WHERE NOT p.prior AND p.player_id = ranked.id)
+                    WHEN metric = 'wins' THEN p.played
                     WHEN metric IN ('heroWins','heroLosses') THEN (SELECT picks FROM heroes h WHERE NOT h.prior AND h.id = ranked.id)
                     WHEN metric IN ('picks','leastPicks') THEN (SELECT count(*) FROM sides WHERE NOT prior)
                     WHEN metric IN ('bought','revenue','played','logins') THEN volume
-                END, 0))::float8 AS "Ratio"
-            FROM ranked LEFT JOIN previous USING (metric) WHERE pos > {offset} AND pos <= {offset + limit} ORDER BY metric, pos
+                END, 0))::float8 AS "Ratio", p.wins AS "Wins", p.played AS "Played"
+            FROM ranked LEFT JOIN previous USING (metric)
+            LEFT JOIN players p ON metric IN ('wins', 'winRate') AND NOT p.prior AND p.player_id = ranked.id
+            WHERE pos > {offset} AND pos <= {offset + limit} ORDER BY metric, pos
             """).ToListAsync(ct);
     }
 }

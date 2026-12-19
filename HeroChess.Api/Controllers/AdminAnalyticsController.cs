@@ -33,6 +33,13 @@ public sealed class AdminAnalyticsController(AdminAnalyticsService analytics) : 
         [FromQuery] DateTimeOffset? from = null, [FromQuery] DateTimeOffset? to = null, CancellationToken ct = default) =>
         Ok(await analytics.BalanceAsync(mode, from, to, ct));
 
+    [HttpGet("analytics/balance/heroes/{heroId:guid}/matches")]
+    [Authorize(Policy = AccountPolicies.AnalyticsRead)]
+    public async Task<IActionResult> HeroHistory(Guid heroId, [FromQuery] DateTimeOffset? from = null,
+        [FromQuery] DateTimeOffset? to = null, [FromQuery] int page = 1, [FromQuery] string? outcome = null,
+        [FromQuery] string? player = null, [FromQuery] bool excludeMirrors = false, CancellationToken ct = default) =>
+        Ok(await analytics.HeroHistoryAsync(heroId, from, to, page, ct, outcome, player, excludeMirrors));
+
     // Bot: Báo cáo hiệu suất bot, tách khỏi cân bằng PvP.
     // API: GET /api/v1/admin/analytics/bot.
     // Luồng: AdminAnalyticsController.Bot → AdminAnalyticsService.BotAnalyticsAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
@@ -52,6 +59,18 @@ public sealed class AdminAnalyticsController(AdminAnalyticsService analytics) : 
     public async Task<IActionResult> Leaders([FromQuery] string? metric = null, [FromQuery] int page = 1,
         [FromQuery] DateTimeOffset? from = null, [FromQuery] DateTimeOffset? to = null, CancellationToken ct = default) =>
         Ok(await analytics.LeadersAsync(metric, page, from, to, ct));
+
+    [HttpGet("analytics/players/active")]
+    [Authorize(Policy = AccountPolicies.PlayerRead)]
+    public async Task<IActionResult> ActivePlayers([FromQuery] DateOnly date, [FromQuery] string indicator = "active", [FromQuery] string? query = null,
+        [FromQuery] int page = 1, CancellationToken ct = default) =>
+        Ok(await analytics.ActivePlayersAsync(date, query, page, ct, indicator));
+
+    [HttpGet("analytics/players/completed-games")]
+    [Authorize(Policy = AccountPolicies.AnalyticsRead)]
+    public async Task<IActionResult> CompletedGames([FromQuery] DateOnly date, [FromQuery] string? query = null,
+        [FromQuery] int page = 1, CancellationToken ct = default) =>
+        Ok(await analytics.CompletedGamesAsync(date, query, page, ct));
 
     [HttpGet("analytics/players/daily")]
     [Authorize(Policy = AccountPolicies.ReadAll)]

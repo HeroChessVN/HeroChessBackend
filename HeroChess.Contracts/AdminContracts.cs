@@ -244,7 +244,14 @@ public sealed record AdminMetricSampleDto(double? Value, int SampleSize);
 
 // AdminHeroWinRateDto: Tỉ lệ chọn/thắng của hero; WinRate null khi chưa có trận kết thúc.
 public sealed record AdminHeroWinRateDto(Guid HeroId, string HeroCode, string HeroName, string? FactionCode, int Picks,
-    int Matches, int Wins, int Draws, int Losses, double? WinRate, double? PickRate);
+    int Matches, int Wins, int Draws, int Losses, double? WinRate, double? PickRate)
+{
+    public string ClassCode { get; init; } = "";
+    public int PlayerCount { get; init; }
+    public int ExclusiveMatches { get; init; }
+    public int ExclusiveWins { get; init; }
+    public int ExclusiveDraws { get; init; }
+}
 
 // AdminFactionUsageDto: Hiệu suất theo phe.
 public sealed record AdminFactionUsageDto(string FactionCode, int Matches, int Wins, int Draws, int Losses, double? WinRate);

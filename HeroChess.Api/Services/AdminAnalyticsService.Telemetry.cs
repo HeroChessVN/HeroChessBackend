@@ -40,7 +40,9 @@ public sealed partial class AdminAnalyticsService
                 UNION SELECT (occurred_at AT TIME ZONE {PlayerTrendTimeZone})::date, player_id
                     FROM hero_chess.player_login_event WHERE occurred_at >= {since} AND occurred_at <= {now}
             ), daily AS (
-                SELECT day, count(*) AS active FROM activity GROUP BY day
+                SELECT a.day, count(*) AS active FROM activity a
+                JOIN hero_chess.user_account u ON u.id = a.player_id AND u.role = 'player' AND NOT u.is_guest
+                GROUP BY a.day
             ), cohort AS (
                 SELECT (created_at AT TIME ZONE {PlayerTrendTimeZone})::date + 7 AS day, id
                 FROM hero_chess.user_account

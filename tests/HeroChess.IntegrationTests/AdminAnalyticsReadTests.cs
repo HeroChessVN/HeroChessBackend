@@ -74,6 +74,42 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
         Assert.Equal(hero.Id, row.HeroId);
         Assert.Equal(16, row.Picks); // One hero presence per side, not duplicate snapshot slots.
         Assert.Equal(100d, row.PickRate);
+        Assert.Equal(mode == "bot" ? 1 : 2, row.PlayerCount);
+        Assert.Equal(0, row.ExclusiveMatches);
+        Assert.Equal(0, row.ExclusiveWins);
+        var history = await service.HeroHistoryAsync(hero.Id, start, start.AddDays(1), 1, default);
+        Assert.Equal(mode == "ranked" ? 8 : 0, history.Total);
+        if (mode == "ranked")
+        {
+            Task<AdminAnalyticsService.HeroHistory> Filter(string? outcome, string? player, bool exclude = false) =>
+                service.HeroHistoryAsync(hero.Id, start, start.AddDays(1), 1, default, outcome, player, exclude);
+            Assert.Equal(8, (await Filter("win", " ANALYTICS RED ")).Total);
+            Assert.Equal(0, (await Filter("loss", red.Uid)).Total);
+            Assert.Equal(8, (await Filter("loss", black.Uid)).Total);
+            Assert.Equal(0, (await Filter("win", black.DisplayName)).Total);
+            Assert.Equal(0, (await Filter("draw", null)).Total);
+            Assert.Equal(0, (await Filter(null, null, true)).Total);
+            Assert.Equal(0, (await Filter(null, "no-such-player")).Total);
+            await Assert.ThrowsAsync<ApiException>(() => Filter("bad", null));
+            Assert.Equal((0, 0, 0), (history.Wins, history.Losses, history.Draws));
+            var wins = await Filter("win", null);
+            Assert.Equal((8, 8, 0, 0), (wins.Total, wins.Wins, wins.Losses, wins.Draws));
+            var losses = await Filter(null, black.Uid);
+            Assert.Equal((8, 0, 8, 0), (losses.Total, losses.Wins, losses.Losses, losses.Draws));
+            var pageTwo = await service.HeroHistoryAsync(hero.Id, start, start.AddDays(1), 2, default, "win");
+            Assert.Equal(wins.Wins, pageTwo.Wins);
+            var next = await service.HeroHistoryAsync(hero.Id, start, start.AddDays(1), 2, default);
+            Assert.Equal(5, history.Items.Length);
+            Assert.Equal(3, next.Items.Length);
+            Assert.Equal(8, history.Items.Concat(next.Items).Select(m => m.Id).Distinct().Count());
+            Assert.All(history.Items, m =>
+            {
+                Assert.Equal(2, m.Sides.Length);
+                Assert.Equal(red.DisplayName, m.Sides[0].DisplayName);
+                Assert.Equal(black.DisplayName, m.Sides[1].DisplayName);
+                Assert.All(m.Sides, side => Assert.Equal(2, side.Pieces.Single(p => p.Id == hero.Id).Count));
+            });
+        }
         Assert.Equal(8, Assert.Single(balance.Skills).Uses);
         Assert.Equal(16, Assert.Single(balance.Skills).Matches);
         var empty = await service.BalanceAsync(mode, start.AddDays(2), null, default);
@@ -127,15 +163,21 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
             VALUES ({red.Id}, {start}, {start.AddSeconds(125)})
             """);
         var leaders = await activityService.LeadersAsync(null, 1, start, start.AddDays(1), default);
-        Assert.Equal(mode == "bot" ? 9 : 11, leaders.Count);
+        Assert.Equal(mode == "bot" ? 10 : 11, leaders.Count);
+        var rate = leaders.Single(x => x.Metric == "winRate");
+        Assert.Equal(red.Uid, rate.Uid);
+        Assert.Equal(8L, rate.Played);
+        Assert.Equal(8L, rate.Wins);
+        Assert.Equal(100d, double.Parse(rate.Score, System.Globalization.CultureInfo.InvariantCulture));
+        var rates = await activityService.LeadersAsync("winRate", 1, start, start.AddDays(1), default);
+        Assert.Equal(mode == "bot" ? 1 : 2, rates.Count);
         if (mode == "ranked")
         {
-            var loser = leaders.Single(x => x.Metric == "losses");
-            Assert.Equal(black.Uid, loser.Uid);
-            Assert.Equal("8", loser.Score);
+            Assert.Equal(black.Uid, rates[1].Uid);
+            Assert.Equal(0L, rates[1].Wins);
             Assert.Equal("8", leaders.Single(x => x.Metric == "heroLosses").Score);
         }
-        else Assert.DoesNotContain(leaders, x => x.Metric is "losses" or "heroLosses");
+        else Assert.DoesNotContain(leaders, x => x.Metric == "heroLosses");
         var least = leaders.Single(x => x.Metric == "leastPicks");
         Assert.Equal("0", least.Score);
         Assert.True(least.Tied > 1);
@@ -149,6 +191,29 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
         Assert.Equal(mode == "bot" ? 1 : 2, day.Active);
         Assert.Equal(1, day.Sessions);
         Assert.Equal(125d, day.Seconds);
+        var roster = await activityService.ActivePlayersAsync(day.Day, null, 1, default);
+        Assert.Equal(day.Active, roster.Count);
+        var activeRed = Assert.Single(roster, x => x.PlayerId == red.Id);
+        Assert.Equal(8L, activeRed.Matches);
+        Assert.Equal(2L, activeRed.Logins);
+        Assert.Equal(125d, activeRed.Seconds);
+        Assert.Equal(day.Active, activeRed.Total);
+        Assert.Equal(red.Id, Assert.Single(await activityService.ActivePlayersAsync(day.Day, null, 1, default, "duration")).PlayerId);
+        Assert.Empty(await activityService.ActivePlayersAsync(day.Day, null, 1, default, "retention"));
+        var completed = await activityService.CompletedGamesAsync(day.Day, red.Uid, 1, default);
+        Assert.Equal(day.Matches, completed.Count);
+        Assert.All(completed, x => Assert.Equal(red.DisplayName, x.Red));
+        Assert.Empty(await activityService.CompletedGamesAsync(day.Day.AddDays(-1), null, 1, default));
+        Assert.Equal(red.Id, rate.EntityId);
+        Assert.Equal(hero.Id, leaders.Single(x => x.Metric == "heroWins").EntityId);
+        if (mode == "ranked") Assert.Null(roster.Single(x => x.PlayerId == black.Id).Seconds);
+        var loginOnly = Assert.Single(await activityService.ActivePlayersAsync(day.Day.AddDays(-1), "ANALYTICS RED", 1, default));
+        Assert.Equal(1L, loginOnly.Logins);
+        Assert.Equal(0L, loginOnly.Matches);
+        Assert.Equal(red.Id, Assert.Single(await activityService.ActivePlayersAsync(day.Day, red.Uid, 1, default)).PlayerId);
+        Assert.Empty(await activityService.ActivePlayersAsync(day.Day, "%", 1, default));
+        Assert.Empty(await activityService.ActivePlayersAsync(day.Day, null, 2, default));
+        await Assert.ThrowsAsync<ApiException>(() => activityService.ActivePlayersAsync(day.Day.AddDays(3), null, 1, default));
         Assert.Equal(100d, leaders.Single(x => x.Metric == "picks").Ratio);
         Assert.Equal(mode == "bot" ? 100d : 50d, leaders.Single(x => x.Metric == "heroWins").Ratio);
         var winner = leaders.Single(x => x.Metric == "wins");
@@ -192,6 +257,16 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
             Assert.Equal(8, bots.BotMatches); Assert.Equal(8, bots.PlayerWins);
             Assert.Equal("unknown", Assert.Single(bots.ByDifficulty).Difficulty);
         }
+        // Midnight in Vietnam: registration on this date seven days earlier belongs to this cohort.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE hero_chess.user_account SET created_at = {start.AddMinutes(1).AddDays(-7)} WHERE id = {red.Id}
+            """);
+        var cohort = (await activityService.TelemetryAsync(7, default)).Single(x => x.Day == day.Day);
+        var returning = await activityService.ActivePlayersAsync(day.Day, null, 1, default, "retention");
+        Assert.Equal(1L, cohort.Eligible);
+        Assert.Equal(cohort.Returned, returning.Count);
+        Assert.Equal(red.Id, Assert.Single(returning).PlayerId);
+
         var catalog = new AdminCatalogService(db, new AdminAuditWriter(db, TimeProvider.System), new HeroChess.Rules.Skills.CommandSkillRegistry());
         Assert.Empty((await catalog.ListHeroesAsync("dev-", null, null, null, null, null, 200, default)).Items);
         var shop = new AdminShopService(db, new AdminAuditWriter(db, TimeProvider.System), catalog);
