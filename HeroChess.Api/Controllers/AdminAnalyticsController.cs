@@ -42,6 +42,17 @@ public sealed class AdminAnalyticsController(AdminAnalyticsService analytics) : 
         [FromQuery] DateTimeOffset? to = null, CancellationToken ct = default) =>
         Ok(await analytics.BotAnalyticsAsync(from, to, ct));
 
+    [HttpGet("analytics/telemetry")]
+    [Authorize(Policy = AccountPolicies.ReadAll)]
+    public async Task<IActionResult> Telemetry([FromQuery] int days = 30, CancellationToken ct = default) =>
+        Ok(await analytics.TelemetryAsync(days, ct));
+
+    [HttpGet("analytics/leaders")]
+    [Authorize(Policy = AccountPolicies.ReadAll)]
+    public async Task<IActionResult> Leaders([FromQuery] string? metric = null, [FromQuery] int page = 1,
+        [FromQuery] DateTimeOffset? from = null, [FromQuery] DateTimeOffset? to = null, CancellationToken ct = default) =>
+        Ok(await analytics.LeadersAsync(metric, page, from, to, ct));
+
     [HttpGet("analytics/players/daily")]
     [Authorize(Policy = AccountPolicies.ReadAll)]
     public async Task<ActionResult<AdminPlayerTrendDto>> PlayerTrend([FromQuery] DateOnly? from,

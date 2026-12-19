@@ -42,7 +42,8 @@ public static class WebSocketEndpoint
         var scopes = context.RequestServices.GetRequiredService<IServiceScopeFactory>();
         var connectionId = hub.Add(socket);
         var buffer = new byte[Math.Min(8192, options.MaxWebSocketMessageBytes)];
-        var window = DateTimeOffset.UtcNow; var messages = 0;
+        var connected = DateTimeOffset.UtcNow;
+        var window = connected; var messages = 0;
         try
         {
             while (socket.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
@@ -114,6 +115,30 @@ public static class WebSocketEndpoint
         }
         catch (OperationCanceledException) { }
         catch (WebSocketException) { }
-        finally { hub.Remove(connectionId); socket.Dispose(); }
+        finally
+        {
+            hub.Remove(connectionId);
+            socket.Dispose();
+            var ended = DateTimeOffset.UtcNow;
+            if (ended - connected >= TimeSpan.FromSeconds(1))
+            {
+                // RequestAborted is normally cancelled on disconnect.
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                try
+                {
+                    var db = context.RequestServices.GetRequiredService<AppDbContext>();
+                    await db.Database.ExecuteSqlInterpolatedAsync($"""
+                        INSERT INTO hero_chess.player_online_session (player_id, connected_at, disconnected_at)
+                        SELECT id, {connected}, {ended} FROM hero_chess.user_account
+                        WHERE id = {playerId} AND role = 'player' AND NOT is_guest
+                        """, timeout.Token);
+                }
+                catch (Exception ex) when (ex is Npgsql.NpgsqlException or OperationCanceledException or TimeoutException)
+                {
+                    context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(WebSocketEndpoint))
+                        .LogWarning(ex, "Could not record online session.");
+                }
+            }
+        }
     }
 }

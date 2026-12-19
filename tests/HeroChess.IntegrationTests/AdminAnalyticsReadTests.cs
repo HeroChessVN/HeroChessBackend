@@ -122,6 +122,55 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
                 Amount = -50, BalanceAfter = 750, CreatedAt = start.AddMinutes(3) });
         await db.SaveChangesAsync();
         var activityService = new AdminAnalyticsService(db, new FixedClock(start.AddDays(2)));
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO hero_chess.player_online_session (player_id, connected_at, disconnected_at)
+            VALUES ({red.Id}, {start}, {start.AddSeconds(125)})
+            """);
+        var leaders = await activityService.LeadersAsync(null, 1, start, start.AddDays(1), default);
+        Assert.Equal(mode == "bot" ? 9 : 11, leaders.Count);
+        if (mode == "ranked")
+        {
+            var loser = leaders.Single(x => x.Metric == "losses");
+            Assert.Equal(black.Uid, loser.Uid);
+            Assert.Equal("8", loser.Score);
+            Assert.Equal("8", leaders.Single(x => x.Metric == "heroLosses").Score);
+        }
+        else Assert.DoesNotContain(leaders, x => x.Metric is "losses" or "heroLosses");
+        var least = leaders.Single(x => x.Metric == "leastPicks");
+        Assert.Equal("0", least.Score);
+        Assert.True(least.Tied > 1);
+        var leastPage = await activityService.LeadersAsync("leastPicks", 1, start, start.AddDays(1), default);
+        Assert.Equal(least.Label, leastPage[0].Label);
+        Assert.All(leastPage, entry => Assert.Equal(1L, entry.Rank));
+        var telemetry = await activityService.TelemetryAsync(7, default);
+        Assert.Equal(14, telemetry.Count);
+        var day = telemetry.Single(x => x.Day == new DateOnly(2100, 1, 2));
+        Assert.Equal(8, day.Matches);
+        Assert.Equal(mode == "bot" ? 1 : 2, day.Active);
+        Assert.Equal(1, day.Sessions);
+        Assert.Equal(125d, day.Seconds);
+        Assert.Equal(100d, leaders.Single(x => x.Metric == "picks").Ratio);
+        Assert.Equal(mode == "bot" ? 100d : 50d, leaders.Single(x => x.Metric == "heroWins").Ratio);
+        var winner = leaders.Single(x => x.Metric == "wins");
+        Assert.Equal(red.DisplayName, winner.Label);
+        Assert.Equal(red.Uid, winner.Uid);
+        Assert.Null(winner.PreviousScore);
+        Assert.Null(leaders.Single(x => x.Metric == "picks").Uid);
+        var compared = await activityService.LeadersAsync(null, 1, start.AddMinutes(1), start.AddMinutes(3), default);
+        var logins = compared.Single(x => x.Metric == "logins");
+        Assert.Equal("1", logins.PreviousScore);
+        Assert.Equal("2", logins.Score);
+        Assert.Equal(red.Uid, logins.Uid);
+        Assert.Equal("125", leaders.Single(x => x.Metric == "online").Score);
+        Assert.Equal("1", leaders.Single(x => x.Metric == "bought").Score);
+        Assert.Equal("200", leaders.Single(x => x.Metric == "revenue").Score);
+        Assert.Equal(mode == "bot" ? "8" : "16", leaders.Single(x => x.Metric == "picks").Score);
+        Assert.Equal("8", leaders.Single(x => x.Metric == "heroWins").Score);
+        var played = await activityService.LeadersAsync("played", 1, start, start.AddDays(1), default);
+        Assert.Equal(mode == "bot" ? 1 : 2, played.Count);
+        Assert.All(played, entry => Assert.Equal(1L, entry.Rank));
+        Assert.Empty(await activityService.LeadersAsync("played", 2, start, start.AddDays(1), default));
+        Assert.Empty(await activityService.LeadersAsync(null, 1, start.AddDays(1), null, default));
         var activity = await activityService.PlayerActivityAsync("day", new DateOnly(2100, 1, 2), default);
         var midnight = Assert.Single(activity.Points, point => point.Date == "2100-01-02T00:00");
         Assert.Equal(2, midnight.Logins);
