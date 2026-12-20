@@ -81,6 +81,20 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
         Assert.Equal(mode == "ranked" ? 8 : 0, activated.Total);
         Assert.Equal(mode == "ranked" ? 3 : 0, activated.Items.Length);
         Assert.Equal(activated.Total, activated.Wins);
+        if (mode == "ranked")
+        {
+            var usedDay = Assert.Single(activated.Trend!);
+            Assert.Equal((16, 8, 8, 8), (usedDay.Lineups, usedDay.Picks, usedDay.Wins, usedDay.Decided));
+            var equipped = await service.TeamHistoryAsync(null, shield.Id, true, start, start.AddDays(1), 1, default);
+            var equippedDay = Assert.Single(equipped.Trend!);
+            Assert.Equal((16, 16, 0, 0), (equippedDay.Lineups, equippedDay.Picks, equippedDay.Wins, equippedDay.Decided));
+            var excluded = await service.TeamHistoryAsync(null, shield.Id, true, start, start.AddDays(1), 1, default, excludeMirrors: true);
+            Assert.Empty(excluded.Trend!);
+            var filtered = await service.TeamHistoryAsync(null, shield.Id, false, start, start.AddDays(1), 1, default, "loss", black.Uid);
+            var filteredDay = Assert.Single(filtered.Trend!);
+            Assert.Equal((8, 0, 0), (filteredDay.Lineups, filteredDay.Picks, filteredDay.Decided));
+        }
+        else Assert.Empty(activated.Trend!);
         Assert.All(activated.Items, item => Assert.Equal("red", Assert.Single(item.Sides, side => side.MatchesSubject).Side));
         var carried = await service.TeamHistoryAsync(null, shield.Id, true, start, start.AddDays(1), 1, default, "loss", black.Uid);
         Assert.Equal(mode == "ranked" ? 8 : 0, carried.Losses);
@@ -90,6 +104,14 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
         {
             var teams = await service.TeamHistoryAsync(f.FactionCode, null, false, start, start.AddDays(1), 1, default);
             Assert.Equal(mode == "ranked" ? 8 : 0, teams.Total);
+            if (mode == "ranked")
+            {
+                var factionDay = Assert.Single(teams.Trend!);
+                Assert.Equal((16, 16, 0), (factionDay.Lineups, factionDay.Picks, factionDay.Decided));
+                var redWins = await service.TeamHistoryAsync(f.FactionCode, null, false, start, start.AddDays(1), 1, default, "win", red.Uid);
+                var redDay = Assert.Single(redWins.Trend!);
+                Assert.Equal((8, 8, 8, 8), (redDay.Lineups, redDay.Picks, redDay.Wins, redDay.Decided));
+            }
             Assert.All(teams.Items, item => Assert.All(item.Sides, side => Assert.True(side.MatchesSubject)));
         }
         var ranked = await service.RankedHistoryAsync(start, start.AddDays(1), 2, default);
