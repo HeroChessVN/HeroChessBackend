@@ -7,9 +7,15 @@ namespace HeroChess.Api.Services;
 public sealed partial class AdminAnalyticsService
 {
     public sealed record HistoryPiece(Guid Id, string Name, int Count, bool CanViewHistory);
-    public sealed record HistorySide(string Side, Guid? PlayerId, string? DisplayName, string? Uid, HistoryPiece[] Pieces, string[] Skills);
+    public sealed record HistorySkill(Guid Id, string Name, bool CanViewHistory);
+    public sealed record HistoryFaction(string Code, string Name);
+    public sealed record HistorySide(string Side, Guid? PlayerId, string? DisplayName, string? Uid, HistoryPiece[] Pieces, HistorySkill[] SkillDetails, HistoryFaction[] Factions, bool MatchesSubject)
+    {
+        // Keep the name list for existing clients.
+        public string[] Skills => SkillDetails.Select(skill => skill.Name).ToArray();
+    }
     public sealed record HistoryGame(Guid Id, string Mode, DateTimeOffset? EndedAt, string? Result, string? FirstSide, HistorySide[] Sides);
-    public sealed record HeroHistory(string? HeroName, string? PlayerName, string? PlayerUid, int Total, int Wins, int Losses, int Draws, int Page, int PageSize, HistoryGame[] Items);
+    public sealed record HeroHistory(string? HeroName, string? PlayerName, string? PlayerUid, int Total, int Wins, int Losses, int Draws, int Page, int PageSize, HistoryGame[] Items, string? SubjectName = null);
 
     public Task<HeroHistory> HeroHistoryAsync(Guid heroId, DateTimeOffset? from, DateTimeOffset? to,
         int page, CancellationToken ct, string? outcome = null, string? player = null, bool excludeMirrors = false) =>
@@ -23,8 +29,18 @@ public sealed partial class AdminAnalyticsService
         CancellationToken ct, bool firstMove = false, string? outcome = null) =>
         MatchHistoryAsync(null, null, from, to, page, ct, firstMove ? outcome : null, null, false, "ranked", firstMove);
 
+    public Task<HeroHistory> TeamHistoryAsync(string? faction, Guid? skillId, bool equipped, DateTimeOffset? from,
+        DateTimeOffset? to, int page, CancellationToken ct, string? outcome = null, string? player = null, bool excludeMirrors = false)
+    {
+        if (string.IsNullOrWhiteSpace(faction) == !skillId.HasValue || (faction != null && skillId.HasValue))
+            throw new ApiException(400, "INVALID_FILTER", "Hãy chọn một phe hoặc một kỹ năng.");
+        return MatchHistoryAsync(null, null, from, to, page, ct, outcome, player, excludeMirrors,
+            "ranked", faction: faction, skillId: skillId, equipped: equipped);
+    }
+
     private async Task<HeroHistory> MatchHistoryAsync(Guid? heroId, Guid? playerId, DateTimeOffset? from, DateTimeOffset? to,
-        int page, CancellationToken ct, string? outcome, string? player, bool excludeMirrors, string? mode, bool firstMove = false)
+        int page, CancellationToken ct, string? outcome, string? player, bool excludeMirrors, string? mode, bool firstMove = false,
+        string? faction = null, Guid? skillId = null, bool equipped = false)
     {
         const int size = 5;
         ValidateRange(from, to);
@@ -55,6 +71,43 @@ public sealed partial class AdminAnalyticsService
             var piece = JsonSerializer.Serialize(new { pieces = new[] { new { heroId } } });
             picks = picks.Where(p => EF.Functions.JsonContains(p.LineupSnapshot, piece));
         }
+        string? subjectName = null;
+        if (faction != null)
+        {
+            var members = await (from link in db.HeroFactions
+                                 join f in db.Factions on link.FactionId equals f.Id
+                                 join hero in catalog on link.HeroId equals hero.Id
+                                 where f.Code == faction && hero.CanViewHistory
+                                 select hero.Id).ToListAsync(ct);
+            var memberIds = members.Select(id => id.ToString()).ToArray();
+            subjectName = faction;
+            picks = db.MatchParticipants.FromSqlInterpolated($"""
+                SELECT p.* FROM hero_chess.match_participant p
+                WHERE EXISTS (
+                    SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p.lineup_snapshot->'pieces') = 'array'
+                        THEN p.lineup_snapshot->'pieces' ELSE '[]'::jsonb END) piece
+                    WHERE lower(piece->>'heroId') = ANY({memberIds}))
+                """);
+        }
+        if (skillId is Guid skill)
+        {
+            subjectName = await db.TeamSkills.Where(s => s.Id == skill && !s.IsTestFixture && !s.Code.StartsWith("dev-"))
+                .Select(s => s.Name).SingleOrDefaultAsync(ct)
+                ?? throw new ApiException(404, "SKILL_NOT_FOUND", "Không tìm thấy kỹ năng.");
+            // Resolve the action slot using this side's frozen lineup, never the opposing side's skills.
+            picks = db.MatchParticipants.FromSqlInterpolated($"""
+                SELECT p.* FROM hero_chess.match_participant p
+                WHERE EXISTS (
+                    SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p.lineup_snapshot->'skills') = 'array'
+                        THEN p.lineup_snapshot->'skills' ELSE '[]'::jsonb END) slot
+                    WHERE lower(slot->>'skillId') = {skill.ToString()}
+                      AND ({equipped} OR EXISTS (
+                        SELECT 1 FROM hero_chess.match_action a
+                        WHERE a.match_id = p.match_id AND a.actor_side = p.side AND a.kind = 'team_skill'
+                          AND jsonb_typeof(slot->'slotNo') = 'number'
+                          AND a.request_payload->'slot' = slot->'slotNo')))
+                """);
+        }
         if (firstMove)
         {
             // Same population as BalanceAsync: two humans and a known first actor.
@@ -70,7 +123,7 @@ public sealed partial class AdminAnalyticsService
 
         // The player and outcome must belong to the same side, even in a mirror match.
         var query = db.Matches.AsNoTracking().Where(m => (mode == null || m.Mode == mode) && m.Status == "completed");
-        var allRanked = !heroId.HasValue && !playerId.HasValue && !firstMove;
+        var allRanked = !heroId.HasValue && !playerId.HasValue && !firstMove && subjectName == null;
         if (!allRanked) query = query.Where(m => candidates.Any(p => p.MatchId == m.Id && (outcome == null ||
                 (outcome == "draw" && m.Result == "draw") ||
                 (outcome == "win" && m.Result == p.Side + "_win") ||
@@ -95,13 +148,15 @@ public sealed partial class AdminAnalyticsService
             Losses = g.Count(x => x.Lost && !x.Won),
             Draws = g.Count(x => x.Draw)
         }).SingleOrDefaultAsync(ct);
-        if (summary == null) return new(name, playerName, playerUid, 0, 0, 0, 0, 1, size, []);
+        if (summary == null) return new(name, playerName, playerUid, 0, 0, 0, 0, 1, size, [], subjectName);
         var total = summary.Total;
         page = Math.Min(page, Math.Max(1, (int)Math.Ceiling(total / (double)size)));
         var matches = await query.OrderByDescending(m => m.EndedAt).ThenBy(m => m.Id)
             .Skip((page - 1) * size).Take(size).Select(m => new { m.Id, m.Mode, m.EndedAt, m.Result }).ToListAsync(ct);
-        if (matches.Count == 0) return new(name, playerName, playerUid, total, summary.Wins, summary.Losses, summary.Draws, page, size, []);
+        if (matches.Count == 0) return new(name, playerName, playerUid, total, summary.Wins, summary.Losses, summary.Draws, page, size, [], subjectName);
         var ids = matches.Select(m => m.Id).ToArray();
+        var matchingSides = subjectName == null ? [] : await picks.Where(p => ids.Contains(p.MatchId))
+            .Select(p => new { p.MatchId, p.Side }).ToListAsync(ct);
         var firstSides = firstMove ? await picks.Where(p => ids.Contains(p.MatchId))
             .ToDictionaryAsync(p => p.MatchId, p => p.Side, ct) : null;
         var sides = await (from p in db.MatchParticipants.AsNoTracking()
@@ -115,14 +170,25 @@ public sealed partial class AdminAnalyticsService
         var heroes = lineups.SelectMany(p => p.Heroes).Distinct().ToArray();
         var skills = lineups.SelectMany(p => p.Skills).Distinct().ToArray();
         var entries = await catalog.Where(h => heroes.Contains(h.Id)).ToDictionaryAsync(h => h.Id, ct);
-        var labels = await db.TeamSkills.Where(s => skills.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.Name, ct);
+        // Use the same hero eligibility as the faction report, in one lookup for the whole page.
+        var eligibleIds = entries.Values.Where(h => h.CanViewHistory).Select(h => h.Id).ToArray();
+        var memberships = await (from link in db.HeroFactions
+                                 join f in db.Factions on link.FactionId equals f.Id
+                                 where eligibleIds.Contains(link.HeroId)
+                                 select new { link.HeroId, f.Code, f.Name }).ToListAsync(ct);
+        var byHero = memberships.ToLookup(x => x.HeroId, x => new HistoryFaction(x.Code, x.Name));
+        var skillEntries = await db.TeamSkills.Where(s => skills.Contains(s.Id))
+            .Select(s => new HistorySkill(s.Id, s.Name, !s.IsTestFixture && !s.Code.StartsWith("dev-")))
+            .ToDictionaryAsync(s => s.Id, ct);
         return new(name, playerName, playerUid, total, summary.Wins, summary.Losses, summary.Draws, page, size, matches.Select(m => new HistoryGame(m.Id, m.Mode, m.EndedAt, m.Result, firstSides?.GetValueOrDefault(m.Id),
             lineups.Where(p => p.MatchId == m.Id).OrderByDescending(p => p.Side == "red")
                 .Select(p => new HistorySide(p.Side, p.PlayerId, p.DisplayName, p.Uid,
                     p.Heroes.GroupBy(id => id).Select(g => new HistoryPiece(g.Key,
                         entries.GetValueOrDefault(g.Key)?.Name ?? "Chưa rõ tướng", g.Count(),
                         entries.GetValueOrDefault(g.Key)?.CanViewHistory ?? false)).ToArray(),
-                    p.Skills.Select(id => labels.GetValueOrDefault(id, "Chưa rõ kỹ năng")).ToArray()))
-                .ToArray())).ToArray());
+                    p.Skills.Select(id => skillEntries.GetValueOrDefault(id) ?? new HistorySkill(id, "Chưa rõ kỹ năng", false)).ToArray(),
+                    p.Heroes.SelectMany(id => byHero[id]).DistinctBy(f => f.Code).OrderBy(f => f.Code).ToArray(),
+                    matchingSides.Any(row => row.MatchId == p.MatchId && row.Side == p.Side)))
+                .ToArray())).ToArray(), subjectName);
     }
 }

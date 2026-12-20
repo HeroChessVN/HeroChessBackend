@@ -54,6 +54,14 @@ public sealed class AdminAnalyticsController(AdminAnalyticsService analytics) : 
         [FromQuery] string? outcome = null, CancellationToken ct = default) =>
         Ok(await analytics.RankedHistoryAsync(from, to, page, ct, firstMove, outcome));
 
+    [HttpGet("analytics/balance/teams/matches")]
+    [Authorize(Policy = AccountPolicies.AnalyticsRead)]
+    public async Task<IActionResult> TeamHistory([FromQuery] string? faction = null, [FromQuery] Guid? skillId = null,
+        [FromQuery] bool equipped = false, [FromQuery] DateTimeOffset? from = null, [FromQuery] DateTimeOffset? to = null,
+        [FromQuery] int page = 1, [FromQuery] string? outcome = null, [FromQuery] string? player = null,
+        [FromQuery] bool excludeMirrors = false, CancellationToken ct = default) =>
+        Ok(await analytics.TeamHistoryAsync(faction, skillId, equipped, from, to, page, ct, outcome, player, excludeMirrors));
+
     // Bot: Báo cáo hiệu suất bot, tách khỏi cân bằng PvP.
     // API: GET /api/v1/admin/analytics/bot.
     // Luồng: AdminAnalyticsController.Bot → AdminAnalyticsService.BotAnalyticsAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.

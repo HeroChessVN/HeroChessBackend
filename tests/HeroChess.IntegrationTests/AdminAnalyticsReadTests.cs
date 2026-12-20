@@ -77,6 +77,21 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
         Assert.Equal(mode == "bot" ? 1 : 2, row.PlayerCount);
         Assert.Equal(0, row.ExclusiveMatches);
         Assert.Equal(0, row.ExclusiveWins);
+        var activated = await service.TeamHistoryAsync(null, shield.Id, false, start, start.AddDays(1), 2, default);
+        Assert.Equal(mode == "ranked" ? 8 : 0, activated.Total);
+        Assert.Equal(mode == "ranked" ? 3 : 0, activated.Items.Length);
+        Assert.Equal(activated.Total, activated.Wins);
+        Assert.All(activated.Items, item => Assert.Equal("red", Assert.Single(item.Sides, side => side.MatchesSubject).Side));
+        var carried = await service.TeamHistoryAsync(null, shield.Id, true, start, start.AddDays(1), 1, default, "loss", black.Uid);
+        Assert.Equal(mode == "ranked" ? 8 : 0, carried.Losses);
+        Assert.Equal(0, (await service.TeamHistoryAsync(null, shield.Id, false, start, start.AddDays(1), 1, default, player: black.Uid)).Total);
+        Assert.Equal(0, (await service.TeamHistoryAsync(null, shield.Id, true, start, start.AddDays(1), 1, default, excludeMirrors: true)).Total);
+        foreach (var f in balance.Factions)
+        {
+            var teams = await service.TeamHistoryAsync(f.FactionCode, null, false, start, start.AddDays(1), 1, default);
+            Assert.Equal(mode == "ranked" ? 8 : 0, teams.Total);
+            Assert.All(teams.Items, item => Assert.All(item.Sides, side => Assert.True(side.MatchesSubject)));
+        }
         var ranked = await service.RankedHistoryAsync(start, start.AddDays(1), 2, default);
         Assert.Equal(mode == "ranked" ? 8 : 0, ranked.Total);
         Assert.Equal(mode == "ranked" ? 3 : 0, ranked.Items.Length);
@@ -92,6 +107,15 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
         Assert.All(personal.Items, game =>
         {
             Assert.Equal(mode, game.Mode);
+            Assert.All(game.Sides, side =>
+            {
+                Assert.Equal(balance.Factions.Select(f => f.FactionCode).OrderBy(code => code),
+                    side.Factions.Select(f => f.Code));
+                var skill = Assert.Single(side.SkillDetails);
+                Assert.Equal(shield.Id, skill.Id);
+                Assert.True(skill.CanViewHistory);
+                Assert.Equal(shield.Name, Assert.Single(side.Skills));
+            });
             Assert.Equal(red.Id, game.Sides[0].PlayerId);
             Assert.Equal(mode == "bot" ? (Guid?)null : black.Id, game.Sides[1].PlayerId);
         });
