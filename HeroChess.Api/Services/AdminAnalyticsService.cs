@@ -32,8 +32,22 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
             matches?.Total ?? 0, matches?.Completed ?? 0, matches?.Ranked ?? 0, matches?.Bot ?? 0, matches?.Active ?? 0, balance, admins, clock.GetUtcNow());
     }
 
+    private sealed class TeamDay
+    {
+        public int Lineups;
+        public readonly Dictionary<string, AdminTeamDayCountsDto> Factions = new();
+        public readonly Dictionary<Guid, AdminTeamDayCountsDto> Equipped = new();
+        public readonly Dictionary<Guid, AdminTeamDayCountsDto> Activated = new();
+
+        public static void Add<TKey>(Dictionary<TKey, AdminTeamDayCountsDto> counts, TKey id, bool won) where TKey : notnull
+        {
+            var prior = counts.GetValueOrDefault(id);
+            counts[id] = new((prior?.Uses ?? 0) + 1, (prior?.Wins ?? 0) + (won ? 1 : 0));
+        }
+    }
+
     // BalanceAsync: Báo cáo cân bằng cho một mode (ranked hoặc bot); cỡ mẫu đi kèm mọi tỉ lệ.
-    public async Task<AdminBalanceAnalyticsDto> BalanceAsync(string mode, DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct)
+    public async Task<AdminBalanceAnalyticsDto> BalanceAsync(string mode, DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct, bool includeHeroTrend = false, bool includeTeamTrend = false)
     {
         var normalized = mode.Trim().ToLowerInvariant();
         ValidateRange(from, to);
@@ -58,11 +72,34 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
                 .GroupBy(x => x.MatchId).Select(g => new { MatchId = g.Key, Side = g.OrderBy(x => x.SequenceNo).Select(x => x.ActorSide).First() })
                 .ToDictionaryAsync(x => x.MatchId, x => x.Side, ct);
         var durationsForHumans = new List<double>();
+        var dailyHeroes = new SortedDictionary<DateOnly, (int Lineups, Dictionary<Guid, AdminHeroDayCountsDto> Counts)>();
         var usersByHero = new Dictionary<Guid, HashSet<Guid>>();
         var exclusive = new Dictionary<Guid, (int Matches, int Wins, int Draws)>();
         var heroStats = new Dictionary<Guid, (int Picks, int Matches, int Wins, int Draws, int Losses)>();
         var factionStats = new Dictionary<string, (int Matches, int Wins, int Draws, int Losses)>();
         var skillUses = new Dictionary<Guid, int>();
+        var dailyTeams = new SortedDictionary<DateOnly, TeamDay>();
+        HashSet<(Guid MatchId, string Side, Guid Skill)>? activated = includeTeamTrend && normalized == "ranked" ? [] : null;
+        var uses = new Dictionary<Guid, int>();
+        var lineupsBySide = participants.ToDictionary(x => (x.MatchId, x.Side), x => x.LineupSnapshot);
+        var skillActions = matchIds.Length == 0 ? [] : await db.MatchActions.AsNoTracking()
+            .Where(x => matchIds.Contains(x.MatchId) && x.Kind == "team_skill")
+            .Select(x => new { x.MatchId, x.ActorSide, x.RequestPayload }).ToListAsync(ct);
+        foreach (var action in skillActions)
+        {
+            if (action.ActorSide is null || !lineupsBySide.TryGetValue((action.MatchId, action.ActorSide), out var lineup) ||
+                !action.RequestPayload.RootElement.TryGetProperty("slot", out var slot) || slot.ValueKind != JsonValueKind.Number || !slot.TryGetInt32(out var slotNo) ||
+                !lineup.RootElement.TryGetProperty("skills", out var selected) || selected.ValueKind != JsonValueKind.Array) continue;
+            foreach (var skill in selected.EnumerateArray())
+                if (skill.ValueKind == JsonValueKind.Object && skill.TryGetProperty("slotNo", out var number) && number.ValueKind == JsonValueKind.Number && number.TryGetInt32(out var n) && n == slotNo &&
+                    skill.TryGetProperty("skillId", out var id) && id.ValueKind == JsonValueKind.String && id.TryGetGuid(out var skillId))
+                {
+                    uses[skillId] = uses.GetValueOrDefault(skillId) + 1;
+                    activated?.Add((action.MatchId, action.ActorSide, skillId));
+                    break;
+                }
+        }
+
         var firstMoveWins = 0;
         var firstMoveSamples = 0;
 
@@ -70,6 +107,21 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
         {
             var sides = byMatch.GetValueOrDefault(match.Id) ?? [];
             var human = sides.Where(x => x.ParticipantType == "human").ToList();
+            TeamDay? teamDay = null;
+            if (activated != null)
+            {
+                var day = DateOnly.FromDateTime(match.CreatedAt.UtcDateTime.AddHours(7));
+                if (!dailyTeams.TryGetValue(day, out teamDay)) dailyTeams[day] = teamDay = new();
+                teamDay.Lineups += human.Count;
+            }
+            Dictionary<Guid, AdminHeroDayCountsDto>? dailyCounts = null;
+            if (includeHeroTrend && normalized == "ranked")
+            {
+                var day = DateOnly.FromDateTime(match.CreatedAt.UtcDateTime.AddHours(7));
+                var previous = dailyHeroes.GetValueOrDefault(day);
+                dailyCounts = previous.Counts ?? [];
+                dailyHeroes[day] = (previous.Lineups + human.Count, dailyCounts);
+            }
             if (human.Count == 2)
             {
                 if (match.StartedAt is not null && match.EndedAt is not null)
@@ -97,8 +149,16 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
                         users.Add(player);
                     }
                     // A mirror pick contributes to popularity but cannot distinguish the two lineups.
-                    if (human.Count == 2 &&
-                        picksBySide.Values.All(set => set.Count > 0) && picksBySide.Values.Count(set => set.Contains(heroId)) == 1)
+                    var comparable = human.Count == 2 && picksBySide.Values.All(set => set.Count > 0) &&
+                        picksBySide.Values.Count(set => set.Contains(heroId)) == 1;
+                    if (dailyCounts != null)
+                    {
+                        var counts = dailyCounts.GetValueOrDefault(heroId);
+                        dailyCounts[heroId] = new((counts?.Picks ?? 0) + 1,
+                            (counts?.ExclusiveMatches ?? 0) + (comparable ? 1 : 0),
+                            (counts?.ExclusiveWins ?? 0) + (comparable && outcome == "win" ? 1 : 0));
+                    }
+                    if (comparable)
                     {
                         var sample = exclusive.GetValueOrDefault(heroId);
                         exclusive[heroId] = (sample.Matches + 1, sample.Wins + (outcome == "win" ? 1 : 0),
@@ -111,13 +171,21 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
                 }
                 foreach (var faction in pickedFactions)
                 {
+                    if (teamDay != null && side.ParticipantType == "human")
+                        TeamDay.Add(teamDay.Factions, faction, outcome == "win");
                     var current = factionStats.GetValueOrDefault(faction);
                     factionStats[faction] = (current.Matches + 1,
                         current.Wins + (outcome == "win" ? 1 : 0), current.Draws + (outcome == "draw" ? 1 : 0),
                         current.Losses + (outcome == "loss" ? 1 : 0));
                 }
                 foreach (var skill in PickedSkills(side.LineupSnapshot))
+                {
                     skillUses[skill] = skillUses.GetValueOrDefault(skill) + 1;
+                    if (teamDay == null || side.ParticipantType != "human") continue;
+                    TeamDay.Add(teamDay.Equipped, skill, outcome == "win");
+                    if (activated!.Contains((match.Id, side.Side, skill)))
+                        TeamDay.Add(teamDay.Activated, skill, outcome == "win");
+                }
             }
         }
 
@@ -147,21 +215,6 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
             .OrderByDescending(x => x.Matches).ToArray();
 
         var skillIdList = skillUses.Keys.ToArray();
-        var uses = new Dictionary<Guid, int>();
-        var lineupsBySide = participants.ToDictionary(x => (x.MatchId, x.Side), x => x.LineupSnapshot);
-        var skillActions = matchIds.Length == 0 ? [] : await db.MatchActions.AsNoTracking()
-            .Where(x => matchIds.Contains(x.MatchId) && x.Kind == "team_skill")
-            .Select(x => new { x.MatchId, x.ActorSide, x.RequestPayload }).ToListAsync(ct);
-        foreach (var action in skillActions)
-        {
-            if (action.ActorSide is null || !lineupsBySide.TryGetValue((action.MatchId, action.ActorSide), out var lineup) ||
-                !action.RequestPayload.RootElement.TryGetProperty("slot", out var slot) || slot.ValueKind != JsonValueKind.Number || !slot.TryGetInt32(out var slotNo) ||
-                !lineup.RootElement.TryGetProperty("skills", out var selected) || selected.ValueKind != JsonValueKind.Array) continue;
-            foreach (var skill in selected.EnumerateArray())
-                if (skill.ValueKind == JsonValueKind.Object && skill.TryGetProperty("slotNo", out var number) && number.ValueKind == JsonValueKind.Number && number.TryGetInt32(out var n) && n == slotNo &&
-                    skill.TryGetProperty("skillId", out var id) && id.ValueKind == JsonValueKind.String && id.TryGetGuid(out var skillId))
-                { uses[skillId] = uses.GetValueOrDefault(skillId) + 1; break; }
-        }
         var skillRows = await db.TeamSkills.AsNoTracking().Where(x => skillIdList.Contains(x.Id) && !x.IsTestFixture && !x.Code.StartsWith("dev-"))
             .ToDictionaryAsync(x => x.Id, ct);
         var skillDtos = skillUses.Where(entry => skillRows.ContainsKey(entry.Key)).Select(entry => new AdminSkillUsageDto(entry.Key, skillRows.GetValueOrDefault(entry.Key)?.Code ?? "?",
@@ -171,7 +224,18 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
             : Math.Round(durationsForHumans.Average(), 1);
         return new(normalized, matches.Count, playerMatchCount,
             firstMoveSamples == 0 ? new(null, 0) : new(Math.Round(100.0 * firstMoveWins / firstMoveSamples, 2), firstMoveSamples),
-            averageDuration, heroDtos, factionDtos, skillDtos);
+            averageDuration, heroDtos, factionDtos, skillDtos)
+        {
+            TeamTrend = activated == null ? null : dailyTeams.Select(x => new AdminTeamTrendDayDto(
+                x.Key.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), x.Value.Lineups, x.Value.Factions,
+                x.Value.Equipped.Where(p => skillRows.ContainsKey(p.Key)).ToDictionary(),
+                x.Value.Activated.Where(p => skillRows.ContainsKey(p.Key)).ToDictionary())).ToArray(),
+            HeroTrend = includeHeroTrend && normalized == "ranked"
+                ? dailyHeroes.Select(x => new AdminHeroTrendDayDto(
+                    x.Key.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                    x.Value.Lineups, x.Value.Counts)).ToArray()
+                : null
+        };
     }
 
     // BotAnalyticsAsync: Báo cáo bot tách khỏi cân bằng PvP; tỉ lệ tính trên trận bot đã kết thúc.
@@ -181,13 +245,14 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
         var query = db.Matches.AsNoTracking().Where(x => x.Mode == "bot" && x.Status == "completed");
         if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value.ToUniversalTime());
         if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value.ToUniversalTime());
-        var matches = await query.Select(x => new { x.Id, x.Result, x.RulesetId }).ToListAsync(ct);
+        var matches = await query.Select(x => new { x.Id, x.Result, x.RulesetId, x.CreatedAt }).ToListAsync(ct);
         var matchIds = matches.Select(x => x.Id).ToArray();
         var participants = matchIds.Length == 0 ? [] : await db.MatchParticipants.AsNoTracking().Where(x => matchIds.Contains(x.MatchId))
             .Select(x => new { x.MatchId, x.ParticipantType, x.Side, x.BotConfig }).ToListAsync(ct);
         var byMatch = participants.GroupBy(x => x.MatchId).ToDictionary(g => g.Key, g => g.ToList());
 
         var botWins = 0; var playerWins = 0; var draws = 0;
+        var daily = new Dictionary<(DateOnly Day, string Difficulty), (int Matches, int PlayerWins)>();
         var byDifficulty = new Dictionary<string, (int Matches, int Wins, int Draws, int Losses)>();
         var byRuleset = new Dictionary<Guid, (int Matches, int Wins, int Draws, int Losses)>();
         var rulesetCodes = await db.Rulesets.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Code, ct);
@@ -202,6 +267,9 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
             if (outcome is null) continue;
             if (outcome == "win") botWins++; else if (outcome == "draw") draws++; else playerWins++;
             var difficulty = BotConfiguration.Client(bot.BotConfig)?.Difficulty ?? "unknown";
+            var day = DateOnly.FromDateTime(match.CreatedAt.UtcDateTime.AddHours(7));
+            var counts = daily.GetValueOrDefault((day, difficulty));
+            daily[(day, difficulty)] = (counts.Matches + 1, counts.PlayerWins + (outcome == "loss" ? 1 : 0));
             var current = byDifficulty.GetValueOrDefault(difficulty);
             byDifficulty[difficulty] = (current.Matches + 1, current.Wins + (outcome == "win" ? 1 : 0),
                 current.Draws + (outcome == "draw" ? 1 : 0), current.Losses + (outcome == "loss" ? 1 : 0));
@@ -215,7 +283,10 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
             byDifficulty.Select(x => new AdminBotDifficultyDto(x.Key, x.Value.Matches, x.Value.Wins, x.Value.Draws, x.Value.Losses,
                 WinRate(x.Value.Wins, x.Value.Matches))).OrderBy(x => x.Difficulty).ToArray(),
             byRuleset.Select(x => new AdminBotRulesetDto(x.Key, rulesetCodes.GetValueOrDefault(x.Key), x.Value.Matches, x.Value.Wins,
-                x.Value.Draws, x.Value.Losses, WinRate(x.Value.Wins, x.Value.Matches))).ToArray());
+                x.Value.Draws, x.Value.Losses, WinRate(x.Value.Wins, x.Value.Matches))).ToArray(),
+            daily.OrderBy(x => x.Key.Day).ThenBy(x => x.Key.Difficulty)
+                .Select(x => new AdminBotDifficultyDayDto(x.Key.Day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                    x.Key.Difficulty, x.Value.Matches, x.Value.PlayerWins)).ToArray());
     }
 
     // ValidateRange: Kiểm tra khoảng thời gian thống kê trước khi lọc dữ liệu; không chấp nhận mốc đầu sau mốc cuối.

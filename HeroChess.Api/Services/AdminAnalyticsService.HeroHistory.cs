@@ -18,8 +18,12 @@ public sealed partial class AdminAnalyticsService
     public sealed record HeroHistory(string? HeroName, string? PlayerName, string? PlayerUid, int Total, int Wins, int Losses, int Draws, int Page, int PageSize, HistoryGame[] Items, string? SubjectName = null)
     {
         public List<HeroTrendDay>? Trend { get; init; }
+        public MatchTrendDay[]? PlayerTrend { get; init; }
+        public MatchTrendDay[]? BotTrend { get; init; }
+        public MatchTrendDay[]? RankedTrend { get; init; }
     }
 
+    public sealed record MatchTrendDay(DateOnly Day, int Matches, int Wins, int Decided);
     public sealed record HeroTrendDay(DateOnly Day, int Lineups, int Picks, int Wins, int Decided);
 
     public Task<HeroHistory> HeroHistoryAsync(Guid heroId, DateTimeOffset? from, DateTimeOffset? to,
@@ -82,9 +86,54 @@ public sealed partial class AdminAnalyticsService
 
             """;
 
+    public sealed record PlayerComparisonRow(Guid Id, string Name, string Uid, int Matches, MatchTrendDay[] Days);
+
+    public async Task<PlayerComparisonRow[]> PlayerComparisonAsync(DateTimeOffset? from, DateTimeOffset? to,
+        string? mode, string? outcome, CancellationToken ct)
+    {
+        ValidateRange(from, to);
+        if (mode is not (null or "ranked" or "bot" or "custom") || outcome is not (null or "win" or "loss" or "draw"))
+            throw new ApiException(400, "INVALID_FILTER", "Bộ lọc trận đấu không hợp lệ.");
+
+        var games = db.Matches.AsNoTracking().Where(m => m.Status == "completed" && (mode == null || m.Mode == mode));
+        if (from.HasValue) games = games.Where(m => m.CreatedAt >= from.Value.ToUniversalTime());
+        if (to.HasValue) games = games.Where(m => m.CreatedAt <= to.Value.ToUniversalTime());
+        var sides = from p in db.MatchParticipants
+                    join m in games on p.MatchId equals m.Id
+                    join user in db.Players on p.PlayerId equals user.Id
+                    where p.ParticipantType == "human"
+                    select new
+                    {
+                        user.Id, user.DisplayName, user.Uid,
+                        Day = DateOnly.FromDateTime(m.CreatedAt.UtcDateTime.AddHours(7)),
+                        Won = m.Result == p.Side + "_win",
+                        Lost = m.Result == (p.Side == "red" ? "black_win" : "red_win"),
+                        Draw = m.Result == "draw"
+                    };
+        if (outcome == "win") sides = sides.Where(s => s.Won);
+        if (outcome == "loss") sides = sides.Where(s => s.Lost);
+        if (outcome == "draw") sides = sides.Where(s => s.Draw);
+
+        var days = await sides.GroupBy(s => new { s.Id, s.DisplayName, s.Uid, s.Day })
+            .Select(g => new
+            {
+                g.Key.Id, g.Key.DisplayName, g.Key.Uid, g.Key.Day,
+                Matches = g.Count(), Wins = g.Count(s => s.Won),
+                Decided = g.Count(s => s.Won || s.Lost || s.Draw)
+            }).ToListAsync(ct);
+        return days.GroupBy(x => new { x.Id, x.DisplayName, x.Uid })
+            .Select(g => new PlayerComparisonRow(g.Key.Id, g.Key.DisplayName, g.Key.Uid, g.Sum(d => d.Matches),
+                g.OrderBy(d => d.Day).Select(d => new MatchTrendDay(d.Day, d.Matches, d.Wins, d.Decided)).ToArray()))
+            .OrderByDescending(x => x.Matches).ThenBy(x => x.Uid).ToArray();
+    }
+
     public Task<HeroHistory> PlayerHistoryAsync(Guid playerId, DateTimeOffset? from, DateTimeOffset? to,
         int page, CancellationToken ct, string? outcome = null, string? mode = null) =>
         MatchHistoryAsync(null, playerId, from, to, page, ct, outcome, null, false, mode);
+
+    public Task<HeroHistory> BotHistoryAsync(DateTimeOffset? from, DateTimeOffset? to, int page,
+        CancellationToken ct, string? outcome = null, string? player = null, string? difficulty = null) =>
+        MatchHistoryAsync(null, null, from, to, page, ct, outcome, player, false, "bot", difficulty: difficulty);
 
     public Task<HeroHistory> RankedHistoryAsync(DateTimeOffset? from, DateTimeOffset? to, int page,
         CancellationToken ct, bool firstMove = false, string? outcome = null) =>
@@ -101,7 +150,7 @@ public sealed partial class AdminAnalyticsService
 
     private async Task<HeroHistory> MatchHistoryAsync(Guid? heroId, Guid? playerId, DateTimeOffset? from, DateTimeOffset? to,
         int page, CancellationToken ct, string? outcome, string? player, bool excludeMirrors, string? mode, bool firstMove = false,
-        string? faction = null, Guid? skillId = null, bool equipped = false)
+        string? faction = null, Guid? skillId = null, bool equipped = false, string? difficulty = null)
     {
         const int size = 5;
         ValidateRange(from, to);
@@ -170,7 +219,24 @@ public sealed partial class AdminAnalyticsService
                 new Npgsql.NpgsqlParameter("rangeEnd", to?.ToUniversalTime() ?? DateTimeOffset.MaxValue)];
             trend = await db.Database.SqlQueryRaw<HeroTrendDay>(sql, args).ToListAsync(ct);
         }
-        if (firstMove)
+        var botHistory = mode == "bot" && !playerId.HasValue;
+        if (botHistory)
+        {
+            var bots = db.MatchParticipants.Where(p => p.ParticipantType == "bot");
+            if (difficulty != null)
+            {
+                if (difficulty is not ("easy" or "medium" or "hard" or "unknown"))
+                    throw new ApiException(400, "INVALID_FILTER", "Độ khó không hợp lệ.");
+                // Apply the same profile validation as the difficulty report, including legacy matches.
+                var profiles = await bots.Select(p => p.BotConfig).Distinct().ToListAsync(ct);
+                var matching = profiles.Where(config => config != null &&
+                    (BotConfiguration.Client(config)?.Difficulty ?? "unknown") == difficulty).ToArray();
+                bots = bots.Where(p => p.BotConfig == null ? difficulty == "unknown" : matching.Contains(p.BotConfig));
+            }
+            picks = picks.Where(p => p.ParticipantType == "human" && bots.Any(b => b.MatchId == p.MatchId));
+        }
+        var rankedHistory = !botHistory && !heroId.HasValue && !playerId.HasValue && subjectName == null;
+        if (rankedHistory)
         {
             // Same population as BalanceAsync: two humans and a known first actor.
             picks = picks.Where(p => p.ParticipantType == "human" &&
@@ -185,7 +251,8 @@ public sealed partial class AdminAnalyticsService
 
         // The player and outcome must belong to the same side, even in a mirror match.
         var query = db.Matches.AsNoTracking().Where(m => (mode == null || m.Mode == mode) && m.Status == "completed");
-        var allRanked = !heroId.HasValue && !playerId.HasValue && !firstMove && subjectName == null;
+        if (botHistory) query = query.Where(m => m.Result == "red_win" || m.Result == "black_win" || m.Result == "draw");
+        var allRanked = rankedHistory && !firstMove;
         if (!allRanked) query = query.Where(m => candidates.Any(p => p.MatchId == m.Id && (outcome == null ||
                 (outcome == "draw" && m.Result == "draw") ||
                 (outcome == "win" && m.Result == p.Side + "_win") ||
@@ -195,31 +262,60 @@ public sealed partial class AdminAnalyticsService
         if (from.HasValue) query = query.Where(m => m.CreatedAt >= from.Value.ToUniversalTime());
         if (to.HasValue) query = query.Where(m => m.CreatedAt <= to.Value.ToUniversalTime());
         // A decisive mirror has no single outcome unless a player or outcome filter resolves the side.
-        var summary = allRanked
-            ? new { Total = await query.CountAsync(ct), Wins = 0, Losses = 0, Draws = 0 }
-            : await query.Select(m => new
+        // Keep games without an opening move in the volume series only.
+        var outcomes = rankedHistory
+            ? from m in query
+              join p in picks on m.Id equals p.MatchId into starters
+              from starter in starters.DefaultIfEmpty()
+              select new
+              {
+                  m.CreatedAt,
+                  Draw = starter.Side != null && m.Result == "draw",
+                  Won = starter.Side != null && m.Result == starter.Side + "_win",
+                  Lost = starter.Side != null && m.Result == (starter.Side == "red" ? "black_win" : "red_win")
+              }
+            : query.Select(m => new
         {
+            m.CreatedAt,
             Draw = m.Result == "draw",
             Won = outcome != "loss" && candidates.Any(p => p.MatchId == m.Id && m.Result == p.Side + "_win"),
             Lost = outcome != "win" && candidates.Any(p => p.MatchId == m.Id &&
                 m.Result == (p.Side == "red" ? "black_win" : "red_win"))
-        }).GroupBy(_ => 1).Select(g => new
+        });
+        // Group before paging. Vietnam calendar days use UTC+7, including games ending after midnight.
+        MatchTrendDay[]? matchTrend = null;
+        var summary = new { Total = 0, Wins = 0, Losses = 0, Draws = 0 };
+        if (playerId.HasValue || rankedHistory || botHistory)
+        {
+            var days = await outcomes.GroupBy(x => DateOnly.FromDateTime(x.CreatedAt.UtcDateTime.AddHours(7)))
+                .OrderBy(g => g.Key).Select(g => new
+                {
+                    Day = g.Key, Total = g.Count(),
+                    Wins = g.Count(x => x.Won && !x.Lost),
+                    Losses = g.Count(x => x.Lost && !x.Won),
+                    Draws = g.Count(x => x.Draw)
+                }).ToListAsync(ct);
+            matchTrend = days.Select(d => new MatchTrendDay(d.Day, d.Total, d.Wins, d.Wins + d.Losses + d.Draws)).ToArray();
+            summary = new { Total = days.Sum(d => d.Total), Wins = days.Sum(d => d.Wins),
+                Losses = days.Sum(d => d.Losses), Draws = days.Sum(d => d.Draws) };
+        }
+        else summary = await outcomes.GroupBy(_ => 1).Select(g => new
         {
             Total = g.Count(),
             Wins = g.Count(x => x.Won && !x.Lost),
             Losses = g.Count(x => x.Lost && !x.Won),
             Draws = g.Count(x => x.Draw)
-        }).SingleOrDefaultAsync(ct);
-        if (summary == null) return new(name, playerName, playerUid, 0, 0, 0, 0, 1, size, [], subjectName) { Trend = trend };
+        }).SingleOrDefaultAsync(ct) ?? summary;
+        if (summary.Total == 0) return new(name, playerName, playerUid, 0, 0, 0, 0, 1, size, [], subjectName) { Trend = trend, PlayerTrend = playerId.HasValue ? matchTrend : null, RankedTrend = rankedHistory ? matchTrend : null, BotTrend = botHistory ? matchTrend : null };
         var total = summary.Total;
         page = Math.Min(page, Math.Max(1, (int)Math.Ceiling(total / (double)size)));
         var matches = await query.OrderByDescending(m => m.EndedAt).ThenBy(m => m.Id)
             .Skip((page - 1) * size).Take(size).Select(m => new { m.Id, m.Mode, m.EndedAt, m.Result }).ToListAsync(ct);
-        if (matches.Count == 0) return new(name, playerName, playerUid, total, summary.Wins, summary.Losses, summary.Draws, page, size, [], subjectName) { Trend = trend };
+        if (matches.Count == 0) return new(name, playerName, playerUid, total, summary.Wins, summary.Losses, summary.Draws, page, size, [], subjectName) { Trend = trend, PlayerTrend = playerId.HasValue ? matchTrend : null, RankedTrend = rankedHistory ? matchTrend : null, BotTrend = botHistory ? matchTrend : null };
         var ids = matches.Select(m => m.Id).ToArray();
         var matchingSides = subjectName == null ? [] : await picks.Where(p => ids.Contains(p.MatchId))
             .Select(p => new { p.MatchId, p.Side }).ToListAsync(ct);
-        var firstSides = firstMove ? await picks.Where(p => ids.Contains(p.MatchId))
+        var firstSides = rankedHistory ? await picks.Where(p => ids.Contains(p.MatchId))
             .ToDictionaryAsync(p => p.MatchId, p => p.Side, ct) : null;
         var sides = await (from p in db.MatchParticipants.AsNoTracking()
                            join user in db.Players on p.PlayerId equals user.Id into users
@@ -251,6 +347,6 @@ public sealed partial class AdminAnalyticsService
                     p.Skills.Select(id => skillEntries.GetValueOrDefault(id) ?? new HistorySkill(id, "Chưa rõ kỹ năng", false)).ToArray(),
                     p.Heroes.SelectMany(id => byHero[id]).DistinctBy(f => f.Code).OrderBy(f => f.Code).ToArray(),
                     matchingSides.Any(row => row.MatchId == p.MatchId && row.Side == p.Side)))
-                .ToArray())).ToArray(), subjectName) { Trend = trend };
+                .ToArray())).ToArray(), subjectName) { Trend = trend, PlayerTrend = playerId.HasValue ? matchTrend : null, RankedTrend = rankedHistory ? matchTrend : null, BotTrend = botHistory ? matchTrend : null };
     }
 }

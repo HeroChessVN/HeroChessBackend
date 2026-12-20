@@ -30,8 +30,9 @@ public sealed class AdminAnalyticsController(AdminAnalyticsService analytics) : 
     [HttpGet("analytics/balance")]
     [Authorize(Policy = AccountPolicies.AnalyticsRead)]
     public async Task<ActionResult<AdminBalanceAnalyticsDto>> Balance([FromQuery] string mode = "ranked",
-        [FromQuery] DateTimeOffset? from = null, [FromQuery] DateTimeOffset? to = null, CancellationToken ct = default) =>
-        Ok(await analytics.BalanceAsync(mode, from, to, ct));
+        [FromQuery] DateTimeOffset? from = null, [FromQuery] DateTimeOffset? to = null, [FromQuery] bool includeHeroTrend = false,
+        [FromQuery] bool includeTeamTrend = false, CancellationToken ct = default) =>
+        Ok(await analytics.BalanceAsync(mode, from, to, ct, includeHeroTrend, includeTeamTrend));
 
     [HttpGet("analytics/balance/heroes/{heroId:guid}/matches")]
     [Authorize(Policy = AccountPolicies.AnalyticsRead)]
@@ -46,6 +47,20 @@ public sealed class AdminAnalyticsController(AdminAnalyticsService analytics) : 
         [FromQuery] DateTimeOffset? to = null, [FromQuery] int page = 1, [FromQuery] string? outcome = null,
         [FromQuery] string? mode = null, CancellationToken ct = default) =>
         Ok(await analytics.PlayerHistoryAsync(playerId, from, to, page, ct, outcome, mode));
+
+    [HttpGet("analytics/balance/players/comparison")]
+    [Authorize(Policy = AccountPolicies.AnalyticsRead)]
+    public async Task<IActionResult> PlayerComparison([FromQuery] DateTimeOffset? from = null,
+        [FromQuery] DateTimeOffset? to = null, [FromQuery] string? mode = null,
+        [FromQuery] string? outcome = null, CancellationToken ct = default) =>
+        Ok(await analytics.PlayerComparisonAsync(from, to, mode, outcome, ct));
+
+    [HttpGet("analytics/balance/bot/matches")]
+    [Authorize(Policy = AccountPolicies.AnalyticsRead)]
+    public async Task<IActionResult> BotHistory([FromQuery] DateTimeOffset? from = null,
+        [FromQuery] DateTimeOffset? to = null, [FromQuery] int page = 1, [FromQuery] string? outcome = null,
+        [FromQuery] string? player = null, [FromQuery] string? difficulty = null, CancellationToken ct = default) =>
+        Ok(await analytics.BotHistoryAsync(from, to, page, ct, outcome, player, difficulty));
 
     [HttpGet("analytics/balance/ranked/matches")]
     [Authorize(Policy = AccountPolicies.AnalyticsRead)]

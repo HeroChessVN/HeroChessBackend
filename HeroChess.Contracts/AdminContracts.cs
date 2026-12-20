@@ -262,7 +262,20 @@ public sealed record AdminSkillUsageDto(Guid SkillId, string SkillCode, string S
 // AdminBalanceAnalyticsDto: Báo cáo cân bằng, tách riêng ranked và bot.
 public sealed record AdminBalanceAnalyticsDto(string Mode, int MatchCount, int PlayerMatchCount, AdminMetricSampleDto FirstMoveAdvantage,
     double? AverageDurationSeconds, IReadOnlyList<AdminHeroWinRateDto> Heroes, IReadOnlyList<AdminFactionUsageDto> Factions,
-    IReadOnlyList<AdminSkillUsageDto> Skills);
+    IReadOnlyList<AdminSkillUsageDto> Skills)
+{
+    public IReadOnlyList<AdminTeamTrendDayDto>? TeamTrend { get; init; }
+    public IReadOnlyList<AdminHeroTrendDayDto>? HeroTrend { get; init; }
+}
+
+public sealed record AdminTeamDayCountsDto(int Uses, int Wins);
+public sealed record AdminTeamTrendDayDto(string Day, int Lineups,
+    IReadOnlyDictionary<string, AdminTeamDayCountsDto> Factions,
+    IReadOnlyDictionary<Guid, AdminTeamDayCountsDto> Equipped,
+    IReadOnlyDictionary<Guid, AdminTeamDayCountsDto> Activated);
+
+public sealed record AdminHeroTrendDayDto(string Day, int Lineups, IReadOnlyDictionary<Guid, AdminHeroDayCountsDto> Heroes);
+public sealed record AdminHeroDayCountsDto(int Picks, int ExclusiveMatches, int ExclusiveWins);
 
 // AdminBotDifficultyDto: Hiệu suất bot theo độ khó.
 public sealed record AdminBotDifficultyDto(string Difficulty, int Matches, int Wins, int Draws, int Losses, double? WinRate);
@@ -270,9 +283,12 @@ public sealed record AdminBotDifficultyDto(string Difficulty, int Matches, int W
 // AdminBotRulesetDto: Hiệu suất bot theo bộ luật.
 public sealed record AdminBotRulesetDto(Guid RulesetId, string? RulesetCode, int Matches, int Wins, int Draws, int Losses, double? WinRate);
 
+public sealed record AdminBotDifficultyDayDto(string Day, string Difficulty, int Matches, int PlayerWins);
+
 // AdminBotAnalyticsDto: Báo cáo bot, tách khỏi cân bằng PvP.
 public sealed record AdminBotAnalyticsDto(int BotMatches, int BotWins, int PlayerWins, int Draws, double? BotWinRate,
-    IReadOnlyList<AdminBotDifficultyDto> ByDifficulty, IReadOnlyList<AdminBotRulesetDto> ByRuleset);
+    IReadOnlyList<AdminBotDifficultyDto> ByDifficulty, IReadOnlyList<AdminBotRulesetDto> ByRuleset,
+    IReadOnlyList<AdminBotDifficultyDayDto> DifficultyTrend);
 
 /// <summary>Daily counts for registered, non-guest player accounts. A player counts once per completion day.</summary>
 public sealed record AdminPlayerDayDto(string Date, long NewPlayers, long PlayersWithCompletedMatches);
