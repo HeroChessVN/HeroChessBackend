@@ -77,6 +77,27 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
         Assert.Equal(mode == "bot" ? 1 : 2, row.PlayerCount);
         Assert.Equal(0, row.ExclusiveMatches);
         Assert.Equal(0, row.ExclusiveWins);
+        var ranked = await service.RankedHistoryAsync(start, start.AddDays(1), 2, default);
+        Assert.Equal(mode == "ranked" ? 8 : 0, ranked.Total);
+        Assert.Equal(mode == "ranked" ? 3 : 0, ranked.Items.Length);
+        var opening = await service.RankedHistoryAsync(start, start.AddDays(1), 1, default, true);
+        Assert.Equal(balance.FirstMoveAdvantage.SampleSize, opening.Total);
+        Assert.Equal(opening.Total, opening.Wins);
+        Assert.All(opening.Items, game => Assert.Equal("red", game.FirstSide));
+        Assert.Equal(0, (await service.RankedHistoryAsync(start, start.AddDays(1), 1, default, true, "loss")).Total);
+        var personal = await service.PlayerHistoryAsync(red.Id, start, start.AddDays(1), 2, default);
+        Assert.Equal((8, 8, 0, 3), (personal.Total, personal.Wins, personal.Losses, personal.Items.Length));
+        Assert.Equal(red.DisplayName, personal.PlayerName);
+        Assert.Equal(red.Uid, personal.PlayerUid);
+        Assert.All(personal.Items, game =>
+        {
+            Assert.Equal(mode, game.Mode);
+            Assert.Equal(red.Id, game.Sides[0].PlayerId);
+            Assert.Equal(mode == "bot" ? (Guid?)null : black.Id, game.Sides[1].PlayerId);
+        });
+        Assert.Equal(0, (await service.PlayerHistoryAsync(red.Id, start, start.AddDays(1), 1, default, "loss")).Total);
+        Assert.Equal(mode == "bot" ? 0 : 8, (await service.PlayerHistoryAsync(black.Id, start, start.AddDays(1), 1, default, "loss", "ranked")).Total);
+        Assert.Equal(mode == "bot" ? 8 : 0, (await service.PlayerHistoryAsync(red.Id, start, start.AddDays(1), 1, default, "win", "bot")).Total);
         var history = await service.HeroHistoryAsync(hero.Id, start, start.AddDays(1), 1, default);
         Assert.Equal(mode == "ranked" ? 8 : 0, history.Total);
         if (mode == "ranked")
