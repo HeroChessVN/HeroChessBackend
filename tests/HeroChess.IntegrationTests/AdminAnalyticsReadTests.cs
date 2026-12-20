@@ -107,7 +107,11 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
                 Assert.Equal(2, m.Sides.Length);
                 Assert.Equal(red.DisplayName, m.Sides[0].DisplayName);
                 Assert.Equal(black.DisplayName, m.Sides[1].DisplayName);
-                Assert.All(m.Sides, side => Assert.Equal(2, side.Pieces.Single(p => p.Id == hero.Id).Count));
+                Assert.All(m.Sides, side =>
+                {
+                    Assert.Equal(2, side.Pieces.Single(p => p.Id == hero.Id).Count);
+                    Assert.Equal(hero.Id, Assert.Single(side.Pieces, p => p.CanViewHistory).Id);
+                });
             });
         }
         Assert.Equal(8, Assert.Single(balance.Skills).Uses);

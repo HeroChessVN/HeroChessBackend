@@ -6,7 +6,7 @@ namespace HeroChess.Api.Services;
 
 public sealed partial class AdminAnalyticsService
 {
-    public sealed record HistoryPiece(Guid Id, string Name, int Count);
+    public sealed record HistoryPiece(Guid Id, string Name, int Count, bool CanViewHistory);
     public sealed record HistorySide(string Side, string? DisplayName, string? Uid, HistoryPiece[] Pieces, string[] Skills);
     public sealed record HistoryGame(Guid Id, DateTimeOffset? EndedAt, string? Result, HistorySide[] Sides);
     public sealed record HeroHistory(string HeroName, int Total, int Wins, int Losses, int Draws, int Page, int PageSize, HistoryGame[] Items);
@@ -21,8 +21,12 @@ public sealed partial class AdminAnalyticsService
         var search = player?.Trim().ToLowerInvariant() ?? "";
         if (search.Length > 100 || outcome is not (null or "win" or "loss" or "draw"))
             throw new ApiException(400, "INVALID_FILTER", "Bộ lọc trận đấu không hợp lệ.");
-        var name = await db.Heroes.Where(h => h.Id == heroId && !h.IsTestFixture &&
-            !h.Code.StartsWith("dev-") && h.ClassCode != "SOLDIER").Select(h => h.Name).SingleOrDefaultAsync(ct)
+        var catalog = db.Heroes.Select(h => new
+        {
+            h.Id, h.Name,
+            CanViewHistory = !h.IsTestFixture && !h.Code.StartsWith("dev-") && h.ClassCode != "SOLDIER"
+        });
+        var name = await catalog.Where(h => h.Id == heroId && h.CanViewHistory).Select(h => h.Name).SingleOrDefaultAsync(ct)
             ?? throw new ApiException(404, "HERO_NOT_FOUND", "Không tìm thấy tướng.");
 
         // Filter matches before pagination so mirror picks and repeated slots never duplicate a game.
@@ -73,13 +77,14 @@ public sealed partial class AdminAnalyticsService
             Heroes = PickedHeroes(p.LineupSnapshot), Skills = PickedSkills(p.LineupSnapshot) }).ToArray();
         var heroes = lineups.SelectMany(p => p.Heroes).Distinct().ToArray();
         var skills = lineups.SelectMany(p => p.Skills).Distinct().ToArray();
-        var names = await db.Heroes.Where(h => heroes.Contains(h.Id)).ToDictionaryAsync(h => h.Id, h => h.Name, ct);
+        var entries = await catalog.Where(h => heroes.Contains(h.Id)).ToDictionaryAsync(h => h.Id, ct);
         var labels = await db.TeamSkills.Where(s => skills.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.Name, ct);
         return new(name, total, summary.Wins, summary.Losses, summary.Draws, page, size, matches.Select(m => new HistoryGame(m.Id, m.EndedAt, m.Result,
             lineups.Where(p => p.MatchId == m.Id).OrderByDescending(p => p.Side == "red")
                 .Select(p => new HistorySide(p.Side, p.DisplayName, p.Uid,
                     p.Heroes.GroupBy(id => id).Select(g => new HistoryPiece(g.Key,
-                        names.GetValueOrDefault(g.Key, "Chưa rõ tướng"), g.Count())).ToArray(),
+                        entries.GetValueOrDefault(g.Key)?.Name ?? "Chưa rõ tướng", g.Count(),
+                        entries.GetValueOrDefault(g.Key)?.CanViewHistory ?? false)).ToArray(),
                     p.Skills.Select(id => labels.GetValueOrDefault(id, "Chưa rõ kỹ năng")).ToArray()))
                 .ToArray())).ToArray());
     }
