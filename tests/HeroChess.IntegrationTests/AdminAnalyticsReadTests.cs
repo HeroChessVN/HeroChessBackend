@@ -136,6 +136,19 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
             Assert.Equal(0, (await Filter(null, null, true)).Total);
             Assert.Equal(0, (await Filter(null, "no-such-player")).Total);
             await Assert.ThrowsAsync<ApiException>(() => Filter("bad", null));
+            var dayStats = Assert.Single(history.Trend!);
+            Assert.Equal(new DateOnly(2100, 1, 1), dayStats.Day);
+            Assert.Equal((16, 16, 0, 0), (dayStats.Lineups, dayStats.Picks, dayStats.Wins, dayStats.Decided));
+            Assert.Empty((await Filter(null, null, true)).Trend!);
+            var redStats = Assert.Single((await Filter("win", red.Uid)).Trend!);
+            Assert.Equal((8, 8, 8, 8), (redStats.Lineups, redStats.Picks, redStats.Wins, redStats.Decided));
+            var blackStats = Assert.Single((await Filter(null, black.Uid)).Trend!);
+            Assert.Equal((8, 8, 0, 8), (blackStats.Lineups, blackStats.Picks, blackStats.Wins, blackStats.Decided));
+            var absent = await db.Heroes.FirstAsync(h => h.Id != hero.Id && !h.IsTestFixture &&
+                !h.Code.StartsWith("dev-") && h.ClassCode != "SOLDIER");
+            var unused = await service.HeroHistoryAsync(absent.Id, start, start.AddDays(1), 1, default);
+            var unusedDay = Assert.Single(unused.Trend!);
+            Assert.Equal((16, 0, 0), (unusedDay.Lineups, unusedDay.Picks, unusedDay.Decided));
             Assert.Equal((0, 0, 0), (history.Wins, history.Losses, history.Draws));
             var wins = await Filter("win", null);
             Assert.Equal((8, 8, 0, 0), (wins.Total, wins.Wins, wins.Losses, wins.Draws));
@@ -143,6 +156,7 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
             Assert.Equal((8, 0, 8, 0), (losses.Total, losses.Wins, losses.Losses, losses.Draws));
             var pageTwo = await service.HeroHistoryAsync(hero.Id, start, start.AddDays(1), 2, default, "win");
             Assert.Equal(wins.Wins, pageTwo.Wins);
+            Assert.Equal(wins.Trend, pageTwo.Trend);
             var next = await service.HeroHistoryAsync(hero.Id, start, start.AddDays(1), 2, default);
             Assert.Equal(5, history.Items.Length);
             Assert.Equal(3, next.Items.Length);

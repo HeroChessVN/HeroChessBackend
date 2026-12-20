@@ -15,11 +15,55 @@ public sealed partial class AdminAnalyticsService
         public string[] Skills => SkillDetails.Select(skill => skill.Name).ToArray();
     }
     public sealed record HistoryGame(Guid Id, string Mode, DateTimeOffset? EndedAt, string? Result, string? FirstSide, HistorySide[] Sides);
-    public sealed record HeroHistory(string? HeroName, string? PlayerName, string? PlayerUid, int Total, int Wins, int Losses, int Draws, int Page, int PageSize, HistoryGame[] Items, string? SubjectName = null);
+    public sealed record HeroHistory(string? HeroName, string? PlayerName, string? PlayerUid, int Total, int Wins, int Losses, int Draws, int Page, int PageSize, HistoryGame[] Items, string? SubjectName = null)
+    {
+        public List<HeroTrendDay>? Trend { get; init; }
+    }
 
-    public Task<HeroHistory> HeroHistoryAsync(Guid heroId, DateTimeOffset? from, DateTimeOffset? to,
-        int page, CancellationToken ct, string? outcome = null, string? player = null, bool excludeMirrors = false) =>
-        MatchHistoryAsync(heroId, null, from, to, page, ct, outcome, player, excludeMirrors, "ranked");
+    public sealed record HeroTrendDay(DateOnly Day, int Lineups, int Picks, int Wins, int Decided);
+
+    public async Task<HeroHistory> HeroHistoryAsync(Guid heroId, DateTimeOffset? from, DateTimeOffset? to,
+        int page, CancellationToken ct, string? outcome = null, string? player = null, bool excludeMirrors = false)
+    {
+        var history = await MatchHistoryAsync(heroId, null, from, to, page, ct, outcome, player, excludeMirrors, "ranked");
+        var piece = JsonSerializer.Serialize(new { pieces = new[] { new { heroId } } });
+        var search = player?.Trim().ToLowerInvariant() ?? "";
+        var filter = outcome ?? "";
+        // Count eligible lineups even when the hero was absent. Determine mirrors before filtering either side.
+        var trend = await db.Database.SqlQuery<HeroTrendDay>($"""
+            WITH sides AS (
+                SELECT m.id, (m.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS day,
+                       m.result, p.side, p.lineup_snapshot @> {piece}::jsonb AS picked,
+                       ({search} = '' OR strpos(lower(u.uid), {search}) > 0
+                           OR strpos(lower(u.display_name), {search}) > 0) AS player_ok
+                FROM hero_chess.game_match m
+                JOIN hero_chess.match_participant p ON p.match_id = m.id
+                LEFT JOIN hero_chess.user_account u ON u.id = p.player_id
+                WHERE m.status = 'completed' AND m.mode = 'ranked'
+                  AND m.created_at >= {from?.ToUniversalTime() ?? DateTimeOffset.MinValue}
+                  AND m.created_at <= {to?.ToUniversalTime() ?? DateTimeOffset.MaxValue}
+            ), outcomes AS (
+                SELECT *, CASE WHEN result = 'draw' THEN 'draw'
+                               WHEN result = side || '_win' THEN 'win'
+                               WHEN result IN ('red_win','black_win') THEN 'loss' END AS outcome
+                FROM sides
+            ), eligible AS (
+                SELECT *, player_ok AND ({filter} = '' OR outcome = {filter}) AS included FROM outcomes
+            ), games AS (
+                SELECT id, day, count(*) FILTER (WHERE included) AS lineups,
+                       count(*) FILTER (WHERE included AND picked) AS picks,
+                       count(DISTINCT outcome) FILTER (WHERE included AND picked) AS results,
+                       bool_or(included AND picked AND outcome = 'win') AS won
+                FROM eligible GROUP BY id, day
+                HAVING NOT {excludeMirrors} OR count(*) FILTER (WHERE picked) < 2
+            )
+            SELECT day AS "Day", sum(lineups)::int AS "Lineups", sum(picks)::int AS "Picks",
+                   count(*) FILTER (WHERE results = 1 AND won)::int AS "Wins",
+                   count(*) FILTER (WHERE results = 1)::int AS "Decided"
+            FROM games GROUP BY day HAVING sum(lineups) > 0 ORDER BY day
+            """).ToListAsync(ct);
+        return history with { Trend = trend };
+    }
 
     public Task<HeroHistory> PlayerHistoryAsync(Guid playerId, DateTimeOffset? from, DateTimeOffset? to,
         int page, CancellationToken ct, string? outcome = null, string? mode = null) =>
