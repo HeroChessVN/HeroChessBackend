@@ -23,8 +23,8 @@ public sealed partial class AdminAnalyticsService
         public MatchTrendDay[]? RankedTrend { get; init; }
     }
 
-    public sealed record MatchTrendDay(DateOnly Day, int Matches, int Wins, int Decided);
-    public sealed record HeroTrendDay(DateOnly Day, int Lineups, int Picks, int Wins, int Decided);
+    public sealed record MatchTrendDay(DateOnly Day, int Matches, int Wins, int Decided, int Draws);
+    public sealed record HeroTrendDay(DateOnly Day, int Lineups, int Picks, int Wins, int Decided, int Matches, int Draws);
 
     public Task<HeroHistory> HeroHistoryAsync(Guid heroId, DateTimeOffset? from, DateTimeOffset? to,
         int page, CancellationToken ct, string? outcome = null, string? player = null, bool excludeMirrors = false) =>
@@ -75,13 +75,16 @@ public sealed partial class AdminAnalyticsService
                 SELECT id, day, count(*) FILTER (WHERE included) AS lineups,
                        count(*) FILTER (WHERE included AND picked) AS picks,
                        count(DISTINCT outcome) FILTER (WHERE included AND picked) AS results,
-                       bool_or(included AND picked AND outcome = 'win') AS won
+                       bool_or(included AND picked AND outcome = 'win') AS won,
+                       bool_or(included AND picked AND outcome = 'draw') AS drawn
                 FROM eligible GROUP BY id, day
                 HAVING NOT @skipMirrors OR count(*) FILTER (WHERE picked) < 2
             )
             SELECT day AS "Day", sum(lineups)::int AS "Lineups", sum(picks)::int AS "Picks",
                    count(*) FILTER (WHERE results = 1 AND won)::int AS "Wins",
-                   count(*) FILTER (WHERE results = 1)::int AS "Decided"
+                   count(*) FILTER (WHERE results = 1)::int AS "Decided",
+                   count(*) FILTER (WHERE picks > 0)::int AS "Matches",
+                   count(*) FILTER (WHERE drawn)::int AS "Draws"
             FROM games GROUP BY day HAVING sum(lineups) > 0 ORDER BY day
 
             """;
@@ -118,12 +121,12 @@ public sealed partial class AdminAnalyticsService
             .Select(g => new
             {
                 g.Key.Id, g.Key.DisplayName, g.Key.Uid, g.Key.Day,
-                Matches = g.Count(), Wins = g.Count(s => s.Won),
+                Matches = g.Count(), Wins = g.Count(s => s.Won), Draws = g.Count(s => s.Draw),
                 Decided = g.Count(s => s.Won || s.Lost || s.Draw)
             }).ToListAsync(ct);
         return days.GroupBy(x => new { x.Id, x.DisplayName, x.Uid })
             .Select(g => new PlayerComparisonRow(g.Key.Id, g.Key.DisplayName, g.Key.Uid, g.Sum(d => d.Matches),
-                g.OrderBy(d => d.Day).Select(d => new MatchTrendDay(d.Day, d.Matches, d.Wins, d.Decided)).ToArray()))
+                g.OrderBy(d => d.Day).Select(d => new MatchTrendDay(d.Day, d.Matches, d.Wins, d.Decided, d.Draws)).ToArray()))
             .OrderByDescending(x => x.Matches).ThenBy(x => x.Uid).ToArray();
     }
 
@@ -295,7 +298,7 @@ public sealed partial class AdminAnalyticsService
                     Losses = g.Count(x => x.Lost && !x.Won),
                     Draws = g.Count(x => x.Draw)
                 }).ToListAsync(ct);
-            matchTrend = days.Select(d => new MatchTrendDay(d.Day, d.Total, d.Wins, d.Wins + d.Losses + d.Draws)).ToArray();
+            matchTrend = days.Select(d => new MatchTrendDay(d.Day, d.Total, d.Wins, d.Wins + d.Losses + d.Draws, d.Draws)).ToArray();
             summary = new { Total = days.Sum(d => d.Total), Wins = days.Sum(d => d.Wins),
                 Losses = days.Sum(d => d.Losses), Draws = days.Sum(d => d.Draws) };
         }

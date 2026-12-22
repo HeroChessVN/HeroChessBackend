@@ -25,18 +25,23 @@ public sealed class AdminMatchService(AppDbContext db)
         if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value.ToUniversalTime());
         if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value.ToUniversalTime());
         if (playerId is not null) query = query.Where(x => db.MatchParticipants.Any(p => p.MatchId == x.Id && p.PlayerId == playerId));
+        // Aggregate the complete filtered list once, before applying the page cursor.
+        var trend = string.IsNullOrWhiteSpace(cursor)
+            ? await query.GroupBy(m => DateOnly.FromDateTime(m.CreatedAt.UtcDateTime.AddHours(7)))
+                .OrderBy(g => g.Key).Select(g => new AdminMatchCountDay(g.Key.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), g.Count())).ToArrayAsync(ct)
+            : null;
         if (!string.IsNullOrWhiteSpace(cursor))
         {
             var (at, id) = CursorCodec.Parse(cursor);
             query = query.Where(x => x.CreatedAt < at || (x.CreatedAt == at && x.Id.CompareTo(id) < 0));
         }
-        var total = await query.CountAsync(ct);
+        var total = trend?.Sum(d => d.Matches) ?? await query.CountAsync(ct);
         var rows = await query.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).Take(limit + 1).ToListAsync(ct);
         var page = rows.Take(limit).ToList();
         var dtos = await BuildMatchesAsync(page, ct);
         string? next = null;
         if (rows.Count > limit) next = CursorCodec.Format(page[^1].CreatedAt, page[^1].Id);
-        return new(dtos, next, total);
+        return new(dtos, next, total) { Trend = trend };
     }
 
     // DetailAsync: Chi tiết trận: snapshot luật, lineup đã đóng băng hai phe và cờ có replay.

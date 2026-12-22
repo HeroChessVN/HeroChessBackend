@@ -212,7 +212,11 @@ public sealed record AdminMatchDto(Guid Id, string Mode, string Status, string? 
 public sealed record AdminFairPlayDto(Guid? WinnerId, int CountedActions, IReadOnlyList<Guid> PreviousMatchIds);
 
 // AdminMatchPageDto: Trang danh sách trận.
-public sealed record AdminMatchPageDto(IReadOnlyList<AdminMatchDto> Items, string? NextCursor, int Total);
+public sealed record AdminMatchCountDay(string Day, int Matches);
+public sealed record AdminMatchPageDto(IReadOnlyList<AdminMatchDto> Items, string? NextCursor, int Total)
+{
+    public AdminMatchCountDay[]? Trend { get; init; }
+}
 
 // AdminMatchHeroPickDto: Một quân trong lineup đã đóng băng của phe.
 public sealed record AdminMatchHeroPickDto(int SlotNo, Guid HeroId, string? HeroCode, string? HeroName, string ClassCode,

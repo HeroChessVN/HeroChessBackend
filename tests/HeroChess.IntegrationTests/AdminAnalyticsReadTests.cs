@@ -103,6 +103,8 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
             Assert.Equal((16, 8, 8, 8), (usedDay.Lineups, usedDay.Picks, usedDay.Wins, usedDay.Decided));
             var equipped = await service.TeamHistoryAsync(null, shield.Id, true, start, start.AddDays(1), 1, default);
             var equippedDay = Assert.Single(equipped.Trend!);
+            Assert.Equal(equipped.Total, equippedDay.Matches);
+            Assert.Equal(equipped.Draws, equippedDay.Draws);
             Assert.Equal((16, 16, 0, 0), (equippedDay.Lineups, equippedDay.Picks, equippedDay.Wins, equippedDay.Decided));
             var excluded = await service.TeamHistoryAsync(null, shield.Id, true, start, start.AddDays(1), 1, default, excludeMirrors: true);
             Assert.Empty(excluded.Trend!);
@@ -130,10 +132,14 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
             }
             Assert.All(teams.Items, item => Assert.All(item.Sides, side => Assert.True(side.MatchesSubject)));
         }
+        var matchList = await new AdminMatchService(db).ListAsync(mode, "completed", start, start.AddDays(1), null, null, 1, default);
+        Assert.Equal(matchList.Total, matchList.Trend!.Sum(day => day.Matches));
+        Assert.Single(matchList.Items);
         var botGames = await service.BotHistoryAsync(start, start.AddDays(1), 2, default);
         Assert.Equal(mode == "bot" ? 8 : 0, botGames.Total);
         Assert.Equal(botGames.Total, botGames.BotTrend!.Sum(day => day.Matches));
         Assert.Equal(botGames.Total, botGames.BotTrend!.Sum(day => day.Wins));
+        Assert.Equal(botGames.Draws, botGames.BotTrend!.Sum(day => day.Draws));
         Assert.Null(botGames.RankedTrend);
         if (mode == "bot")
         {
