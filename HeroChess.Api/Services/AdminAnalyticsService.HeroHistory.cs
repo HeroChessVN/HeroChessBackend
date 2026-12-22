@@ -14,7 +14,7 @@ public sealed partial class AdminAnalyticsService
         // Keep the name list for existing clients.
         public string[] Skills => SkillDetails.Select(skill => skill.Name).ToArray();
     }
-    public sealed record HistoryGame(Guid Id, string Mode, DateTimeOffset? EndedAt, string? Result, string? FirstSide, HistorySide[] Sides);
+    public sealed record HistoryGame(Guid Id, string Mode, DateTimeOffset CreatedAt, string? Difficulty, DateTimeOffset? EndedAt, string? Result, string? FirstSide, HistorySide[] Sides);
     public sealed record HeroHistory(string? HeroName, string? PlayerName, string? PlayerUid, int Total, int Wins, int Losses, int Draws, int Page, int PageSize, HistoryGame[] Items, string? SubjectName = null)
     {
         public List<HeroTrendDay>? Trend { get; init; }
@@ -313,7 +313,7 @@ public sealed partial class AdminAnalyticsService
         var total = summary.Total;
         page = Math.Min(page, Math.Max(1, (int)Math.Ceiling(total / (double)size)));
         var matches = await query.OrderByDescending(m => m.EndedAt).ThenBy(m => m.Id)
-            .Skip((page - 1) * size).Take(size).Select(m => new { m.Id, m.Mode, m.EndedAt, m.Result }).ToListAsync(ct);
+            .Skip((page - 1) * size).Take(size).Select(m => new { m.Id, m.Mode, m.CreatedAt, m.EndedAt, m.Result }).ToListAsync(ct);
         if (matches.Count == 0) return new(name, playerName, playerUid, total, summary.Wins, summary.Losses, summary.Draws, page, size, [], subjectName) { Trend = trend, PlayerTrend = playerId.HasValue ? matchTrend : null, RankedTrend = rankedHistory ? matchTrend : null, BotTrend = botHistory ? matchTrend : null };
         var ids = matches.Select(m => m.Id).ToArray();
         var matchingSides = subjectName == null ? [] : await picks.Where(p => ids.Contains(p.MatchId))
@@ -324,8 +324,10 @@ public sealed partial class AdminAnalyticsService
                            join user in db.Players on p.PlayerId equals user.Id into users
                            from u in users.DefaultIfEmpty()
                            where ids.Contains(p.MatchId)
-                           select new { p.MatchId, p.Side, p.LineupSnapshot, PlayerId = (Guid?)u.Id,
+                           select new { p.MatchId, p.Side, p.LineupSnapshot, p.ParticipantType, p.BotConfig, PlayerId = (Guid?)u.Id,
                                DisplayName = p.ParticipantType == "bot" ? "Máy" : u.DisplayName, u.Uid }).ToListAsync(ct);
+        var difficulties = sides.Where(p => p.ParticipantType == "bot")
+            .ToLookup(p => p.MatchId, p => BotConfiguration.Client(p.BotConfig)?.Difficulty);
         var lineups = sides.Select(p => new { p.MatchId, p.Side, p.PlayerId, p.DisplayName, p.Uid,
             Heroes = PickedHeroes(p.LineupSnapshot), Skills = PickedSkills(p.LineupSnapshot) }).ToArray();
         var heroes = lineups.SelectMany(p => p.Heroes).Distinct().ToArray();
@@ -341,7 +343,7 @@ public sealed partial class AdminAnalyticsService
         var skillEntries = await db.TeamSkills.Where(s => skills.Contains(s.Id))
             .Select(s => new HistorySkill(s.Id, s.Name, !s.IsTestFixture && !s.Code.StartsWith("dev-")))
             .ToDictionaryAsync(s => s.Id, ct);
-        return new(name, playerName, playerUid, total, summary.Wins, summary.Losses, summary.Draws, page, size, matches.Select(m => new HistoryGame(m.Id, m.Mode, m.EndedAt, m.Result, firstSides?.GetValueOrDefault(m.Id),
+        return new(name, playerName, playerUid, total, summary.Wins, summary.Losses, summary.Draws, page, size, matches.Select(m => new HistoryGame(m.Id, m.Mode, m.CreatedAt, difficulties[m.Id].FirstOrDefault(), m.EndedAt, m.Result, firstSides?.GetValueOrDefault(m.Id),
             lineups.Where(p => p.MatchId == m.Id).OrderByDescending(p => p.Side == "red")
                 .Select(p => new HistorySide(p.Side, p.PlayerId, p.DisplayName, p.Uid,
                     p.Heroes.GroupBy(id => id).Select(g => new HistoryPiece(g.Key,

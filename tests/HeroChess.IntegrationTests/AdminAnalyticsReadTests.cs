@@ -140,6 +140,7 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
         Assert.Equal(botGames.Total, botGames.BotTrend!.Sum(day => day.Matches));
         Assert.Equal(botGames.Total, botGames.BotTrend!.Sum(day => day.Wins));
         Assert.Equal(botGames.Draws, botGames.BotTrend!.Sum(day => day.Draws));
+        Assert.All(botGames.Items, item => Assert.InRange(item.CreatedAt, start, start.AddDays(1)));
         Assert.Null(botGames.RankedTrend);
         if (mode == "bot")
         {
