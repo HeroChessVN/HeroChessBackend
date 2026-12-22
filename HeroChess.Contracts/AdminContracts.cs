@@ -69,7 +69,7 @@ public sealed record AdminHeroUpsertRequest(string? Code, string Name, string Cl
 
 // AdminHeroUpdateRequest: Sửa hero; trường null nghĩa là giữ nguyên.
 public sealed record AdminHeroUpdateRequest(string? Name, int? SetupPoints, bool? IsEnabled, string? AssetKey, string? Description,
-    Guid? TraitId, string? Reason, bool? IsStarter = null, bool? IsInShop = null, Guid? CharacterId = null, bool ClearTrait = false);
+    Guid? TraitId, string? Reason, bool? IsStarter = null, bool? IsInShop = null, Guid? CharacterId = null, bool ClearTrait = false, string? CoinPrice = null);
 
 /// <summary>
 /// ID, mã và tên nhân vật lịch sử để form Hero liên kết các biến thể về cùng nhân vật.

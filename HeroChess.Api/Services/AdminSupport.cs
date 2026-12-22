@@ -40,6 +40,16 @@ public sealed class AdminAuditWriter(AppDbContext db, TimeProvider clock)
 /// </summary>
 public static class AdminValidation
 {
+    public const int MaxHeroPrice = 10_000;
+
+    public static long ParseHeroPrice(string value)
+    {
+        var price = ParseCoinPrice(value);
+        if (price > MaxHeroPrice)
+            throw new ApiException(400, "HERO_PRICE_TOO_HIGH", $"Hero price cannot exceed {MaxHeroPrice} coins.");
+        return price;
+    }
+
     // CoinPrice: Parse giá coin dạng chuỗi; số nguyên >= 0, chuẩn bất biến, không dấu phẩy.
     public static long ParseCoinPrice(string value)
     {

@@ -76,7 +76,7 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
         var name = AdminValidation.RequireName(request.Name);
         var code = request.Code is null ? Guid.NewGuid().ToString("N")[..12].ToUpperInvariant()
             : AdminValidation.RequireCode(request.Code);
-        var price = request.CoinPrice is null ? 0 : AdminValidation.ParseCoinPrice(request.CoinPrice);
+        var price = request.CoinPrice is null ? 0 : AdminValidation.ParseHeroPrice(request.CoinPrice);
         var classCode = request.ClassCode?.Trim().ToUpperInvariant();
         if (string.IsNullOrWhiteSpace(classCode)) throw new ApiException(400, "CLASS_REQUIRED", "classCode is required.");
         if (!await db.ChessClasses.AsNoTracking().AnyAsync(x => x.Code == classCode, ct))
@@ -108,13 +108,23 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
         return (await BuildHeroesAsync([hero], ct))[0];
     }
 
-    // UpdateHeroAsync: Sửa thông tin hero; chỉ trường được gửi mới thay đổi, giá nằm ở endpoint riêng.
+    // UpdateHeroAsync: Sửa thông tin hero; chỉ trường được gửi mới thay đổi, giá và thông tin tướng lưu cùng giao dịch.
     public async Task<AdminHeroDto> UpdateHeroAsync(Guid actorId, Guid heroId, AdminHeroUpdateRequest request, CancellationToken ct)
     {
         var reason = AdminValidation.RequireReason(request.Reason);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var hero = await db.Heroes.FromSqlInterpolated($"SELECT * FROM hero_chess.hero WHERE id={heroId} FOR UPDATE")
             .SingleOrDefaultAsync(ct) ?? throw new ApiException(404, "HERO_NOT_FOUND", "The hero was not found.");
+        if (request.CoinPrice is not null)
+        {
+            var price = AdminValidation.ParseHeroPrice(request.CoinPrice);
+            if (price != hero.CoinPrice)
+            {
+                audit.Write(actorId, "hero.price.update", "hero", heroId.ToString("D"),
+                    new { coinPrice = hero.CoinPrice.ToString() }, new { coinPrice = price.ToString() }, reason);
+                hero.CoinPrice = price;
+            }
+        }
         var before = new { hero.Name, hero.SetupPoints, hero.IsEnabled, hero.AssetKey, hero.Description, hero.TraitId, hero.IsStarter, hero.IsInShop, hero.CharacterId };
         if (request.Name is not null) hero.Name = AdminValidation.RequireName(request.Name);
         if (request.SetupPoints.HasValue)

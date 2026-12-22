@@ -64,6 +64,13 @@ public sealed partial class AdminModuleTests
             var res = await admin.PostAsJsonAsync(root + "heroes", hero, Json);
             Assert.True(res.IsSuccessStatusCode, await res.Content.ReadAsStringAsync());
             var created = (await res.Content.ReadFromJsonAsync<AdminHeroDto>(Json))!;
+            var pricePath = root + "heroes/" + created.Id;
+            var priceEdit = new { coinPrice = "10000", reason = "Price limit" };
+            var changed = await admin.PatchAsJsonAsync(pricePath, priceEdit, Json);
+            changed.EnsureSuccessStatusCode();
+            Assert.Equal("10000", (await changed.Content.ReadFromJsonAsync<AdminHeroDto>(Json))!.CoinPrice);
+            var rejected = await admin.PatchAsJsonAsync(pricePath, priceEdit with { coinPrice = "10001" }, Json);
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
             Assert.Equal(traitId, created.TraitId);
             Assert.Equal(5, created.SetupPoints);
             var workshop = await admin.GetFromJsonAsync<System.Text.Json.JsonElement>(root + "hero-workshop", Json);

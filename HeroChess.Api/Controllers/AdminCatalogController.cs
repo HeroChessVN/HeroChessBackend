@@ -14,7 +14,7 @@ namespace HeroChess.Api.Controllers;
 [ApiController]
 [Authorize(Policy = AccountPolicies.Admin)]
 [Route("api/v1/admin")]
-public sealed class AdminCatalogController(AdminCatalogService catalog, ICurrentUser current) : ControllerBase
+public sealed class AdminCatalogController(AdminCatalogService catalog, ICurrentUser current, IAuthorizationService authorization) : ControllerBase
 {
     [HttpGet("hero-workshop"), Authorize(Policy = AccountPolicies.HeroRead)]
     public Task<object> Workshop(CancellationToken ct) => catalog.WorkshopAsync(ct);
@@ -83,13 +83,17 @@ public sealed class AdminCatalogController(AdminCatalogService catalog, ICurrent
     public async Task<ActionResult<AdminHeroDto>> CreateHero(AdminHeroUpsertRequest request, CancellationToken ct = default) =>
         Ok(await catalog.CreateHeroAsync(current.UserId, request, ct));
 
-    // UpdateHero: Sửa thông tin hero (không gồm giá; giá dùng endpoint shop).
+    // UpdateHero: Sửa thông tin hero (đổi giá cần thêm quyền quản lý cửa hàng).
     // API: PATCH /api/v1/admin/heroes/{id:guid}.
     // Luồng: AdminCatalogController.UpdateHero → AdminCatalogService.UpdateHeroAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
     [HttpPatch("heroes/{id:guid}")]
     [Authorize(Policy = AccountPolicies.HeroWrite)]
-    public async Task<ActionResult<AdminHeroDto>> UpdateHero(Guid id, AdminHeroUpdateRequest request, CancellationToken ct = default) =>
-        Ok(await catalog.UpdateHeroAsync(current.UserId, id, request, ct));
+    public async Task<ActionResult<AdminHeroDto>> UpdateHero(Guid id, AdminHeroUpdateRequest request, CancellationToken ct = default)
+    {
+        if (request.CoinPrice is not null && !(await authorization.AuthorizeAsync(User, AccountPolicies.ShopWrite)).Succeeded)
+            return Forbid();
+        return Ok(await catalog.UpdateHeroAsync(current.UserId, id, request, ct));
+    }
 
     // SetHeroFaction: Gán phe cho hero; tối đa một phe mỗi hero.
     // API: PUT /api/v1/admin/heroes/{id:guid}/faction.

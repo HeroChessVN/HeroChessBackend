@@ -63,7 +63,7 @@ public sealed class AdminShopService(AppDbContext db, AdminAuditWriter audit, Ad
         var before = new { hero.CoinPrice, hero.IsInShop };
         if (request.CoinPrice is not null)
         {
-            var price = AdminValidation.ParseCoinPrice(request.CoinPrice);
+            var price = AdminValidation.ParseHeroPrice(request.CoinPrice);
             if (price != hero.CoinPrice)
                 audit.Write(actorId, "hero.price.update", "hero", heroId.ToString("D"),
                     new { coinPrice = hero.CoinPrice.ToString() }, new { coinPrice = price.ToString() }, request.Reason);
@@ -98,7 +98,7 @@ public sealed class AdminShopService(AppDbContext db, AdminAuditWriter audit, Ad
         {
             try
             {
-                var price = AdminValidation.ParseCoinPrice(item.CoinPrice);
+                var price = AdminValidation.ParseHeroPrice(item.CoinPrice);
                 var hero = heroes.GetValueOrDefault(item.HeroId);
                 if (hero is null) throw new ApiException(404, "HERO_NOT_FOUND", "The hero was not found.");
                 if (hero.CoinPrice != price)

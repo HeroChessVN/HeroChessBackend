@@ -1,5 +1,4 @@
 // Vai trò file: Admin đã triển khai đổi giá hero/cosmetic và đọc audit. Chưa có API khóa player hay chỉnh SP/skill.
-using System.Globalization;
 using HeroChess.Api.Data;
 using HeroChess.Api.Infrastructure;
 using HeroChess.Contracts;
@@ -28,8 +27,8 @@ public sealed class AdminService(AppDbContext db, TimeProvider clock)
     // UpdatePrice: Parse coinPrice, lock nội dung, lưu giá trước/sau và lý do vào audit cùng transaction.
     private async Task<AdminPriceDto> UpdatePrice(Guid actorId, Guid id, string entityType, UpdatePriceRequest request, CancellationToken ct)
     {
-        if (!long.TryParse(request.CoinPrice, NumberStyles.None, CultureInfo.InvariantCulture, out var price) || price < 0)
-            throw new ApiException(400, "INVALID_COIN_PRICE", "coinPrice must be a non-negative integer string.");
+        var price = entityType == "hero" ? AdminValidation.ParseHeroPrice(request.CoinPrice)
+            : AdminValidation.ParseCoinPrice(request.CoinPrice);
         var reason = entityType is "board_cosmetic" or "piece_cosmetic"
             ? AdminValidation.RequireReason(request.Reason) : request.Reason?.Trim();
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
