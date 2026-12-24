@@ -10,17 +10,25 @@ public sealed record ArmyDeploymentError(string Code, int? EntryNo = null);
 /// <summary>Luật bố trận bất đối xứng do máy chủ kiểm tra khi lưu và sử dụng đội hình.</summary>
 public static class ArmyDeployment
 {
+    // Không truyền Limits khi đọc luật cũ (chỉ Pháo được đặt ở hàng 3).
+    public sealed record Limits(int MaxRooks = 3, int MaxCannons = 4, int MaxHorses = 6,
+        int MaxElephants = 6, int MinSoldiers = 3, int MaxSoldiers = 9);
+
     /// <summary>Giới hạn quân của từng hệ, dùng chung cho catalog và kiểm tra đội hình.</summary>
-    public static (int Min, int Max) ClassLimits(PieceClass type) => type switch
+    public static (int Min, int Max) ClassLimits(PieceClass type, Limits? limits = null) => type switch
     {
         PieceClass.General => (1, 1), PieceClass.Advisor => (2, 2),
-        PieceClass.Rook => (0, 3), PieceClass.Soldier => (3, 7), _ => (0, 4)
+        PieceClass.Rook => (0, limits?.MaxRooks ?? 3),
+        PieceClass.Soldier => (limits?.MinSoldiers ?? 3, limits?.MaxSoldiers ?? 7),
+        PieceClass.Horse => (0, limits?.MaxHorses ?? 4),
+        PieceClass.Elephant => (0, limits?.MaxElephants ?? 4),
+        _ => (0, limits?.MaxCannons ?? 4)
     };
 
     /// <summary>Kiểm số quân, vị trí, SP và trùng nhân vật. Draft được thiếu quân/vị trí nhưng không được vượt giới hạn.</summary>
     public static IReadOnlyList<ArmyDeploymentError> Validate(IReadOnlyList<ArmyEntry> entries,
         int budget, int heroSpMaximum, bool draft = false, int deploymentVersion = 3,
-        int minArmyPieces = 10, int maxArmyPieces = 20, int minMajorAndSupportPieces = 2)
+        int minArmyPieces = 10, int maxArmyPieces = 20, int minMajorAndSupportPieces = 2, Limits? limits = null)
     {
         if (deploymentVersion is not (2 or 3)) throw new ArgumentOutOfRangeException(nameof(deploymentVersion));
         var soldierY = deploymentVersion == 3 ? 3 : 2;
@@ -34,7 +42,7 @@ public static class ArmyDeployment
             if (group.Key is < 1 or > 20 || group.Count() > 1) errors.Add(new("INVALID_ENTRY_NUMBER", group.Key));
         foreach (PieceClass type in Enum.GetValues(typeof(PieceClass)))
         {
-            var (min, max) = ClassLimits(type);
+            var (min, max) = ClassLimits(type, limits);
             var count = entries.Count(x => x.Class == type);
             if (count > max || (!draft && count < min)) errors.Add(new("CLASS_COUNT_" + type.ToString().ToUpperInvariant()));
         }
@@ -54,6 +62,7 @@ public static class ArmyDeployment
                 PieceClass.General => position == new BoardPoint(4, 0),
                 PieceClass.Advisor => position.Y == 0 && position.X is 3 or 5,
                 PieceClass.Soldier => position.Y == soldierY,
+                PieceClass.Horse or PieceClass.Elephant when limits != null && deploymentVersion == 3 => position.Y is 0 or 1 or 2,
                 PieceClass.Cannon when deploymentVersion == 3 => position.Y is 0 or 1 or 2,
                 _ => position.Y is 0 or 1
             });

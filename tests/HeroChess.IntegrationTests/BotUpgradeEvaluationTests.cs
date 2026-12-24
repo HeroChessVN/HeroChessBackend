@@ -3,6 +3,7 @@ using System.Text.Json;
 using HeroChess.Api.Infrastructure;
 using HeroChess.Api.Services;
 using HeroChess.Rules;
+using HeroChess.Rules.Skills;
 using Xunit;
 
 namespace HeroChess.IntegrationTests;
@@ -122,7 +123,8 @@ public sealed class BotUpgradeEvaluationTests
         var opponentDepths = new int[4];
         var challengerExhausted = 0;
         var opponentExhausted = 0;
-        while (state.Result is null && actions < 150)
+        // Lam Sơn có thể thêm một lệnh miễn lượt. Engine quyết định hòa theo số nước được tính.
+        while (state.Result is null && actions < 2 * rules.ActionLimit)
         {
             var challengerTurn = state.SideToMove == observer;
             var config = challengerTurn ? challenger : opponent;
@@ -344,6 +346,86 @@ public sealed class BotUpgradeEvaluationTests
             });
         }
         Assert.Equal(500, matches.Count);
+    }
+
+    // Dùng hai nửa bàn của các trận bot đối xứng để thử đúng Trait, SP và kỹ năng của mỗi phe.
+    internal static void CompareStarters(List<HeroChess.Api.Data.GameMatch> matches, BotEngine engine)
+    {
+        var medium = BotConfiguration.Upgraded("medium");
+        var games = new List<object>();
+        foreach (var a in matches)
+        foreach (var b in matches.Where(m => m.Id != a.Id))
+        {
+            var state = GameJson.Read<GameState>(a.State!.State);
+            var other = GameJson.Read<GameState>(b.State!.State);
+            state.Pieces.RemoveAll(p => p.Side == Side.Black);
+            state.Pieces.AddRange(other.Pieces.Where(p => p.Side == Side.Black));
+            state.SkillStates[Side.Black] = other.SkillStates[Side.Black];
+            var teams = new Dictionary<Side, FrozenLineup>
+            {
+                [Side.Red] = GameJson.Read<FrozenLineup>(a.Participants.Single(p => p.Side == "red").LineupSnapshot),
+                [Side.Black] = GameJson.Read<FrozenLineup>(b.Participants.Single(p => p.Side == "black").LineupSnapshot)
+            };
+            state.SideToMove = MatchSelectionService.FirstTurn("ranked", teams[Side.Red].TotalSp, teams[Side.Black].TotalSp);
+            var pair = teams[Side.Red].Skills.Single(s => s.SlotNo == 3).ImplementationKey + " vs " +
+                       teams[Side.Black].Skills.Single(s => s.SlotNo == 3).ImplementationKey;
+            games.Add(Play(state, 1, 0, engine, GameJson.Read<RulesetSnapshot>(a.RulesetSnapshot), teams, medium, medium, pair));
+        }
+        Assert.Equal(6, games.Count);
+        Write("starter-factions", games, 1);
+    }
+
+    // Isolate composition and initiative. No hero traits. The sixth horse is synthetic.
+    [Trait("Category", "Benchmark")]
+    [BotEvaluation]
+    public void CompareArmyInitiative()
+    {
+        var medium = BotConfiguration.Upgraded("medium");
+        var rules = BotDifficultyTests.Rules() with { SetupBudget = 50, ActionLimitPolicy = "draw" };
+        var games = new List<object>();
+        var classic = Army("classic", new Random(0)).Select(e => e with
+            { SetupPoints = HeroBalance.Base[e.Class.ToString().ToUpperInvariant()] }).ToArray();
+        foreach (var group in new[] { "6H", "6E", "8S", "9S" })
+        for (int seed = 0; seed < 2; seed++)
+        {
+            var army = classic.ToList();
+            if (group == "6H") army.RemoveAt(army.FindIndex(e => e.Class == PieceClass.Rook));
+            if (group == "6E") army.RemoveAt(army.FindIndex(e => e.Class == PieceClass.Cannon));
+            var type = group switch { "6H" => PieceClass.Horse, "6E" => PieceClass.Elephant, _ => PieceClass.Soldier };
+            int[] ids = group switch { "6H" => [41, 44, 45, 100], "6E" => [21, 22, 19, 18], _ => [99, 99, 99, 99] };
+            int[] cols = type == PieceClass.Soldier ? [1, 3, 5, 7] : [0, 2, 6, 8];
+            new Random(seed).Shuffle(cols);
+            for (int i = 0; i < (group == "8S" ? 3 : 4); i++)
+            {
+                var id = ids[i];
+                army.Add(new(17 + i, Guid.Parse($"60000000-0000-4000-8000-{id:D12}"),
+                    id == 99 ? null : Guid.Parse($"50000000-0000-4000-8000-{id:D12}"),
+                    type, HeroBalance.Base[type.ToString().ToUpperInvariant()], new(cols[i], id == 99 ? 3 : 1 + i % 2)));
+            }
+            Assert.Empty(ArmyDeployment.Validate(army, 50, 10, limits: new()));
+            for (int swap = 0; swap < 2; swap++)
+            foreach (var useSp in new[] { false, true })
+            {
+                var state = Deployment(army.ToArray(), classic, swap);
+                int Total(Side side) => state.Pieces.Where(p => p.Side == side).Sum(p => p.SetupPoints);
+                var red = Total(Side.Red);
+                var black = Total(Side.Black);
+                if (useSp) state.SideToMove = MatchSelectionService.FirstTurn("ranked", red, black);
+                var (engine, lineups) = BotPositionalTests.WithSkills(state);
+                var owner = swap == 0 ? Side.Red : Side.Black;
+                if (type == PieceClass.Soldier)
+                {
+                    var rally = new FrozenSkill(3, new Guid(3, 0, 0, new byte[8]), FactionSkillHandler.Rally, null, 11,
+                        Parameters: JsonSerializer.SerializeToElement(new { durationTurns = 6 }));
+                    lineups[owner] = lineups[owner] with { Skills = [..lineups[owner].Skills.Take(2), rally] };
+                    state.SkillStates[owner][2] = new(3, rally.SkillId, null, 0, rally.ImplementationKey, Parameters: rally.Parameters, CooldownTurns: 11);
+                }
+                var result = Play(state, seed, swap, engine, rules, lineups, medium, medium, group);
+                games.Add(new { useSp, red, black, first = state.SideToMove.ToString(), result });
+                Write("army-initiative", games, 1);
+            }
+        }
+        Assert.Equal(32, games.Count);
     }
 
     private static GameState Sample(int seed, BotEngine engine, RulesetSnapshot rules, IReadOnlyDictionary<Side, FrozenLineup> lineups)

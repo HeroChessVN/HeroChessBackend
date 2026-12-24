@@ -47,6 +47,7 @@ public sealed class CatalogController(AppDbContext db, ICurrentUser current, IOp
         var armyVersion = await db.GameReleases.AsNoTracking()
             .Where(r => r.RulesetId == ruleset.Id && r.Status == "published")
             .Select(r => (int?)r.SchemaVersion).SingleOrDefaultAsync(cancellationToken) ?? 1;
+        var classLimits = LineupValidator.ClassLimits(config);
         var classes = await db.ChessClasses.AsNoTracking().OrderBy(x => x.Code).ToListAsync(cancellationToken);
         return Ok(new CatalogDto(
             new(ruleset.Id, ruleset.Code, ruleset.Name, ruleset.SetupBudget, ruleset.TurnSeconds, ruleset.ActionLimit, config),
@@ -54,7 +55,7 @@ public sealed class CatalogController(AppDbContext db, ICurrentUser current, IOp
             {
                 var item = new ChessClassDto(x.Code, x.NameVi, x.BaseSp, x.RequiredCount, x.BaseMovementCode);
                 if (armyVersion == 1) return item;
-                var limits = ArmyDeployment.ClassLimits(Enum.Parse<PieceClass>(x.Code, true));
+                var limits = ArmyDeployment.ClassLimits(Enum.Parse<PieceClass>(x.Code, true), classLimits);
                 return item with { RequiredCount = null, MinCount = limits.Min, MaxCount = limits.Max };
             }).ToArray(),
             armyVersion == 1 ? await db.LineupSlots.AsNoTracking().OrderBy(x => x.SlotNo).Select(x => new LineupSlotDto(x.SlotNo, x.ClassCode, x.StartX, x.StartY)).ToListAsync(cancellationToken) : [],

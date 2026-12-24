@@ -238,8 +238,25 @@ public sealed class AdvisorTurnTests
         }
     }
 
-    private static GameState State(string key) => new()
+    [Fact]
+    public void Bot_obeys_frozen_swap_points_after_reloading_a_snapshot()
     {
+        var state = State(SkillKeys.LeLaiSwapGeneral, 2);
+        var engine = BotDifficultyTests.Engine();
+        var action = Assert.Single(MatchTurnRules.HeroCandidates(state, new XiangqiRulesEngine()));
+        GameState? Simulate() => engine.Simulate(GameJson.Read<GameState>(GameJson.Document(state)), action,
+            BotDifficultyTests.Rules(), BotDifficultyTests.Lineups());
+        Assert.Null(Simulate());
+        state.Pieces.Single(p => p.Side == Side.Red && p.Class == PieceClass.General).Position = new(4, 1);
+        var next = Simulate();
+        Assert.NotNull(next);
+        Assert.Equal(2, next.ArmyRulesVersion);
+        Assert.Equal(Side.Black, next.SideToMove);
+    }
+
+    private static GameState State(string key, int version = 1) => new()
+    {
+        ArmyRulesVersion = version,
         PublicRiverStakes = true,
         Pieces = [new PieceState { PieceId = Guid.NewGuid(), Side = Side.Red, Class = PieceClass.Advisor,
             Position = new(3, 0), TraitKind = "active", TraitImplementationKey = key,

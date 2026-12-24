@@ -128,17 +128,42 @@ public sealed class AdvisorHeroSkillsTests
         Assert.DoesNotContain(engine.GenerateLegalActions(state), m => m.PieceId == advisor.PieceId);
     }
 
-    private static (GameState, PieceState, PieceState) Position(Side side, string key, string? json = null)
+    private static (GameState, PieceState, PieceState) Position(Side side, string key, string? json = null, int version = 1)
     {
         var hero = new PieceState { PieceId = Guid.NewGuid(), Side = side, Class = PieceClass.Advisor,
             Position = Point(side, 3, 0), TraitKind = "active", TraitImplementationKey = key,
             TraitParameters = JsonSerializer.SerializeToElement(JsonDocument.Parse(json ?? (key == SkillKeys.LeLaiSwapGeneral
                 ? "{\"cooldownTurns\":8}" : "{\"cooldownTurns\":6,\"durationTurns\":2}")).RootElement) };
         var general = new PieceState { PieceId = Guid.NewGuid(), Side = side, Class = PieceClass.General, Position = Point(side, 5, 2) };
-        var state = new GameState { PublicRiverStakes = true, SideToMove = side, Pieces = [hero, general,
+        var state = new GameState { ArmyRulesVersion = version, PublicRiverStakes = true, SideToMove = side, Pieces = [hero, general,
             new PieceState { PieceId = Guid.NewGuid(), Side = side == Side.Red ? Side.Black : Side.Red,
                 Class = PieceClass.General, Position = Point(side, 4, 9) }] };
         return (state, hero, general);
+    }
+
+    [Theory]
+    [InlineData(Side.Red)]
+    [InlineData(Side.Black)]
+    public void Swap_requires_two_advisor_points_only_in_new_games(Side side)
+    {
+        foreach (var version in new[] { 1, 2 })
+        {
+            var (state, hero, general) = Position(side, SkillKeys.LeLaiSwapGeneral, version: version);
+            general.Position = Point(side, 4, 0);
+            var result = AdvisorHeroSkills.Execute(state, side, hero.PieceId, SkillKeys.LeLaiSwapGeneral, Target(general.PieceId));
+            Assert.Equal(version == 1, result.Accepted);
+            Assert.Empty(hero.TraitState);
+            if (version == 2)
+            {
+                Assert.Equal("INVALID_TARGET", result.Error!.Code);
+                Assert.Same(state, result.State);
+                foreach (var p in new[] { Point(side, 5, 0), Point(side, 3, 2), Point(side, 4, 1) })
+                {
+                    general.Position = p;
+                    Assert.True(AdvisorHeroSkills.Execute(state, side, hero.PieceId, SkillKeys.LeLaiSwapGeneral, Target(general.PieceId)).Accepted);
+                }
+            }
+        }
     }
 
     private static JsonElement Target(Guid id) => JsonSerializer.SerializeToElement(new { pieceId = id });

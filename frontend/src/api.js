@@ -1,4 +1,4 @@
-export const clientVersion = '2.0.0';
+export const clientVersion = '3.0.0';
 let sessionReader = () => null, sessionWriter = () => {}, refreshing;
 export function configureSession(read,write) { sessionReader=read;sessionWriter=write; }
 export async function api(token, path, options = {}, retry = true) {

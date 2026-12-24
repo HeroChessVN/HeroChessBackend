@@ -15,6 +15,9 @@ public static class GameplayConfigurationValidation
         {
             ["minArmyPieces"] = value.MinArmyPieces, ["maxArmyPieces"] = value.MaxArmyPieces,
             ["minMajorAndSupportPieces"] = value.MinMajorAndSupportPieces,
+            ["maxRooks"] = value.MaxRooks, ["maxCannons"] = value.MaxCannons,
+            ["maxHorses"] = value.MaxHorses, ["maxElephants"] = value.MaxElephants,
+            ["minSoldiers"] = value.MinSoldiers, ["maxSoldiers"] = value.MaxSoldiers,
             ["setupBudget"] = value.SetupBudget, ["heroSpMaximum"] = value.HeroSpMaximum,
             ["turnSeconds"] = value.TurnSeconds, ["actionLimit"] = value.ActionLimit,
             ["queueSeconds"] = value.QueueSeconds, ["selectionSeconds"] = value.SelectionSeconds,
@@ -35,6 +38,9 @@ public static class GameplayConfigurationValidation
             if (pair.Value < policy.Minimum || pair.Value > policy.Maximum || ((long)pair.Value - policy.Minimum) % policy.Step != 0)
                 errors[pair.Key] = "VALUE_OUTSIDE_POLICY";
         }
+        if (value.MinSoldiers > value.MaxSoldiers) errors["minSoldiers"] = "INVALID_PIECE_RANGE";
+        if (value.MinArmyPieces > 3L + value.MaxSoldiers + value.MaxRooks + value.MaxCannons + value.MaxHorses + value.MaxElephants)
+            errors["minArmyPieces"] = "INSUFFICIENT_CAPACITY";
         if (value.DrawCoinReward > value.WinnerCoinReward) errors["drawCoinReward"] = "DRAW_EXCEEDS_WINNER_REWARD";
         if (!metadata.EloKFactors.Contains(value.EloKFactor)) errors["eloKFactor"] = "UNSUPPORTED_K_FACTOR";
         return errors;

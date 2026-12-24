@@ -88,8 +88,7 @@ public sealed partial class AdminAnalyticsService
             return new(heroId, hero.Name, hero.ClassCode, normalizedMode, start, end, 0, 0, 0, 0, 0, null, [], [], [], null);
 
         var ids = selected.Select(x => x.Id).Distinct().ToArray();
-        var firstActors = await db.MatchActions.AsNoTracking().Where(a => ids.Contains(a.MatchId) && a.ActorSide != null &&
-                (a.Kind == "move" || a.Kind == "hero_active" || a.Kind == "team_skill" || a.Kind == "end_turn"))
+        var firstActors = await PlayedActions.Where(a => ids.Contains(a.MatchId))
             .GroupBy(a => a.MatchId)
             .Select(g => new { Id = g.Key, Side = g.OrderBy(a => a.SequenceNo).Select(a => a.ActorSide).First() })
             .ToDictionaryAsync(x => x.Id, x => x.Side, ct);

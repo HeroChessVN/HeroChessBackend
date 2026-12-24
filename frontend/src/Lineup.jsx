@@ -80,7 +80,7 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
     setSkills(preset.skills);
     setName(current?.name || "Đội hình thử nghiệm");
     setSelected(null);
-    setErrors([]);
+    setErrors(current ? [] : armyIssues(catalog, preset.entries, preset.skills));
   }, [editing, current?.revision, catalog.ruleset.id]);
   const heroOf = (e) => catalog.heroes.find((h) => h.id === e?.heroId);
   const active = entries.find((e) => e.slotNo === selected);
@@ -118,6 +118,12 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
     )
       return;
     const p = armyPreset(catalog, full);
+    const issues = armyIssues(catalog, p.entries, p.skills);
+    setErrors(issues);
+    if (issues.length) {
+      setNotice("Chưa tìm được đội gợi ý hợp lệ. Đội đang chỉnh vẫn được giữ nguyên.");
+      return;
+    }
     setEntries(p.entries);
     setSkills(p.skills);
     setSelected(null);
@@ -185,9 +191,12 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
           <h1>Xây dựng đội hình</h1>
           <p>
             Đã xếp {entries.length}/{maxArmyPieces} quân · tối đa {catalog.ruleset.setupBudget} SP.
-            Để ra trận cần {minArmyPieces}–{maxArmyPieces} quân, gồm 1 Tướng, 2 Sĩ, 3–7 Tốt và 3 kỹ năng khác nhau.
+            Để ra trận cần {minArmyPieces}–{maxArmyPieces} quân, gồm 1 Tướng, 2 Sĩ, {classLimits(catalog, "SOLDIER").join("–")} Tốt và 3 kỹ năng khác nhau.
             {minMajorAndSupportPieces > 0 && ` Tổng số Xe, Pháo, Mã và Tượng phải từ ${minMajorAndSupportPieces} quân.`}
             Đội chưa đủ có thể lưu nháp.
+            <br />
+            Giới hạn từng hệ · {["ROOK", "CANNON", "HORSE", "ELEPHANT"].map(code =>
+              classNames[code] + " " + classLimits(catalog, code)[1]).join(" · ")}. Chỉ Tốt được lặp.
           </p>
         </div>
         <div className="budget">
@@ -378,7 +387,7 @@ function ArmyEditor({ token, catalog, lineups, onChanged, onError }) {
                   )}
                 </div>
                 <p className="muted">
-                  Hàng 1 sát người chơi. Tướng và Sĩ cố định. Xe, Mã, Tượng ở hàng 1–2.
+                  Hàng 1 sát người chơi. Tướng và Sĩ cố định. Xe ở hàng 1–2. Mã và Tượng ở hàng 1–{catalog.ruleset.config?.armyRulesVersion >= 2 ? 3 : 2}.
                   Pháo ở hàng 1–{soldierY(catalog)}. Tốt ở hàng {soldierY(catalog) + 1}, bắt buộc có một Tốt tại cột 5.
                 </p>
                 <div className="actions">

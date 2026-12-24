@@ -20,6 +20,33 @@ public sealed class ArmyDeploymentTests
         Assert.DoesNotContain(destinations, p => p.X > distance || p.Y > distance);
     }
 
+    [Theory]
+    [InlineData(PieceClass.Horse)]
+    [InlineData(PieceClass.Elephant)]
+    public void NewRanksAndClassCapsAreReleaseSpecific(PieceClass type)
+    {
+        var army = Minimum();
+        foreach (int x in new[] { 0, 2, 6, 8 })
+            army.Add(new(army.Count + 1, Guid.NewGuid(), Guid.NewGuid(), type, 3, new(x, 2)));
+        Assert.Contains(ArmyDeployment.Validate(army, 50, 10), e => e.Code == "INVALID_DEPLOYMENT");
+        Assert.Empty(ArmyDeployment.Validate(army, 50, 10, limits: new()));
+        Assert.Contains(ArmyDeployment.Validate(army, 50, 10, limits: new(MaxHorses: 5, MaxElephants: 5)),
+            e => e.Code == "CLASS_COUNT_" + type.ToString().ToUpperInvariant());
+        army[^1] = army[^1] with { Class = PieceClass.Rook };
+        Assert.Contains(ArmyDeployment.Validate(army, 50, 10, limits: new()), e => e.Code == "INVALID_DEPLOYMENT");
+    }
+
+    [Fact]
+    public void NineSoldiersCanRepeatOnlyWithinTheirConfiguredLimit()
+    {
+        var army = Minimum();
+        foreach (int x in new[] { 1, 2, 3, 5, 6, 7 })
+            army.Add(army[3] with { EntryNo = army.Count + 1, Position = new(x, 3) });
+        Assert.Empty(ArmyDeployment.Validate(army, 50, 10, limits: new()));
+        Assert.Contains(ArmyDeployment.Validate(army, 50, 10, draft: true, limits: new(MaxSoldiers: 8)),
+            e => e.Code == "CLASS_COUNT_SOLDIER");
+    }
+
     private static List<ArmyEntry> Minimum()
     {
         var pawn = Guid.NewGuid();

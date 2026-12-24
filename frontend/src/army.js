@@ -29,10 +29,22 @@ export function editorMode(catalog) {
 }
 
 export function classLimits(catalog, code) {
+  const config = catalog.ruleset?.config;
+  const fallback = config?.armyRulesVersion >= 2 ? {
+    ROOK: [0, config.maxRooks ?? 3], CANNON: [0, config.maxCannons ?? 4],
+    HORSE: [0, config.maxHorses ?? 6], ELEPHANT: [0, config.maxElephants ?? 6],
+    SOLDIER: [config.minSoldiers ?? 3, config.maxSoldiers ?? 9],
+  } : {};
   const row = catalog.classes?.find((c) => c.code === code);
   return Number.isInteger(row?.minCount) && Number.isInteger(row?.maxCount)
     ? [row.minCount, row.maxCount]
-    : defaultLimits[code] ?? [0, 0];
+    : fallback[code] ?? defaultLimits[code] ?? [0, 0];
+}
+
+export function advisorPoint(side, position) {
+  if (!position) return false;
+  const y = side === "red" ? position.y : 9 - position.y;
+  return y === 1 ? position.x === 4 : [0, 2].includes(y) && [3, 5].includes(position.x);
 }
 
 export function replaceHero(entry, heroId) {
@@ -47,9 +59,13 @@ export function deployable(type, x, y, catalog) {
     return false;
   if (type === "GENERAL") return x === 4 && y === 0;
   if (type === "ADVISOR") return (x === 3 || x === 5) && y === 0;
-  return type === "SOLDIER"
-    ? y === soldierY(catalog)
-    : (y === 0 || y === 1 || (type === "CANNON" && y === 2 && soldierY(catalog) === 3)) && !(y === 0 && [3, 4, 5].includes(x));
+  if (type === "SOLDIER") return y === soldierY(catalog);
+  if (!support.includes(type)) return false;
+  if (y === 0) return ![3, 4, 5].includes(x);
+  if (y === 1) return true;
+  if (y !== 2 || deploymentVersion(catalog) !== 3) return false;
+  return type === "CANNON" ||
+    (catalog.ruleset.config.armyRulesVersion >= 2 && ["HORSE", "ELEPHANT"].includes(type));
 }
 export function availableHeroes(catalog, entries, slotNo) {
   return catalog.heroes.filter(
@@ -98,6 +114,7 @@ export function armyPreset(catalog, full) {
       return standard;
   }
   const entries = [];
+  const minimumSoldiers = classLimits(catalog, "SOLDIER")[0];
   const wanted = full
     ? [
         "GENERAL",
@@ -117,15 +134,20 @@ export function armyPreset(catalog, full) {
         "ELEPHANT",
         "ELEPHANT",
       ]
-    : ["GENERAL", "ADVISOR", "ADVISOR", "SOLDIER", "SOLDIER", "SOLDIER"];
+    : ["GENERAL", "ADVISOR", "ADVISOR", ...Array(minimumSoldiers).fill("SOLDIER")];
   for (const type of wanted) {
     const hero = availableHeroes(catalog, entries)
       .filter((h) => h.classCode === type)
+      .filter((h) => type !== "GENERAL" || new Set(
+        availableHeroes(catalog, [{ heroId: h.id, slotNo: 1 }])
+          .filter(a => a.classCode === "ADVISOR")
+          .map(a => a.characterId || a.id)
+      ).size >= 2)
       .sort((a, b) => a.setupPoints - b.setupPoints)[0];
     if (!hero) continue;
     const entry = nextEntry(catalog, entries, hero.id);
     const cols = {
-      SOLDIER: full ? [4, 0, 2, 6, 8] : [4, 2, 6],
+      SOLDIER: full ? [4, 0, 2, 6, 8] : [4, 2, 6, 0, 8],
       ROOK: [0, 8], HORSE: [1, 7], ELEPHANT: [2, 6], CANNON: [1, 7],
     }[type];
     if (cols) {
@@ -141,11 +163,11 @@ export function armyPreset(catalog, full) {
   if (!full) {
     // Ưu tiên quân rẻ thuộc nhóm bắt buộc, sau đó bù đủ số lượng bằng các quân còn hợp lệ.
     const counts = {};
-    while (entries.length < Math.max(minArmyPieces, 6 + minMajorAndSupportPieces)) {
+    while (entries.length < Math.max(minArmyPieces, 3 + minimumSoldiers + minMajorAndSupportPieces)) {
       const need = support.reduce((n, k) => n + (counts[k] || 0), 0) < minMajorAndSupportPieces;
       const hero = availableHeroes(catalog, entries)
         .filter(h => (support.includes(h.classCode) || (!need && h.classCode === "SOLDIER")) &&
-          (counts[h.classCode] || 0) + (h.classCode === "SOLDIER" ? 3 : 0) < classLimits(catalog, h.classCode)[1])
+          (counts[h.classCode] || 0) + (h.classCode === "SOLDIER" ? minimumSoldiers : 0) < classLimits(catalog, h.classCode)[1])
         .sort((a, b) => a.setupPoints - b.setupPoints)[0];
       if (!hero) break;
       counts[hero.classCode] = (counts[hero.classCode] || 0) + 1;

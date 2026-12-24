@@ -2,7 +2,7 @@
 
 [Replay và CI](TODO-replay.md) · Đã triển khai local. 969 lượt kiểm thử chức năng và 1 benchmark đạt. Còn đo cảnh báo sai trên replay đã được đánh giá độc lập.
 
-Cập nhật 16/12/2026. Chủ trì kỹ thuật là Codex. Thứ tự từ trên xuống. Chỉ đánh dấu xong khi có minh chứng. Thay đổi đang thử nghiệm giữ ở local cho đến khi được duyệt phát hành.
+Cập nhật 24/12/2026. Chủ trì kỹ thuật là Codex. Thứ tự từ trên xuống. Chỉ đánh dấu xong khi có minh chứng. Thay đổi đang thử nghiệm giữ ở local cho đến khi được duyệt phát hành.
 
 | Thứ tự | Trạng thái | Việc cần làm | Điều kiện hoàn tất |
 |---|---|---|---|
@@ -21,6 +21,106 @@ Cập nhật 16/12/2026. Chủ trì kỹ thuật là Codex. Thứ tự từ trê
 | 13 | Xong local | BR-HERO-01–07 | Quản lý nhân vật lịch sử và biến thể. Hero thiếu model chỉ ở Admin. Kiểm tra mua, cấp, tặng, đội hình, phát hành và snapshot cũ. |
 | 14 | Xong local | Trait cấp 2 | Tạo, sao chép, chỉnh tham số có hỗ trợ, gán độc quyền theo hệ quân, gỡ, xóa khi không còn tham chiếu. |
 | 15 | Đã kiểm thử local, chờ tích hợp Unity | Nghiệm thu | [Hướng dẫn Unity](implementation/unity-entry-count-vi.md) và [quy trình Admin](implementation/hero-workshop-sp-vi.md). Chưa push hoặc phát hành. |
+| 16 | Đã triển khai local, chờ Unity | Cấu hình giới hạn từng hệ quân trong Admin, mở rộng bố trận và cập nhật Lê Lai | Kiểm tra cấu hình, vị trí, kỹ năng và cân bằng đội hình. |
+| 17 | Đã triển khai local, theo dõi cân bằng | Quyền đi trước trong Ranked và Custom Room | Chênh tối đa 3 SP thì Đỏ đi trước. Chênh trên 3 SP thì đội ít SP đi trước. |
+| 18 | BE và web đã sửa local, chờ Unity | Rà soát luật, phiên bản client, thống kê và gợi ý xếp đội | Xem các mục còn mở bên dưới. |
+| 19 | Đã triển khai local, chưa phát hành | Starter Hero và đội hình mẫu | Người mới có đội sẵn. Người cũ được cấp bù Hero còn thiếu. |
+
+## 18 · Rà soát trước phát hành
+
+Kiểm tra local đạt 486 test luật, 433 test tích hợp, 61 test web và 28 test Admin. Hai web build thành công. Bộ .NET thường loại Category=Benchmark. Đã chạy riêng 6 ván ở mục 19.
+
+- [x] Giới hạn khi lưu và phát hành, kể cả nháp cũ. Số quân tối thiểu 10–14, tối đa 16–20, tổng Xe/Pháo/Mã/Tượng tối thiểu 2–5 và ngân sách 40–60 SP. Mặc định 10/20/2/50. Chặn cấu hình 8 quân, 0 hỗ trợ.
+- [x] Kiểm tra riêng bộ Starter khi phát hành luật mới và khi Admin đổi trạng thái cấp miễn phí hoặc bật/tắt Hero trong phiên bản mới. Lỗi INVALID_STARTER_ARMY hủy giao dịch.
+- [ ] Unity đọc giới hạn từng hệ, cho Mã/Tượng đặt hàng 3, áp dụng luật Lê Lai và lượt đầu theo snapshot. Thử reconnect và đồng hồ trên hai máy theo [hướng dẫn Unity](implementation/unity-army-initiative-vi.md).
+- [x] Nháp kế thừa minClientVersion của bản hiện hành. Admin cảnh báo khi hạ phiên bản.
+- [ ] Web thử nghiệm gửi 3.0.0. Đã thử HTTP 426 với client thiếu thông tin hoặc quá cũ. Chờ Unity tương thích trước khi tăng phiên bản tối thiểu trên máy chủ thật.
+- [x] Thống kê nước đầu ở tổng quan, lịch sử Hero và chi tiết Admin chỉ tính di chuyển, dùng kỹ năng Hero, kỹ năng chỉ huy hoặc kết thúc lượt. Loại trận đầu hàng trước hành động chơi đầu tiên.
+- [x] Gợi ý xếp đội trên web chừa hai Sĩ khác nhân vật khi chọn Tướng. Gợi ý lỗi sẽ giữ nguyên đội đang chỉnh và hiện lý do.
+- [x] Test HTTP mô phỏng snapshot lỗi, nhận INVALID_OPENING, mở khóa hai bên, giữ kín đội đối thủ, chọn và khóa lại rồi xác nhận Đen đi trước theo SP.
+- [ ] Nếu cần thử đủ 6 Mã thật, bổ sung nhân vật thứ sáu có model và đủ điều kiện phát hành. Hiện có 5 Mã khác nhân vật. Giữ nguyên luật không lặp Mã.
+
+## 19 · Bộ Starter Hero
+
+Bản army-sp-2026.12.14.v2 đã đối chiếu trước đó có 14 Hero khởi đầu. Khi phát hành lần đầu từ luật cũ lên armyRulesVersion 2, BE bật cờ Starter cho ba Hero dưới đây. Các lần phát hành tiếp theo tôn trọng lựa chọn của Admin. Chỉ triển khai ở mã nguồn local, chưa thay đổi Supabase.
+
+| Phe | Giữ nguyên | Cấp thêm | Mục đích |
+|---|---|---|---|
+| Trần | Trần Thánh Tông, Mạc Đĩnh Chi, Trần Quốc Toản, Trần Khánh Dư | Trần Bình Trọng · Tượng · 3 SP | Thử đội 3 Tượng và đặc tính đi chéo |
+| Hậu Lê | Nguyễn Trãi, Lê Khôi, Lê Sát, Nguyễn Xí | Lê Lai · Sĩ · 2 SP | Học đổi chỗ đúng điểm trong cung |
+| Tây Sơn | Nguyễn Nhạc bản Tướng, Lê Văn Hưng, Nguyễn Văn Tuyết, Trần Quang Diệu | Lý Văn Bưu · Mã · 3 SP | Thử đội 3 Mã và Hịch Xuất Quân |
+
+Giữ Nguyễn Bỉnh Khiêm và Lính nhà Trần. Tổng 17 Hero trong bộ sưu tập. Mỗi đội chọn tối đa một kỹ năng phe. Không cần cấp thêm Tốt vì Tốt được lặp và không tính vào điều kiện phe.
+
+### Ba đội mẫu sau khi áp dụng đề xuất
+
+Đội gốc 45 SP dùng Khiên, Thành, Rào theo vị trí truyền thống. Hàng 1 từ trái sang phải gồm Trần Khánh Dư, Trần Quốc Toản, Lê Khôi, Mạc Đĩnh Chi, Trần Thánh Tông, Nguyễn Trãi, Lê Văn Hưng, Lê Sát, Trần Quang Diệu. Hàng 2 trống. Hàng 3 đặt Nguyễn Xí cột 2 và Nguyễn Văn Tuyết cột 8. Hàng 4 đặt Lính nhà Trần ở cột 1, 3, 5, 7, 9. Mỗi mẫu dưới đây bắt đầu lại từ đội gốc, dùng Khiên, Rào và một kỹ năng phe.
+
+| Mẫu | Thay đổi | Quân | SP | Kỹ năng phe |
+|---|---|---:|---:|---|
+| Trần | Thêm Trần Bình Trọng tại cột 4 hàng 3 | 17 | 48 | Bạch Đằng Trận Pháp |
+| Hậu Lê | Thay Mạc Đĩnh Chi bằng Lê Lai | 16 | 46 | Lam Sơn Quân Lược |
+| Tây Sơn | Thay Trần Thánh Tông bằng Nguyễn Nhạc, bỏ Tốt cột 9, thêm Lý Văn Bưu cột 6 hàng 3 | 16 | 47 | Hịch Xuất Quân |
+
+- [x] Cấp 17 Hero theo catalog chuẩn. Giữ giá cửa hàng 200, 200 và 100 Xu. Chỉ bổ sung quyền sở hữu thiếu, giữ nguồn mua cũ, không tự hoàn Xu và không thu hồi khi bỏ cờ Starter.
+- [x] Đăng ký tạo sẵn đội hợp lệ trong cùng giao dịch. Nếu đội gốc không phù hợp giới hạn hoặc SP, tìm đội thay thế từ Hero Starter đang bật và ba kỹ năng chung. Không ghi đè đội của tài khoản cũ.
+- [x] Kiểm tra trên PostgreSQL tạm với catalog sản phẩm, gồm trường hợp người chơi đã mua Lê Lai. Thử bỏ Tốt cuối cùng lúc phát hành và khi sửa Hero. Cả hai đều bị từ chối.
+- [x] Lưu, khóa, bắt đầu trận Bot và xác nhận kỹ năng phe trong snapshot cho cả ba mẫu 48/46/47 SP. Xem ArmyV2HttpFlowTests.cs và GameReleaseMigrationTests.cs.
+
+- [x] Hạ ngân sách xuống 40 SP trên bản luật kế tiếp, đăng ký tài khoản khác và kiểm tra đội thay thế hợp lệ trong ngân sách.
+- [x] Đã thử 6 ván Medium đấu Medium, mỗi cặp đảo màu một lần. Dùng snapshot ba đội từ trận Bot trên PostgreSQL tạm, gồm Trait và bộ xử lý kỹ năng của API. Luật đi trước theo Ranked. Cả ba đội chênh tối đa 2 SP nên Đỏ luôn đi trước.
+
+| Đội A | Đội B | Thắng khi A cầm Đỏ | Thắng khi B cầm Đỏ |
+|---|---|---|---|
+| Trần | Hậu Lê | Hậu Lê | Trần |
+| Trần | Tây Sơn | Tây Sơn | Trần |
+| Hậu Lê | Tây Sơn | Tây Sơn | Tây Sơn |
+
+Trần thắng 2/4, Hậu Lê 1/4, Tây Sơn 3/4. Đen thắng 5/6. Mỗi cặp chỉ có hai ván với cùng bố trí, chưa đủ căn cứ đổi SP hoặc kỹ năng. Để chạy lại trên DB test riêng, đặt HERO_CHESS_BOT_EVALUATION=1, HERO_CHESS_BOT_EVALUATION_REAL_CLOCK=1 và lọc ArmyV2HttpFlowPinsSelectingReleaseAndSettlesDifferentArmies. Kết quả ghi vào starter-factions.json trong thư mục đầu ra benchmark.
+
+Khi nghiệm thu hãy dùng catalog sản phẩm. Script 03_seed_dev_only.sql đánh dấu Trần Bình Trọng là Hero thử nghiệm và cấp thêm quân giả. Test HTTP khôi phục cờ sản phẩm cho Hero này trong DB tạm. Test cấp bù dùng bộ cài thật, không nạp dữ liệu dev.
+
+## 16 · Bố trận và Lê Lai
+
+- [x] Giữ 10–20 quân mỗi bên, tối đa 50 SP, tối thiểu 2 quân thuộc nhóm Xe, Pháo, Mã, Tượng. Giữ 1 Tướng và 2 Sĩ cố định, ô giữa cung trống, Tốt chắn cột 5 hàng 4 và kiểm tra khai cuộc.
+- [x] Cho Admin chỉnh giới hạn từng hệ quân trong phiên bản luật. Giữ cố định 1 Tướng và 2 Sĩ. Kiểm tra số nguyên, miền giá trị, tối thiểu không vượt tối đa và khả năng lập đội hợp lệ trước khi phát hành. Trận cũ tiếp tục dùng cấu hình đã lưu.
+- [x] Mặc định Xe tối đa 3 ở hàng 1–2. Pháo tối đa 4, Mã và Tượng tối đa 6 mỗi loại ở hàng 1–3. Tốt 3–9 ở hàng 4. Giữ luật di chuyển từng Hero trong trận.
+- [x] Giữ luật cấm trùng Hero và nhân vật lịch sử, kể cả biến thể khác hệ. Chỉ Tốt được lặp như hiện tại. Không thêm ngoại lệ cho quân cơ bản. Kiểm tra catalog và SP trước khi thử đội 6 Mã hoặc 6 Tượng.
+- [x] BR-ADV-04, phương án C cho Lê Lai. Hai quân phải ở hai điểm khác nhau trong tập bốn góc và tâm cung nhà. Cho đổi ngang, dọc hoặc chéo, bỏ qua vật cản trung gian. Giữ kiểm tra trói, hồi chiêu và an toàn Tướng. Kiểm thử cả hai màu, lỗi không mất lượt hoặc hồi chiêu, bot và replay cũ.
+- [x] Đồng bộ BE, Admin Web, /frontend, tài liệu luật và hướng dẫn Unity. Giữ hiển thị ô đặt hợp lệ. Không thêm tính năng xem trước nước đi khi bố trận.
+- [x] Đo đối kháng mô phỏng đảo màu với 6 Mã, 6 Tượng và 9 Tốt có Hịch Xuất Quân trước khi điều chỉnh SP.
+
+## 17 · Quyền đi trước theo chênh lệch SP
+
+- [x] Chỉ áp dụng cho Ranked và Custom Room. Giữ phân màu hiện tại trong cả hai chế độ. Ranked dựa trên lịch sử màu, Custom Room để chủ phòng cầm Đỏ. Đấu Bot vẫn để người chơi đi trước.
+- [x] Khi cả hai đã khóa đội, BE tính tổng SP thực dùng từ snapshot từng đội. Nếu `abs(SP_Đỏ - SP_Đen) <= 3` thì Đỏ đi trước. Chỉ khi chênh lệch lớn hơn 3 SP thì đội ít SP đi trước. Không công khai lựa chọn của đối thủ trước khi khóa.
+- [x] Đặt `SideToMove` trước khi kiểm tra khai cuộc và tính lại khi chọn lại đội. Kiểm tra đồng hồ, reconnect, replay, lịch sử, thống kê bên đi trước và giao diện khi Đen đi trước. Giữ luật của trận cũ.
+- [x] Thử cả hai chế độ và đảo màu. Đỏ 50, Đen 47 thì Đỏ đi trước. Đỏ 50, Đen 46 thì Đen đi trước. Kiểm tra thêm chênh 0, 1, 2 và trên 4 SP.
+- [x] Đo đối kháng mẫu so với luật Đỏ luôn đi trước. Theo dõi điểm bên đi trước, điểm đội ít SP, chiếu hết sớm và việc cố tình tăng chênh lệch từ 3 lên 4 SP để giành lượt. Phân biệt lịch sử màu với lịch sử đi trước thực tế.
+
+### Nghiệm thu local 16–17
+
+- [Hướng dẫn Unity](implementation/unity-army-initiative-vi.md) và [BR-ADV-04](implementation/business-rules-si-vi.md). Chưa sửa Unity, chưa phát hành. Sau khi client tương thích, phát hành bản luật mới trong Admin để bật `armyRulesVersion = 2`. Trận cũ giữ luật cũ.
+- Miền Admin cho trần từng hệ gồm Xe 2–4, Pháo 2–5, Mã và Tượng 2–8. Số Tốt tối thiểu 1–5, tối đa 5–9. Giới hạn mỗi hệ không bảo đảm catalog có đủ nhân vật. Khi phát hành, BE kiểm tra ít nhất một cách chọn đủ quân trong ngân sách, có tính trùng nhân vật giữa các hệ.
+- [Kiểm thử bố trận](../tests/HeroChess.Rules.Tests/ArmyDeploymentTests.cs) · [Lê Lai](../tests/HeroChess.Rules.Tests/AdvisorHeroSkillsTests.cs) · [Luồng API](../tests/HeroChess.IntegrationTests/ArmyV2HttpFlowTests.cs) · [Đối kháng](../tests/HeroChess.IntegrationTests/BotUpgradeEvaluationTests.cs).
+- Thống kê Admin lấy bên thực hiện hành động chơi đầu tiên. Lịch sử màu Ranked vẫn tính theo màu đã gán. Tổng quan hiện đếm cả đầu hàng ngay, cần sửa theo mục 18.
+
+#### Kết quả kiểm tra ngày 24/12/2026
+
+- BE qua 486 test luật và 432 test tích hợp/chức năng với PostgreSQL tạm. Sau khi bổ sung kiểm tra Đen đi đầu trong Ranked, đổi trần Mã/Tốt khi đang chọn đội và bot dùng Lê Lai theo snapshot, chạy lại nhóm liên quan đạt 8/8 (có trùng bộ trên). Admin Web 28/28, frontend 60/60, cả hai build thành công.
+- CompareArmyInitiative chạy 32 trận Medium, mỗi luật 16 trận. Đội truyền thống 45 SP đối đầu lần lượt 6 Mã (49), 6 Tượng (47), 8 Tốt (48) và 9 Tốt (49). Mỗi nhóm có hai seed và đảo màu. Tính 1 điểm thắng, 0,5 điểm hòa. Không có trận kết thúc ngay nước đầu, trận ngắn nhất 56 hành động.
+
+| Luật | Điểm bên đi trước | Điểm đội ít SP |
+|---|---:|---:|
+| Đỏ luôn đi trước | 2,5/16 (15,6%) | 9,5/16 (59,4%) |
+| Chênh trên 3 SP | 6/16 (37,5%) | 10/16 (62,5%) |
+
+Chỉ 4/16 cặp so sánh đổi lượt đầu. Đen thắng cả 4 khi được đi trước, nhưng đã thắng 3 và hòa 1 khi đi sau ở chính các thế đó. Đổi người đi trước làm thay đổi kết quả đúng một cặp từ hòa thành Đen thắng. Chênh 3 SP giữ nguyên lượt trong cả 4 trận 8 Tốt. Không thể quy mọi chiến thắng cho luật mới.
+
+Giới hạn mẫu: dùng giá cơ bản, bỏ Trait, giả lập đã đủ điều kiện trang bị Hịch Xuất Quân cho đội 8/9 Tốt, không đo số lần bot kích hoạt. Seed SQL chỉ có 5 Mã, Mã thứ sáu là dữ liệu thử. Một số seed có thể cho cùng thế trận, nhất là khi đủ 9 Tốt. Không dùng mẫu nhỏ này để sửa SP.
+
+- [ ] Sau khi có catalog thực tế đủ Hero và Unity tương thích, thử lại đội có Trait, đối chiếu thêm các cặp chỉ thay 1 SP ở bên yếu để đo động cơ cố ý giảm SP giành lượt. Chạy thử reconnect thực trên Unity.
+- Chạy lại bằng PowerShell với `$env:HERO_CHESS_BOT_EVALUATION='1'` rồi `dotnet test tests/HeroChess.IntegrationTests -c Debug --filter FullyQualifiedName~CompareArmyInitiative`. Kết quả mặc định ở `%TEMP%/herochess-bot-evaluation/army-initiative.json`.
 
 ## 02, 07, 12–15 · Kiểm tra ngày 14/12/2026
 

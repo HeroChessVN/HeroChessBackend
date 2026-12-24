@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  classLimits, advisorPoint,
   armyPreset,
   editorMode,
   replaceHero,
@@ -11,6 +12,31 @@ import {
   nextEntry,
 } from "./army.js";
 import { selectionDeadline } from "./waiting.js";
+test("Army rules 2: class limits, third rank and advisor points", () => {
+  const current = { ruleset: { config: { armyDeploymentVersion: 3, armyRulesVersion: 2, maxHorses: 7 } } };
+  assert.deepEqual(classLimits(current, "SOLDIER"), [3, 9]);
+  assert.deepEqual(classLimits(current, "HORSE"), [0, 7]);
+  for (const type of ["HORSE", "ELEPHANT"]) {
+    assert.equal(deployable(type, 0, 2, catalog), false);
+    assert.equal(deployable(type, 0, 2, current), true);
+  }
+  assert.equal(deployable("ROOK", 0, 2, current), false);
+  for (const side of ["red", "black"]) {
+    const points = Array.from({length: 90}, (_, i) => ({x: i % 9, y: Math.floor(i / 9)}));
+    assert.equal(points.filter(p => advisorPoint(side, p)).length, 5);
+    assert.equal(advisorPoint(side, { x: 4, y: side === "red" ? 0 : 9 }), false);
+  }
+});
+test("preset reserves both distinct advisors before picking a general", () => {
+  const book = { ...catalog, heroes: [
+    { ...catalog.heroes[0], characterId: "a1-character" },
+    { ...catalog.heroes[0], id: "g2", setupPoints: 1 },
+    ...catalog.heroes.slice(1),
+  ] };
+  const { entries, skills } = armyPreset(book);
+  assert.equal(entries[0].heroId, "g2");
+  assert.deepEqual(armyIssues(book, entries, skills), []);
+});
 const catalog = {
   ruleset: { id: "v3", config: { armyDeploymentVersion: 3 }, setupBudget: 50 },
   heroes: [

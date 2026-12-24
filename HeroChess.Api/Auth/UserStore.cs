@@ -1,5 +1,6 @@
 // Vai trò file: Adapter giữa ASP.NET Identity và các bảng EF tự map. Identity xử lý mật khẩu/token; store lưu user và khởi tạo dữ liệu game.
 using HeroChess.Api.Data;
+using HeroChess.Api.Services;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -10,7 +11,7 @@ namespace HeroChess.Api.Auth;
 /// Nối ASP.NET Core Identity với entity User và EF Core: lưu tài khoản, hash mật khẩu, email, stamp và dữ liệu
 /// onboarding.
 /// </summary>
-public sealed class UserStore(AppDbContext db, IHostEnvironment environment, IOptions<OnboardingOptions> options) :
+public sealed class UserStore(AppDbContext db, IHostEnvironment environment, IOptions<OnboardingOptions> options, LineupService lineups) :
     IUserPasswordStore<User>, IUserEmailStore<User>, IUserSecurityStampStore<User>, IUserLockoutStore<User>
 {
     // CreateAsync: Lưu đúng một subtype User. Chỉ Player được onboarding ví/rating/hero; tất cả trong một transaction.
@@ -45,7 +46,8 @@ public sealed class UserStore(AppDbContext db, IHostEnvironment environment, IOp
             db.Wallets.Add(new PlayerWallet { PlayerId = user.Id, Balance = startingCoins });
             db.Ratings.Add(new PlayerRating { PlayerId = user.Id, Elo = options.Value.StartingElo });
     
-            var heroIds = await (await HeroChess.Api.Services.ReleaseBalance.AvailableAsync(db, cancellationToken))
+            await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock_shared(hashtext('hero_chess_release_publish'))", cancellationToken);
+            var heroIds = await (await ReleaseBalance.AvailableAsync(db, cancellationToken))
                 .Where(x => x.IsEnabled && (x.IsStarter || (environment.IsDevelopment() && options.Value.GrantDevelopmentFixtureHeroes && x.IsTestFixture)))
                 .Select(x => x.Id).ToListAsync(cancellationToken);
             foreach (var heroId in heroIds)
@@ -59,6 +61,8 @@ public sealed class UserStore(AppDbContext db, IHostEnvironment environment, IOp
         try
         {
             await db.SaveChangesAsync(cancellationToken);
+            if (account is Player && await StarterArmy.CurrentAsync(db, cancellationToken) is {} starter)
+                await lineups.CreateAsync(user.Id, starter, cancellationToken);
             if (transaction is not null) await transaction.CommitAsync(cancellationToken);
             return IdentityResult.Success;
         }

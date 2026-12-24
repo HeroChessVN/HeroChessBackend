@@ -20,8 +20,14 @@ public sealed partial class UserMigrationTests
         {
             await Execute(connection, "DROP SCHEMA hero_chess CASCADE; DROP SCHEMA identity CASCADE");
             await SqlFile(connection, "00_install_fresh_database.sql");
-            await SqlFile(connection, "03_seed_dev_only.sql");
-            await Execute(connection, "UPDATE hero_chess.team_skill SET is_enabled=false WHERE is_test_fixture");
+            // Seed dev biến Trần Bình Trọng thành Hero thử nghiệm. Giữ nguyên catalog phát hành.
+            await Execute(connection, """
+                INSERT INTO hero_chess.user_account(id,display_name,is_guest) VALUES
+                    ('50000000-0000-4000-8000-000000000001','Existing player',false);
+                INSERT INTO hero_chess.player_hero(player_id,hero_id,acquired_via)
+                    SELECT '50000000-0000-4000-8000-000000000001',id,'purchase'
+                    FROM hero_chess.hero WHERE code='le-lai-advisor';
+                """);
             await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connectionString).Options);
             var actor = Guid.Parse("50000000-0000-4000-8000-000000000001");
             var registry = new CommandSkillRegistry(new ICommandSkillHandler[] { new ThanhHandler(), new RaoHandler(), new KhienHandler(),
@@ -47,7 +53,17 @@ public sealed partial class UserMigrationTests
             var blocked = await Assert.ThrowsAsync<ApiException>(() => service.PublishAsync(actor, draft.Release.Id, new(draft.Revision), default));
             Assert.Equal("CUTOVER_MATCHES_REMAIN", blocked.Code);
             db.ChangeTracker.Clear(); await db.Matches.Where(x => x.Id == legacy.Id).ExecuteDeleteAsync();
+            var soldiers = db.Heroes.Where(h => h.Code == "linh-nha-tran-soldier");
+            await soldiers.ExecuteUpdateAsync(s => s.SetProperty(h => h.IsStarter, false));
+            var missing = await Assert.ThrowsAsync<ApiException>(() => service.PublishAsync(actor, draft.Release.Id, new(draft.Revision), default));
+            Assert.Equal("INVALID_STARTER_ARMY", missing.Code);
+            Assert.Equal(13, await db.Heroes.CountAsync(h => h.IsStarter && !h.IsTestFixture));
+            db.ChangeTracker.Clear();
+            await soldiers.ExecuteUpdateAsync(s => s.SetProperty(h => h.IsStarter, true));
             var published = await service.PublishAsync(actor, draft.Release.Id, new(draft.Revision), default);
+            Assert.Equal(17, await db.Heroes.CountAsync(h => h.IsStarter && !h.IsTestFixture));
+            Assert.Equal(17, await db.PlayerHeroes.CountAsync(h => h.PlayerId == actor));
+            Assert.Single(await db.PlayerHeroes.Where(h => h.PlayerId == actor && h.AcquiredVia == "purchase").ToArrayAsync());
             Assert.Equal("published", published.Status);
             Assert.Equal(1, await db.Rulesets.CountAsync(x => x.IsActive));
             Assert.Equal(published.Release.RulesetId, await db.Rulesets.Where(x => x.IsActive).Select(x => x.Id).SingleAsync());

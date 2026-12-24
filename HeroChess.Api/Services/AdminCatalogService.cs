@@ -113,6 +113,7 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
     {
         var reason = AdminValidation.RequireReason(request.Reason);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(hashtext('hero_chess_release_publish'))", ct);
         var hero = await db.Heroes.FromSqlInterpolated($"SELECT * FROM hero_chess.hero WHERE id={heroId} FOR UPDATE")
             .SingleOrDefaultAsync(ct) ?? throw new ApiException(404, "HERO_NOT_FOUND", "The hero was not found.");
         if (request.CoinPrice is not null)
@@ -154,6 +155,8 @@ public sealed partial class AdminCatalogService(AppDbContext db, AdminAuditWrite
         var after = new { manualSp = request.SetupPoints.HasValue, hero.Name, hero.SetupPoints, hero.IsEnabled, hero.AssetKey, hero.Description, hero.TraitId, hero.IsStarter, hero.IsInShop, hero.CharacterId };
         audit.Write(actorId, "hero.update", "hero", heroId.ToString("D"), before, after, reason);
         await db.SaveChangesAsync(ct);
+        if ((before.IsStarter && before.IsEnabled) != (hero.IsStarter && hero.IsEnabled))
+            await StarterArmy.CurrentAsync(db, ct, grant: true);
         await transaction.CommitAsync(ct);
         return (await BuildHeroesAsync([hero], ct))[0];
     }

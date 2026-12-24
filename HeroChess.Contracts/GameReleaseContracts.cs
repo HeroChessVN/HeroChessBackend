@@ -7,6 +7,12 @@ public sealed record GameplayConfiguration
     public int MinArmyPieces { get; init; } = 10;
     public int MaxArmyPieces { get; init; } = 20;
     public int MinMajorAndSupportPieces { get; init; } = 2;
+    public int MaxRooks { get; init; } = 3;
+    public int MaxCannons { get; init; } = 4;
+    public int MaxHorses { get; init; } = 6;
+    public int MaxElephants { get; init; } = 6;
+    public int MinSoldiers { get; init; } = 3;
+    public int MaxSoldiers { get; init; } = 9;
     public int HeroSpMaximum { get; init; } = 10;
     public int TurnSeconds { get; init; } = 90;
     public int ActionLimit { get; init; } = 150;
@@ -47,8 +53,10 @@ public static class GameplayParameterDefaults
     /// <summary>Biên kỹ thuật của engine/storage; miền nghiệp vụ của mỗi nháp phải nằm bên trong.</summary>
     public static GameplayParameterMetadataDto Metadata() => new(new Dictionary<string, IntegerParameterPolicy>(StringComparer.Ordinal)
     {
-        ["minArmyPieces"] = new(8, 14), ["maxArmyPieces"] = new(16, 20), ["minMajorAndSupportPieces"] = new(0, 4),
-        ["setupBudget"] = new(1, 200), ["heroSpMaximum"] = new(1, 100), ["turnSeconds"] = new(1, 3600),
+        ["maxRooks"] = new(2, 4), ["maxCannons"] = new(2, 5), ["maxHorses"] = new(2, 8), ["maxElephants"] = new(2, 8),
+        ["minSoldiers"] = new(1, 5), ["maxSoldiers"] = new(5, 9),
+        ["minArmyPieces"] = new(10, 14), ["maxArmyPieces"] = new(16, 20), ["minMajorAndSupportPieces"] = new(2, 5),
+        ["setupBudget"] = new(40, 60), ["heroSpMaximum"] = new(1, 100), ["turnSeconds"] = new(1, 3600),
         ["actionLimit"] = new(1, 2000), ["queueSeconds"] = new(1, 3600), ["selectionSeconds"] = new(1, 600),
         ["eloWindow"] = new(1, 1000), ["eloKFactor"] = new(16, 48, 8),
         ["winnerCoinReward"] = new(1, 10000), ["drawCoinReward"] = new(0, 10000)
@@ -57,7 +65,9 @@ public static class GameplayParameterDefaults
     public static IReadOnlyDictionary<string, IntegerParameterPolicy> Create() =>
         new Dictionary<string, IntegerParameterPolicy>(StringComparer.Ordinal)
         {
-            ["minArmyPieces"] = new(8, 14), ["maxArmyPieces"] = new(16, 20), ["minMajorAndSupportPieces"] = new(0, 4),
+            ["maxRooks"] = new(2, 4), ["maxCannons"] = new(2, 5), ["maxHorses"] = new(2, 8), ["maxElephants"] = new(2, 8),
+            ["minSoldiers"] = new(1, 5), ["maxSoldiers"] = new(5, 9),
+            ["minArmyPieces"] = new(10, 14), ["maxArmyPieces"] = new(16, 20), ["minMajorAndSupportPieces"] = new(2, 5),
             ["setupBudget"] = new(40, 60), ["heroSpMaximum"] = new(1, 20),
             ["turnSeconds"] = new(30, 120), ["actionLimit"] = new(100, 200),
             ["queueSeconds"] = new(60, 300), ["selectionSeconds"] = new(30, 120),

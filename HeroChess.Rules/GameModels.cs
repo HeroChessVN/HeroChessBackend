@@ -89,6 +89,7 @@ public sealed class GameState
     public string RulesetCode { get; init; } = "prototype-v0.1";
     public string ContentVersion { get; init; } = "development";
     public bool PublicRiverStakes { get; init; }
+    public int ArmyRulesVersion { get; init; }
     public Side SideToMove { get; set; } = Side.Red;
     public int Version { get; set; }
     public int TurnIndex { get; set; }
@@ -149,6 +150,7 @@ public sealed class GameState
             RulesetCode = RulesetCode,
             ContentVersion = ContentVersion,
             PublicRiverStakes = PublicRiverStakes,
+            ArmyRulesVersion = ArmyRulesVersion,
             SideToMove = SideToMove,
             Version = Version,
             TurnIndex = TurnIndex,

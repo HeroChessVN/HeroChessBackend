@@ -9,7 +9,7 @@ public sealed class UserStoreEmailTests
     [Fact]
     public async Task Email_confirmation_starts_false_and_tracks_changes()
     {
-        using var store = new UserStore(null!, null!, null!);
+        using var store = new UserStore(null!, null!, null!, null!);
         var user = new Player();
         Assert.False(await store.GetEmailConfirmedAsync(user, default));
         await store.SetEmailConfirmedAsync(user, true, default);

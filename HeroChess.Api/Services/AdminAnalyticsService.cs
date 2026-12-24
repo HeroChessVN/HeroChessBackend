@@ -12,6 +12,10 @@ namespace HeroChess.Api.Services;
 /// </summary>
 public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider clock)
 {
+    private IQueryable<MatchAction> PlayedActions => db.MatchActions.AsNoTracking()
+        .Where(a => a.ActorSide != null && (a.Kind == "move" || a.Kind == "hero_active" ||
+            a.Kind == "team_skill" || a.Kind == "end_turn"));
+
     // StatsAsync: Số liệu tổng quan cho dashboard; đếm trực tiếp trên bảng, không dùng số liệu dựng sẵn.
     public async Task<AdminStatsDto> StatsAsync(CancellationToken ct, DateTimeOffset? from = null, DateTimeOffset? to = null)
     {
@@ -68,7 +72,7 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
         var factionsByHero = links.Where(x => factionCodes.ContainsKey(x.FactionId)).GroupBy(x => x.HeroId)
             .ToDictionary(g => g.Key, g => g.Select(x => factionCodes[x.FactionId]).Distinct().ToArray());
         var firstActors = normalized != "ranked" || matchIds.Length == 0 ? new Dictionary<Guid, string?>() :
-            await db.MatchActions.AsNoTracking().Where(x => matchIds.Contains(x.MatchId) && x.SequenceNo > 0)
+            await PlayedActions.Where(x => matchIds.Contains(x.MatchId))
                 .GroupBy(x => x.MatchId).Select(g => new { MatchId = g.Key, Side = g.OrderBy(x => x.SequenceNo).Select(x => x.ActorSide).First() })
                 .ToDictionaryAsync(x => x.MatchId, x => x.Side, ct);
         var durationsForHumans = new List<double>();

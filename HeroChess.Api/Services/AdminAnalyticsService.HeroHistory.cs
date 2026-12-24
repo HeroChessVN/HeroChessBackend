@@ -244,7 +244,7 @@ public sealed partial class AdminAnalyticsService
             // Same population as BalanceAsync: two humans and a known first actor.
             picks = picks.Where(p => p.ParticipantType == "human" &&
                 db.MatchParticipants.Count(other => other.MatchId == p.MatchId && other.ParticipantType == "human") == 2 &&
-                p.Side == db.MatchActions.Where(a => a.MatchId == p.MatchId && a.SequenceNo > 0)
+                p.Side == PlayedActions.Where(a => a.MatchId == p.MatchId)
                     .OrderBy(a => a.SequenceNo).Select(a => a.ActorSide).FirstOrDefault());
         }
         var candidates = picks;

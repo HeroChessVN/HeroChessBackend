@@ -6,6 +6,17 @@ namespace HeroChess.IntegrationTests;
 
 public sealed class GameplayConfigurationValidationTests
 {
+    [Fact] public void LimitsStayInsideTheSupportedClassRanges()
+    {
+        var policies = GameplayParameterDefaults.Create();
+        var invalid = GameplayConfigurationValidation.Validate(new()
+            { MaxHorses = 9, MaxElephants = 1, MaxRooks = 5, MaxCannons = 6, MinSoldiers = 0, MaxSoldiers = 10 }, policies);
+        foreach (var key in new[] { "maxHorses", "maxElephants", "maxRooks", "maxCannons", "minSoldiers", "maxSoldiers" })
+            Assert.Equal("VALUE_OUTSIDE_POLICY", invalid[key]);
+        Assert.Empty(GameplayConfigurationValidation.Validate(new()
+            { MaxHorses = 8, MaxElephants = 8, MaxRooks = 4, MaxCannons = 5, MinSoldiers = 5, MaxSoldiers = 5 }, policies));
+    }
+
     [Fact] public void MissingConfigurationOrPolicyReturnsValidationError()
     {
         Assert.Equal("REQUIRED", GameplayConfigurationValidation.Validate(null, GameplayParameterDefaults.Create())["configuration"]);

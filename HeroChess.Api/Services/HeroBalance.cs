@@ -25,7 +25,7 @@ public static class HeroBalance
         new("general.orthogonal_range_1_no_palace","GENERAL","Đi thẳng một ô ngoài cung, không qua sông","special_move",1,0,[]),
         new(SkillKeys.QuangTrungSpecialMove,"GENERAL","Đi thẳng trong sân nhà","active",3,0,[Range(3, 2, 4), Cooldown(7)]),
         new(SkillKeys.AdvisorPalaceStep,"ADVISOR","Đi tám hướng trong cung","special_move",1,0,[]),
-        new(SkillKeys.LeLaiSwapGeneral,"ADVISOR","Đổi chỗ với Tướng trong cung","active",3,1,[Cooldown(7)]),
+        new(SkillKeys.LeLaiSwapGeneral,"ADVISOR","Đổi chỗ với Tướng tại góc hoặc tâm cung","active",3,1,[Cooldown(7)]),
         new(SkillKeys.TranThuDoGeneralShield,"ADVISOR","Tạo Khiên cho Tướng","active",2,1,[Cooldown(5), Duration(2, 2)]),
         new("elephant.diagonal_range","ELEPHANT","Đi chéo nhiều cự ly trong sân nhà","special_move",1,0,[Range(2, 2, 4)]),
         new("elephant.alternating_distance","ELEPHANT","Đi chéo, không lặp cự ly trước","special_move",3,1,[Range(4, 2, 4)]),

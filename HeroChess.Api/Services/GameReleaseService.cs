@@ -73,7 +73,7 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
             SetupBudget = (short)configuration.SetupBudget, TurnSeconds = (short)configuration.TurnSeconds,
             ActionLimit = configuration.ActionLimit, Config = GameJson.Document(current.Config.RootElement) };
         var active = prior == null ? null : GameJson.Read<ReleaseBalance>(prior.BalanceSnapshot);
-        var row = new GameRelease { Id = Guid.NewGuid(), Version = input.Version, RulesetId = ruleset.Id,
+        var row = new GameRelease { Id = Guid.NewGuid(), Version = input.Version, RulesetId = ruleset.Id, MinClientVersion = prior?.MinClientVersion ?? "2.0.0",
             RuntimeConfig = GameJson.Document(configuration),
             ParameterPolicy = prior is null ? GameJson.Document(GameplayParameterDefaults.Create()) : GameJson.Document(Policies(prior)),
             BalanceSnapshot = GameJson.Document(await PrepareDraftAsync(active, false, configuration.HeroSpMaximum, ct)),
@@ -136,11 +136,7 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
         var invalidHeroes = balance.Heroes.Where(x => x.IsEnabled && (x.SetupPoints < (x.ClassCode == "GENERAL" ? 0 : 1) || x.SetupPoints > config.HeroSpMaximum)).Select(x => x.Id).ToArray();
         var ruleset = await db.Rulesets.SingleAsync(x => x.Id == row.RulesetId, ct);
         var balanceErrors = ValidateBalance(balance, SkillTiming.Version(ruleset.Config.RootElement)).ToList();
-        var support = balance.Heroes.Where(h => h.IsEnabled && h.ClassCode is "ROOK" or "CANNON" or "HORSE" or "ELEPHANT");
-        // Tối đa 1 Tướng + 2 Sĩ + 7 Tốt. Các vị trí còn thiếu cần Hero khác nhau.
-        var required = Math.Max(config.MinMajorAndSupportPieces, config.MinArmyPieces - 10);
-        if (support.Select(h => h.CharacterId ?? h.Id).Distinct().Count() < required ||
-            support.GroupBy(h => h.ClassCode).Sum(g => Math.Min(g.Count(), g.Key == "ROOK" ? 3 : 4)) < required)
+        if (errors.Count == 0 && invalidHeroes.Length == 0 && !CanBuildArmy(balance, config))
             balanceErrors.Add("MISSING_SUPPORT_HEROES");
         balanceErrors.AddRange(balance.Skills.Where(x => x.IsEnabled && !skillRegistry.IsRegistered(x.ImplementationKey))
             .Select(x => $"UNSUPPORTED_COMMAND:{x.Id}"));
@@ -150,11 +146,25 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
         if (!await db.GameReleases.AnyAsync(x => x.Status == "published", ct) &&
             await db.Matches.AnyAsync(x => x.Status == "selecting" || x.Status == "active", ct))
             throw new ApiException(409, "CUTOVER_MATCHES_REMAIN", "Finish or cancel legacy matches before the first asymmetric release.");
+        var current = await db.Rulesets.AsNoTracking().SingleAsync(x => x.IsActive, ct);
+        if (!StarterArmy.Enabled(current))
+            await db.Heroes.Where(h => StarterArmy.Additions.Contains(h.Code) && !h.IsTestFixture)
+                .ExecuteUpdateAsync(s => s.SetProperty(h => h.IsStarter, true), ct);
+        await StarterArmy.CheckAndGrantAsync(db, balance, config, ruleset.Id, ct);
         await SyncCatalogSpAsync(actor, id, balance, ct);
+        row.ParameterPolicy = GameJson.Document(policy);
         row.BalanceSnapshot = GameJson.Document(balance with { CatalogSpAtDraft = null });
         ruleset.SetupBudget = (short)config.SetupBudget; ruleset.TurnSeconds = (short)config.TurnSeconds; ruleset.ActionLimit = config.ActionLimit;
         var settings = System.Text.Json.Nodes.JsonNode.Parse(ruleset.Config.RootElement.GetRawText())!.AsObject();
         settings["armyDeploymentVersion"] = 3;
+        settings["armyRulesVersion"] = 2;
+        settings["maxRooks"] = config.MaxRooks;
+        settings["maxCannons"] = config.MaxCannons;
+        settings["maxHorses"] = config.MaxHorses;
+        settings["maxElephants"] = config.MaxElephants;
+        settings["minSoldiers"] = config.MinSoldiers;
+        settings["maxSoldiers"] = config.MaxSoldiers;
+        row.RuntimeConfig = GameJson.Document(config);
         settings["minArmyPieces"] = config.MinArmyPieces;
         settings["maxArmyPieces"] = config.MaxArmyPieces;
         settings["minMajorAndSupportPieces"] = config.MinMajorAndSupportPieces;
@@ -170,7 +180,49 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
         return AdminDto(row);
     }
 
-    /// <summary>Kiểm cấu hình có thể thi hành trước publish; lỗi nháp không được đẩy sang người chơi.</summary>
+    // Thử từng loại Tốt. Mỗi nhân vật khác chỉ đóng góp một biến thể.
+    // Với cùng số quân từng hệ, chỉ cần giữ phương án ít SP nhất.
+    internal static bool CanBuildArmy(ReleaseBalance balance, GameplayConfiguration config) =>
+        FindArmy(balance, config) != null;
+
+    internal static Hero[]? FindArmy(ReleaseBalance balance, GameplayConfiguration config)
+    {
+        var heroes = balance.Heroes.Where(h => h.IsEnabled).ToArray();
+        foreach (var soldier in heroes.Where(h => h.ClassCode == "SOLDIER"))
+        {
+            var costs = new Dictionary<(int G, int A, int R, int C, int H, int E), (int Cost, Hero[] Pieces)> { [default] = (0, []) };
+            foreach (var character in heroes.Where(h => h.ClassCode != "SOLDIER" &&
+                         (soldier.CharacterId == null || h.CharacterId != soldier.CharacterId)).GroupBy(h => h.CharacterId ?? h.Id))
+            {
+                var previous = costs.ToArray();
+                foreach (var hero in character)
+                foreach (var (counts, spent) in previous)
+                {
+                    var (g, a, r, c, h, e) = counts;
+                    switch (hero.ClassCode)
+                    {
+                        case "GENERAL" when g < 1: g++; break;
+                        case "ADVISOR" when a < 2: a++; break;
+                        case "ROOK" when r < config.MaxRooks: r++; break;
+                        case "CANNON" when c < config.MaxCannons: c++; break;
+                        case "HORSE" when h < config.MaxHorses: h++; break;
+                        case "ELEPHANT" when e < config.MaxElephants: e++; break;
+                        default: continue;
+                    }
+                    var support = r + c + h + e;
+                    var soldiers = Math.Max(config.MinSoldiers, config.MinArmyPieces - 3 - support);
+                    var cost = spent.Cost + hero.SetupPoints;
+                    if (3 + support + soldiers > config.MaxArmyPieces || cost + config.MinSoldiers * soldier.SetupPoints > config.SetupBudget) continue;
+                    if (g == 1 && a == 2 && support >= config.MinMajorAndSupportPieces && soldiers <= config.MaxSoldiers &&
+                        cost + soldiers * soldier.SetupPoints <= config.SetupBudget) return [..spent.Pieces, hero, ..Enumerable.Repeat(soldier, soldiers)];
+                    var key = (g, a, r, c, h, e);
+                    if (!costs.TryGetValue(key, out var best) || cost < best.Cost) costs[key] = (cost, [..spent.Pieces, hero]);
+                }
+            }
+        }
+        return null;
+    }
+
     public static IReadOnlyList<string> ValidateBalance(ReleaseBalance balance, int timingVersion)
     {
         var errors = new List<string>();
@@ -304,18 +356,28 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
         return row;
     }
 
-    // Bổ sung đúng ba trường mới khi đọc release cũ, không ghi đè miền Admin đã chỉnh.
+    // Bổ sung các trường mới khi đọc release cũ, không ghi đè miền Admin đã chỉnh.
     private static Dictionary<string, IntegerParameterPolicy> Policies(GameRelease row)
     {
         var result = GameJson.Read<Dictionary<string, IntegerParameterPolicy>>(row.ParameterPolicy);
         var defaults = GameplayParameterDefaults.Create();
-        foreach (var key in new[] { "minArmyPieces", "maxArmyPieces", "minMajorAndSupportPieces" })
+        foreach (var key in new[] { "minArmyPieces", "maxArmyPieces", "minMajorAndSupportPieces",
+                     "maxRooks", "maxCannons", "maxHorses", "maxElephants", "minSoldiers", "maxSoldiers" })
             result.TryAdd(key, defaults[key]);
+        if (result["minArmyPieces"] == new IntegerParameterPolicy(8, 14)) result["minArmyPieces"] = defaults["minArmyPieces"];
+        if (result["minMajorAndSupportPieces"] == new IntegerParameterPolicy(0, 4)) result["minMajorAndSupportPieces"] = defaults["minMajorAndSupportPieces"];
         return result;
     }
 
+    private static GameplayConfiguration ReadConfiguration(GameRelease row)
+    {
+        var config = GameJson.Read<GameplayConfiguration>(row.RuntimeConfig);
+        return row.Status == "published" && !row.RuntimeConfig.RootElement.TryGetProperty("maxHorses", out _)
+            ? config with { MaxHorses = 4, MaxElephants = 4, MaxSoldiers = 7 } : config;
+    }
+
     private static PublicGameReleaseDto PublicDto(GameRelease x) => new(x.Id, x.RulesetId, x.Version, x.SchemaVersion,
-        x.MinClientVersion, GameJson.Read<GameplayConfiguration>(x.RuntimeConfig), x.ChangelogTitle, x.ChangelogBody, x.PublishedAt);
+        x.MinClientVersion, ReadConfiguration(x), x.ChangelogTitle, x.ChangelogBody, x.PublishedAt);
     private static AdminGameReleaseDto AdminDto(GameRelease x)
     {
         var dto = PublicDto(x);

@@ -104,7 +104,7 @@ public sealed class MatchSelectionService(AppDbContext db, LineupValidator valid
             {
                 foreach (var side in match.Participants) side.ConfirmedAt = null;
                 await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
-                throw new ApiException(422, "INVALID_OPENING", "Opening position gives check or leaves Red without a legal action. Change the deployment and confirm again.");
+                throw new ApiException(422, "INVALID_OPENING", "Opening position gives check or leaves the starting side without a legal action. Change the deployment and confirm again.");
             }
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
@@ -226,12 +226,16 @@ public sealed class MatchSelectionService(AppDbContext db, LineupValidator valid
             lineup.Name);
     }
 
-    // Start: Tạo 32 piece với ID riêng, xoay vị trí Black, lưu state version 0 và action start; không chạy gameplay skill.
+    // Không đổi màu. Chênh đúng 3 SP vẫn để Đỏ đi trước.
+    public static Side FirstTurn(string mode, int redSp, int blackSp) =>
+        mode is "ranked" or "custom" && redSp - blackSp > 3 ? Side.Black : Side.Red;
+
+    // Start: Tạo các quân với ID riêng, xoay vị trí Black, lưu state version 0 và action start; không chạy gameplay skill.
     private bool Start(GameMatch match)
     {
         var now = clock.GetUtcNow();
         var rules = GameJson.Read<RulesetSnapshot>(match.RulesetSnapshot);
-        var state = new GameState { RulesetCode = rules.Code, ContentVersion = match.ContentVersion,
+        var state = new GameState { ArmyRulesVersion = rules.Config.TryGetProperty("armyRulesVersion", out var version) ? version.GetInt32() : 1, RulesetCode = rules.Code, ContentVersion = match.ContentVersion,
             PublicRiverStakes = rules.HeroTraitsEnabled, SkillTimingVersion = SkillTiming.Version(rules.Config) };
         foreach (var participant in match.Participants.OrderBy(x => x.Side))
         {
@@ -256,12 +260,16 @@ public sealed class MatchSelectionService(AppDbContext db, LineupValidator valid
             state.SkillStates[side].AddRange(lineup.Skills.Select(x => new SkillState(x.SlotNo, x.SkillId, x.MaxUses, 0,
                 x.ImplementationKey, x.Name, x.Description, x.Parameters, x.CooldownTurns)));
         }
+        if (state.ArmyRulesVersion >= 2)
+            state.SideToMove = FirstTurn(match.Mode,
+                state.Pieces.Where(p => p.Side == Side.Red).Sum(p => p.SetupPoints),
+                state.Pieces.Where(p => p.Side == Side.Black).Sum(p => p.SetupPoints));
         var engine = new XiangqiRulesEngine();
         if (rules.ActionLimitPolicy == "draw" && (engine.IsInCheck(state, Side.Red) || engine.IsInCheck(state, Side.Black) || (engine.GenerateLegalActions(state).Count == 0 && MatchCommandService.FindLegalSkillAction(state, engine, dispatcher) is null))) return false;
-        TurnLifecycle.MarkTurnProcessed(state, Side.Red, state.TurnIndex);
+        TurnLifecycle.MarkTurnProcessed(state, state.SideToMove, state.TurnIndex);
         match.Status = "active"; match.StartedAt = now;
         var stateDoc = GameJson.Document(state);
-        match.State = new MatchState { MatchId = match.Id, Version = 0, SideToMove = "red", TurnIndex = 0, CountedActions = 0,
+        match.State = new MatchState { MatchId = match.Id, Version = 0, SideToMove = state.SideToMove == Side.Red ? "red" : "black", TurnIndex = 0, CountedActions = 0,
             TurnDeadlineAt = match.Participants.Any(MatchOpening.WantsCountdown) ? null : now.AddSeconds(rules.TurnSeconds),
             StateSchemaVersion = state.StateSchemaVersion, State = stateDoc, UpdatedAt = now };
         db.MatchActions.Add(new MatchAction { Id = Guid.NewGuid(), MatchId = match.Id, SequenceNo = 0, CommandId = Guid.NewGuid(), Kind = "start",

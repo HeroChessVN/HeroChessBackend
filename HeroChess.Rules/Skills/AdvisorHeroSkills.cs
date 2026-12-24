@@ -53,6 +53,8 @@ public static class AdvisorHeroSkills
         {
             if (!InPalace(actor, hero.Position!.Value) || !InPalace(actor, general.Position!.Value) || hero.Position == general.Position)
                 return Fail("INVALID_TARGET", "Both pieces must occupy distinct cells in their own palace.");
+            if (state.ArmyRulesVersion >= 2 && (!OnAdvisorPoint(hero.Position.Value) || !OnAdvisorPoint(general.Position.Value)))
+                return Fail("INVALID_TARGET", "Both pieces must be on palace corners or the center.");
             if (Rooted(hero) || Rooted(general)) return Fail("PIECE_ROOTED", "A rooted piece cannot swap positions.");
         }
         else if (general.Effects.Any(e => e.Code == SkillKeys.ShieldEffect && e.RemainingTurns > 0))
@@ -79,7 +81,8 @@ public static class AdvisorHeroSkills
         CommandSkillResult Fail(string code, string message) => CommandSkillResult.Failure(state, code, message);
         // Kiểm quân còn hiệu ứng giữ chân đang có thời gian dương để chặn active di chuyển/đổi chỗ tương ứng.
         static bool Rooted(PieceState piece) => piece.Effects.Any(e => e.Code == FactionSkillHandler.Rooted && e.RemainingTurns > 0);
-        // Kiểm ô nằm trong cung 3×3 của đúng phe, dùng giới hạn target của active Sĩ.
+        // Đã kiểm tra cung nhà. Hàng giữa chỉ nhận tâm, hai hàng còn lại chỉ nhận góc.
+        static bool OnAdvisorPoint(BoardPoint p) => p.Y is 1 or 8 ? p.X == 4 : p.X != 4;
         static bool InPalace(Side side, BoardPoint point) => point.X is >= 3 and <= 5 &&
             (side == Side.Red ? point.Y is >= 0 and <= 2 : point.Y is >= 7 and <= 9);
     }

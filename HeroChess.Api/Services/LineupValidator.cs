@@ -36,6 +36,11 @@ public sealed class LineupValidator(AppDbContext db, IOptions<MatchRuntimeOption
         return JsonSerializer.SerializeToElement(settings);
     }
 
+    // Cấu hình cũ thiếu cờ này nên vẫn dùng giới hạn và vùng triển khai ban đầu.
+    public static ArmyDeployment.Limits? ClassLimits(JsonElement config) =>
+        config.TryGetProperty("armyRulesVersion", out var version) && version.GetInt32() == 2
+            ? config.Deserialize<ArmyDeployment.Limits>(GameJson.Options) : null;
+
     // Chỉ chuyển tọa độ từ đội đã lưu. Không sửa request do client gửi hay snapshot trận.
     internal static void UpgradeSoldiers(SavedLineup lineup)
     {
@@ -96,7 +101,7 @@ public sealed class LineupValidator(AppDbContext db, IOptions<MatchRuntimeOption
             var config = GameJson.Read<GameplayConfiguration>(release!.RuntimeConfig);
             var deployment = threeRows ? 2 : 3;
             errors.AddRange(ArmyDeployment.Validate(army, config.SetupBudget, config.HeroSpMaximum, request.IsDraft, deployment,
-                    config.MinArmyPieces, config.MaxArmyPieces, config.MinMajorAndSupportPieces)
+                    config.MinArmyPieces, config.MaxArmyPieces, config.MinMajorAndSupportPieces, ClassLimits(ruleset.Config.RootElement))
                 .Select(e => new LineupValidationError(e.Code, DeploymentMessage(e.Code, deployment, config), e.EntryNo)));
         }
         var timing = SkillTiming.Version(ruleset.Config.RootElement);
