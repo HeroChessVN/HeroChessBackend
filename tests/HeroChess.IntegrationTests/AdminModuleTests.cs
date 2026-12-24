@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using HeroChess.Api.Data;
+using HeroChess.Api.Services;
 using HeroChess.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -267,6 +268,23 @@ public sealed partial class AdminModuleTests : IClassFixture<HeroChessFactory>
             "coin", 1, null, null, null, null, 1, 1, true, "now allowed"), Json);
         Assert.Equal(HttpStatusCode.OK, nowAllowed.StatusCode);
 
+        (await admin.PutAsJsonAsync($"/api/v1/admin/accounts/{limited.Id}/permissions",
+            new AdminUpdatePermissionsRequest([AdminPermissions.Hero]), Json)).EnsureSuccessStatusCode();
+        const string heroes = "/api/v1/admin/heroes";
+        var draft = new AdminHeroUpsertRequest(null, "Draft", "SOLDIER", null, null, false, false, false,
+            null, null, null, "Permission test");
+        Assert.Equal(HttpStatusCode.Forbidden, (await limitedClient.PostAsJsonAsync(heroes, draft with { CoinPrice = "0" }, Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await limitedClient.PostAsJsonAsync(heroes, draft with { IsInShop = true }, Json)).StatusCode);
+        var saved = await limitedClient.PostAsJsonAsync(heroes, draft, Json);
+        saved.EnsureSuccessStatusCode();
+        var hidden = (await saved.Content.ReadFromJsonAsync<AdminHeroDto>(Json))!;
+        Assert.False(hidden.IsInShop);
+        Assert.Equal("0", hidden.CoinPrice);
+        var path = $"{heroes}/{hidden.Id}";
+        Assert.Equal(HttpStatusCode.Forbidden, (await limitedClient.PatchAsJsonAsync(path, new { coinPrice = "5" }, Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await limitedClient.PatchAsJsonAsync(path, new { isInShop = true }, Json)).StatusCode);
+        (await limitedClient.PatchAsJsonAsync(path, new { name = "Updated draft", reason = "Permission test" }, Json)).EnsureSuccessStatusCode();
+
         // Cấp lại toàn quyền và dọn dẹp tài khoản hạn chế.
         await admin.PutAsJsonAsync($"/api/v1/admin/accounts/{limited.Id}/permissions",
             new AdminUpdatePermissionsRequest([AdminPermissions.Wildcard]), Json);
@@ -301,6 +319,99 @@ public sealed partial class AdminModuleTests : IClassFixture<HeroChessFactory>
             Assert.NotEmpty(secondCodes);
             // Trang sau không lặp lại mã của trang trước.
             Assert.Empty(secondCodes.Intersect(firstCodes));
+        }
+    }
+
+    [Theory]
+    [InlineData("ranked")]
+    [InlineData("bot")]
+    public async Task Analytics_http_uses_Vietnam_completion_day_for_history_trends_and_leaders(string mode)
+    {
+        using var admin = await AdminClient();
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var start = new DateTimeOffset(2098, 12, 21, 16, 58, 0, TimeSpan.Zero);
+        var player = new Player { DisplayName = "HTTP analytics", CreatedAt = start };
+        var match = new GameMatch { Id = Guid.NewGuid(), Mode = mode, Status = "completed",
+            RulesetId = await db.Rulesets.Where(r => r.IsActive).Select(r => r.Id).SingleAsync(),
+            CreatedAt = start, StartedAt = start, EndedAt = start.AddMinutes(10), Result = "red_win", EndReason = "checkmate" };
+        var hero = await db.Heroes.FirstAsync(h => !h.IsTestFixture && !h.Code.StartsWith("dev-") && h.ClassCode != "SOLDIER");
+        var skill = await db.TeamSkills.SingleAsync(s => s.Code == "khien");
+        var other = new Player { DisplayName = "HTTP opponent", CreatedAt = start };
+        db.Players.AddRange(player, other);
+        db.Matches.Add(match);
+        try
+        {
+            foreach (var side in new[] { "red", "black" })
+            {
+                var bot = mode == "bot" && side == "black";
+                db.MatchParticipants.Add(new MatchParticipant { MatchId = match.Id, Side = side, ParticipantType = bot ? "bot" : "human",
+                    PlayerId = bot ? null : side == "red" ? player.Id : other.Id,
+                    BotConfig = bot ? JsonSerializer.SerializeToDocument(BotConfiguration.Upgraded("hard"), Json) : null,
+                    LineupSnapshot = side == "red" ? JsonSerializer.SerializeToDocument(new {
+                        pieces = new[] { new { heroId = hero.Id } }, skills = new[] { new { slotNo = 1, skillId = skill.Id } }
+                    }) : JsonDocument.Parse("{}") });
+            }
+            await db.SaveChangesAsync();
+            const string root = "/api/v1/admin/analytics/";
+            const string range = "from=2098-12-21T17:00:00Z&to=2098-12-21T17:08:00Z";
+            var page = await admin.GetFromJsonAsync<AdminMatchPageDto>("/api/v1/admin/matches?" + range, Json);
+            Assert.Equal("2098-12-22", Assert.Single(page!.Trend!).Day);
+            var stats = await admin.GetFromJsonAsync<AdminStatsDto>("/api/v1/admin/stats?" + range, Json);
+            Assert.Equal(1, stats!.CompletedMatches);
+            if (mode == "bot")
+            {
+                var url = root + "balance/bot/matches?" + range + "&outcome=win&difficulty=";
+                var games = await admin.GetFromJsonAsync<JsonElement>(url + "hard", Json);
+                var game = Assert.Single(games.GetProperty("items").EnumerateArray());
+                Assert.Equal("hard", game.GetProperty("difficulty").GetString());
+                Assert.Equal(start, game.GetProperty("createdAt").GetDateTimeOffset());
+                Assert.Equal("2098-12-22", games.GetProperty("botTrend")[0].GetProperty("day").GetString());
+                var easy = await admin.GetFromJsonAsync<JsonElement>(url + "easy", Json);
+                Assert.Equal(0, easy.GetProperty("total").GetInt32());
+                return;
+            }
+            var balance = await admin.GetFromJsonAsync<AdminBalanceAnalyticsDto>(root + "balance?" + range + "&includeTeamTrend=true&includeHeroTrend=true", Json);
+            Assert.Equal(1, balance!.MatchCount);
+            Assert.Equal("2098-12-22", Assert.Single(balance.TeamTrend!).Day);
+            Assert.Equal(1, balance.TeamTrend![0].Equipped[skill.Id].Wins);
+            Assert.Equal("2098-12-22", Assert.Single(balance.HeroTrend!).Day);
+            foreach (var (path, trend) in new[] {
+                ("ranked/matches", "rankedTrend"), ($"heroes/{hero.Id}/matches", "trend"),
+                ($"players/{player.Id}/matches", "playerTrend"), ($"teams/matches?skillId={skill.Id}&equipped=true", "trend") })
+            {
+                var history = await admin.GetFromJsonAsync<JsonElement>(root + "balance/" + path + (path.Contains('?') ? "&" : "?") + range, Json);
+                Assert.Equal(1, history.GetProperty("total").GetInt32());
+                Assert.Equal("2098-12-22", history.GetProperty(trend)[0].GetProperty("day").GetString());
+                var item = history.GetProperty("items")[0];
+                Assert.Equal(start, item.GetProperty("createdAt").GetDateTimeOffset());
+                Assert.Equal(match.EndedAt, item.GetProperty("endedAt").GetDateTimeOffset());
+            }
+            var winners = await admin.GetFromJsonAsync<JsonElement>(root + "balance/players/comparison?" + range + "&mode=ranked&outcome=win", Json);
+            Assert.Equal(player.Id, Assert.Single(winners.EnumerateArray()).GetProperty("id").GetGuid());
+            var comparison = root + "balance/players/comparison?" + range;
+            var first = await admin.GetFromJsonAsync<JsonElement>(comparison + "&limit=1", Json);
+            var second = await admin.GetFromJsonAsync<JsonElement>(comparison + "&limit=1&offset=1", Json);
+            Assert.NotEqual(Assert.Single(first.EnumerateArray()).GetProperty("id").GetGuid(),
+                Assert.Single(second.EnumerateArray()).GetProperty("id").GetGuid());
+            var found = await admin.GetFromJsonAsync<JsonElement>(comparison + "&player=OPPONENT", Json);
+            Assert.Equal(other.Id, Assert.Single(found.EnumerateArray()).GetProperty("id").GetGuid());
+            var both = await admin.GetFromJsonAsync<JsonElement>(comparison + $"&player={player.Uid},opponent", Json);
+            Assert.Equal(2, both.GetArrayLength());
+            foreach (var invalid in new[] { "limit=0", "limit=101", "offset=-1", "player=" + new string('a', 101) })
+                Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync(comparison + "&" + invalid)).StatusCode);
+            var leaders = await admin.GetFromJsonAsync<JsonElement>(root + "leaders?" + range + "&metric=wins", Json);
+            Assert.Equal(player.Id, Assert.Single(leaders.EnumerateArray()).GetProperty("entityId").GetGuid());
+            Assert.Empty((await admin.GetFromJsonAsync<JsonElement>(root + "balance/bot/matches?" + range, Json)).GetProperty("items").EnumerateArray());
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync(root + "balance/players/comparison?outcome=invalid")).StatusCode);
+        }
+        finally
+        {
+            await using var cleanup = await db.Database.BeginTransactionAsync();
+            await db.MatchParticipants.Where(p => p.MatchId == match.Id).ExecuteDeleteAsync();
+            await db.Matches.Where(m => m.Id == match.Id).ExecuteDeleteAsync();
+            await db.Players.Where(p => p.Id == player.Id || p.Id == other.Id).ExecuteDeleteAsync();
+            await cleanup.CommitAsync();
         }
     }
 

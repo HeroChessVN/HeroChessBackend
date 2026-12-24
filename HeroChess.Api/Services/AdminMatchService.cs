@@ -12,6 +12,14 @@ namespace HeroChess.Api.Services;
 /// </summary>
 public sealed class AdminMatchService(AppDbContext db)
 {
+    // Completed games count on completion. Other statuses still use the creation time.
+    internal static IQueryable<GameMatch> InRange(IQueryable<GameMatch> query, DateTimeOffset? from, DateTimeOffset? to)
+    {
+        if (from.HasValue) query = query.Where(x => (x.Status == "completed" ? x.EndedAt : x.CreatedAt) >= from.Value.ToUniversalTime());
+        if (to.HasValue) query = query.Where(x => (x.Status == "completed" ? x.EndedAt : x.CreatedAt) <= to.Value.ToUniversalTime());
+        return query;
+    }
+
     // ListAsync: Danh sách trận với bộ lọc mode/status/khoảng thời gian; phân trang keyset theo thời điểm tạo.
     public async Task<AdminMatchPageDto> ListAsync(string? mode, string? status, DateTimeOffset? from, DateTimeOffset? to,
         Guid? playerId, string? cursor, int limit, CancellationToken ct, bool flaggedOnly = false)
@@ -22,12 +30,11 @@ public sealed class AdminMatchService(AppDbContext db)
         if (!string.IsNullOrWhiteSpace(mode)) query = query.Where(x => x.Mode == mode);
         if (!string.IsNullOrWhiteSpace(status)) query = query.Where(x => x.Status == status);
         if (from > to) throw new ApiException(400, "INVALID_DATE_RANGE", "from must not be after to.");
-        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value.ToUniversalTime());
-        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value.ToUniversalTime());
+        query = InRange(query, from, to);
         if (playerId is not null) query = query.Where(x => db.MatchParticipants.Any(p => p.MatchId == x.Id && p.PlayerId == playerId));
         // Aggregate the complete filtered list once, before applying the page cursor.
         var trend = string.IsNullOrWhiteSpace(cursor)
-            ? await query.GroupBy(m => DateOnly.FromDateTime(m.CreatedAt.UtcDateTime.AddHours(7)))
+            ? await query.GroupBy(m => DateOnly.FromDateTime((m.Status == "completed" ? m.EndedAt!.Value : m.CreatedAt).UtcDateTime.AddHours(7)))
                 .OrderBy(g => g.Key).Select(g => new AdminMatchCountDay(g.Key.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), g.Count())).ToArrayAsync(ct)
             : null;
         if (!string.IsNullOrWhiteSpace(cursor))

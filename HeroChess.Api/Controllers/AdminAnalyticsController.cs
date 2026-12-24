@@ -52,8 +52,9 @@ public sealed class AdminAnalyticsController(AdminAnalyticsService analytics) : 
     [Authorize(Policy = AccountPolicies.AnalyticsRead)]
     public async Task<IActionResult> PlayerComparison([FromQuery] DateTimeOffset? from = null,
         [FromQuery] DateTimeOffset? to = null, [FromQuery] string? mode = null,
-        [FromQuery] string? outcome = null, CancellationToken ct = default) =>
-        Ok(await analytics.PlayerComparisonAsync(from, to, mode, outcome, ct));
+        [FromQuery] string? outcome = null, [FromQuery] string? player = null,
+        [FromQuery] int offset = 0, [FromQuery] int limit = 50, CancellationToken ct = default) =>
+        Ok(await analytics.PlayerComparisonAsync(from, to, mode, outcome, ct, player, offset, limit));
 
     [HttpGet("analytics/balance/bot/matches")]
     [Authorize(Policy = AccountPolicies.AnalyticsRead)]

@@ -54,7 +54,7 @@ public sealed partial class AdminAnalyticsService
     // Detect mirrors before applying a player or outcome filter.
     private const string TrendSql = """
             WITH sides AS (
-                SELECT m.id, (m.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS day,
+                SELECT m.id, (m.ended_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS day,
                        m.result, p.side, (/*subject*/) AS picked,
                        (@needle = '' OR strpos(lower(u.uid), @needle) > 0
                            OR strpos(lower(u.display_name), @needle) > 0) AS player_ok
@@ -62,8 +62,8 @@ public sealed partial class AdminAnalyticsService
                 JOIN hero_chess.match_participant p ON p.match_id = m.id
                 LEFT JOIN hero_chess.user_account u ON u.id = p.player_id
                 WHERE m.status = 'completed' AND m.mode = 'ranked'
-                  AND m.created_at >= @rangeStart
-                  AND m.created_at <= @rangeEnd
+                  AND m.ended_at >= @rangeStart
+                  AND m.ended_at <= @rangeEnd
             ), outcomes AS (
                 SELECT *, CASE WHEN result = 'draw' THEN 'draw'
                                WHEN result = side || '_win' THEN 'win'
@@ -92,15 +92,15 @@ public sealed partial class AdminAnalyticsService
     public sealed record PlayerComparisonRow(Guid Id, string Name, string Uid, int Matches, MatchTrendDay[] Days);
 
     public async Task<PlayerComparisonRow[]> PlayerComparisonAsync(DateTimeOffset? from, DateTimeOffset? to,
-        string? mode, string? outcome, CancellationToken ct)
+        string? mode, string? outcome, CancellationToken ct, string? player = null, int offset = 0, int limit = 50)
     {
         ValidateRange(from, to);
+        if (offset < 0 || limit is < 1 or > 100 || player?.Length > 100)
+            throw new ApiException(400, "INVALID_FILTER", "Giới hạn từ 1 đến 100 người, vị trí bắt đầu không âm và từ khóa tối đa 100 ký tự.");
         if (mode is not (null or "ranked" or "bot" or "custom") || outcome is not (null or "win" or "loss" or "draw"))
             throw new ApiException(400, "INVALID_FILTER", "Bộ lọc trận đấu không hợp lệ.");
 
-        var games = db.Matches.AsNoTracking().Where(m => m.Status == "completed" && (mode == null || m.Mode == mode));
-        if (from.HasValue) games = games.Where(m => m.CreatedAt >= from.Value.ToUniversalTime());
-        if (to.HasValue) games = games.Where(m => m.CreatedAt <= to.Value.ToUniversalTime());
+        var games = CompletedMatches(mode, from, to);
         var sides = from p in db.MatchParticipants
                     join m in games on p.MatchId equals m.Id
                     join user in db.Players on p.PlayerId equals user.Id
@@ -108,7 +108,7 @@ public sealed partial class AdminAnalyticsService
                     select new
                     {
                         user.Id, user.DisplayName, user.Uid,
-                        Day = DateOnly.FromDateTime(m.CreatedAt.UtcDateTime.AddHours(7)),
+                        Day = DateOnly.FromDateTime(m.EndedAt!.Value.UtcDateTime.AddHours(7)),
                         Won = m.Result == p.Side + "_win",
                         Lost = m.Result == (p.Side == "red" ? "black_win" : "red_win"),
                         Draw = m.Result == "draw"
@@ -117,7 +117,16 @@ public sealed partial class AdminAnalyticsService
         if (outcome == "loss") sides = sides.Where(s => s.Lost);
         if (outcome == "draw") sides = sides.Where(s => s.Draw);
 
-        var days = await sides.GroupBy(s => new { s.Id, s.DisplayName, s.Uid, s.Day })
+        var terms = player?.ToLowerInvariant().Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (terms is { Length: > 0 })
+            sides = sides.Where(s => terms.Any(term => s.Uid.ToLower().Contains(term) || s.DisplayName.ToLower().Contains(term)));
+
+        // Page players before grouping by day so a page never splits one player's history.
+        var ids = sides.GroupBy(s => new { s.Id, s.Uid })
+            .OrderByDescending(g => g.Count()).ThenBy(g => g.Key.Uid).ThenBy(g => g.Key.Id)
+            .Skip(offset).Take(limit).Select(g => g.Key.Id);
+        var days = await sides.Where(s => ids.Contains(s.Id))
+            .GroupBy(s => new { s.Id, s.DisplayName, s.Uid, s.Day })
             .Select(g => new
             {
                 g.Key.Id, g.Key.DisplayName, g.Key.Uid, g.Key.Day,
@@ -223,21 +232,7 @@ public sealed partial class AdminAnalyticsService
             trend = await db.Database.SqlQueryRaw<HeroTrendDay>(sql, args).ToListAsync(ct);
         }
         var botHistory = mode == "bot" && !playerId.HasValue;
-        if (botHistory)
-        {
-            var bots = db.MatchParticipants.Where(p => p.ParticipantType == "bot");
-            if (difficulty != null)
-            {
-                if (difficulty is not ("easy" or "medium" or "hard" or "unknown"))
-                    throw new ApiException(400, "INVALID_FILTER", "Độ khó không hợp lệ.");
-                // Apply the same profile validation as the difficulty report, including legacy matches.
-                var profiles = await bots.Select(p => p.BotConfig).Distinct().ToListAsync(ct);
-                var matching = profiles.Where(config => config != null &&
-                    (BotConfiguration.Client(config)?.Difficulty ?? "unknown") == difficulty).ToArray();
-                bots = bots.Where(p => p.BotConfig == null ? difficulty == "unknown" : matching.Contains(p.BotConfig));
-            }
-            picks = picks.Where(p => p.ParticipantType == "human" && bots.Any(b => b.MatchId == p.MatchId));
-        }
+        if (botHistory) picks = picks.Where(p => p.ParticipantType == "human");
         var rankedHistory = !botHistory && !heroId.HasValue && !playerId.HasValue && subjectName == null;
         if (rankedHistory)
         {
@@ -253,17 +248,28 @@ public sealed partial class AdminAnalyticsService
                 (u.Uid.ToLower().Contains(search) || u.DisplayName.ToLower().Contains(search))));
 
         // The player and outcome must belong to the same side, even in a mirror match.
-        var query = db.Matches.AsNoTracking().Where(m => (mode == null || m.Mode == mode) && m.Status == "completed");
+        var query = CompletedMatches(mode, from, to);
         if (botHistory) query = query.Where(m => m.Result == "red_win" || m.Result == "black_win" || m.Result == "draw");
         var allRanked = rankedHistory && !firstMove;
         if (!allRanked) query = query.Where(m => candidates.Any(p => p.MatchId == m.Id && (outcome == null ||
                 (outcome == "draw" && m.Result == "draw") ||
                 (outcome == "win" && m.Result == p.Side + "_win") ||
                 (outcome == "loss" && m.Result == (p.Side == "red" ? "black_win" : "red_win")))));
+        if (botHistory && difficulty != null)
+        {
+            if (difficulty is not ("easy" or "medium" or "hard" or "unknown"))
+                throw new ApiException(400, "INVALID_FILTER", "Độ khó không hợp lệ.");
+            // Validate only profiles in the filtered games, including malformed and legacy profiles.
+            var bots = db.MatchParticipants.Where(p => p.ParticipantType == "bot");
+            var profiles = await bots.Where(p => query.Any(m => m.Id == p.MatchId))
+                .Select(p => p.BotConfig).Distinct().ToListAsync(ct);
+            var matching = profiles.Where(config => config != null &&
+                (BotConfiguration.Client(config)?.Difficulty ?? "unknown") == difficulty).ToArray();
+            query = query.Where(m => bots.Any(p => p.MatchId == m.Id &&
+                (p.BotConfig == null ? difficulty == "unknown" : matching.Contains(p.BotConfig))));
+        }
         if (excludeMirrors)
             query = query.Where(m => picks.Count(p => p.MatchId == m.Id) == 1);
-        if (from.HasValue) query = query.Where(m => m.CreatedAt >= from.Value.ToUniversalTime());
-        if (to.HasValue) query = query.Where(m => m.CreatedAt <= to.Value.ToUniversalTime());
         // A decisive mirror has no single outcome unless a player or outcome filter resolves the side.
         // Keep games without an opening move in the volume series only.
         var outcomes = rankedHistory
@@ -272,14 +278,14 @@ public sealed partial class AdminAnalyticsService
               from starter in starters.DefaultIfEmpty()
               select new
               {
-                  m.CreatedAt,
+                  m.EndedAt,
                   Draw = starter.Side != null && m.Result == "draw",
                   Won = starter.Side != null && m.Result == starter.Side + "_win",
                   Lost = starter.Side != null && m.Result == (starter.Side == "red" ? "black_win" : "red_win")
               }
             : query.Select(m => new
         {
-            m.CreatedAt,
+            m.EndedAt,
             Draw = m.Result == "draw",
             Won = outcome != "loss" && candidates.Any(p => p.MatchId == m.Id && m.Result == p.Side + "_win"),
             Lost = outcome != "win" && candidates.Any(p => p.MatchId == m.Id &&
@@ -290,7 +296,7 @@ public sealed partial class AdminAnalyticsService
         var summary = new { Total = 0, Wins = 0, Losses = 0, Draws = 0 };
         if (playerId.HasValue || rankedHistory || botHistory)
         {
-            var days = await outcomes.GroupBy(x => DateOnly.FromDateTime(x.CreatedAt.UtcDateTime.AddHours(7)))
+            var days = await outcomes.GroupBy(x => DateOnly.FromDateTime(x.EndedAt!.Value.UtcDateTime.AddHours(7)))
                 .OrderBy(g => g.Key).Select(g => new
                 {
                     Day = g.Key, Total = g.Count(),

@@ -79,7 +79,7 @@ public sealed partial class AdminAnalyticsService
         // ponytail: Materialize only lineups matching this Hero in the bounded window. For larger volumes, aggregate indexed Hero appearances at settlement.
         var selected = await (from p in db.MatchParticipants.AsNoTracking()
             join m in db.Matches.AsNoTracking() on p.MatchId equals m.Id
-            where m.Mode == normalizedMode && m.Status == "completed" && m.CreatedAt >= start && m.CreatedAt <= end &&
+            where m.Mode == normalizedMode && m.Status == "completed" && m.EndedAt >= start && m.EndedAt <= end &&
                 (m.Result == "red_win" || m.Result == "black_win" || m.Result == "draw") &&
                 EF.Functions.JsonContains(p.LineupSnapshot, heroInLineup)
             select new { m.Id, m.CreatedAt, m.StartedAt, m.EndedAt, m.EndReason, m.Result, p.Side, p.LineupSnapshot })
@@ -117,7 +117,7 @@ public sealed partial class AdminAnalyticsService
                         ?? participantBySide.GetValueOrDefault((x.Id, "black"))?.BotConfig)?.Difficulty : null);
             }).ToArray();
             return new AdminHeroMatchHistoryDto(m.Id, m.CreatedAt, m.EndedAt, duration, m.EndReason, appearances);
-        }).OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.MatchId).ToArray();
+        }).OrderByDescending(x => x.EndedAt).ThenByDescending(x => x.MatchId).ToArray();
 
         var all = matches.SelectMany(m => m.Appearances).ToArray();
         IEnumerable<AdminHeroSituationDto> Group(string dimension, Func<AdminHeroMatchAppearanceDto, string> key) =>
@@ -136,10 +136,10 @@ public sealed partial class AdminAnalyticsService
         var companionSkills = skills.Select(x => new AdminHeroCompanionSkillDto(
             x.Id, skillMetadata.GetValueOrDefault(x.Id)?.Code, skillMetadata.GetValueOrDefault(x.Id)?.Name, x.Selections)).ToArray();
 
-        var window = matches.Where(x => after is not { } bound || x.CreatedAt < bound.At ||
-            (x.CreatedAt == bound.At && x.MatchId.CompareTo(bound.Id) < 0)).Take(limit + 1).ToArray();
+        var window = matches.Where(x => after is not { } bound || x.EndedAt < bound.At ||
+            (x.EndedAt == bound.At && x.MatchId.CompareTo(bound.Id) < 0)).Take(limit + 1).ToArray();
         var history = window.Take(limit).ToArray();
-        var next = window.Length > limit ? CursorCodec.Format(history[^1].CreatedAt, history[^1].MatchId) : null;
+        var next = window.Length > limit ? CursorCodec.Format(history[^1].EndedAt!.Value, history[^1].MatchId) : null;
         var wins = all.Count(x => x.Outcome == "win");
         return new(heroId, hero.Name, hero.ClassCode, normalizedMode, start, end, matches.Length, all.Length,
             wins, all.Count(x => x.Outcome == "draw"), all.Count(x => x.Outcome == "loss"), WinRate(wins, all.Length),

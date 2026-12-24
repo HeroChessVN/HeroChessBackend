@@ -79,7 +79,7 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
         if (mode == "ranked")
         {
             var teamsDay = Assert.Single(balance.TeamTrend!);
-            Assert.Equal(("2100-01-01", 16), (teamsDay.Day, teamsDay.Lineups));
+            Assert.Equal(("2100-01-02", 16), (teamsDay.Day, teamsDay.Lineups));
             var carriedSkill = teamsDay.Equipped[shield.Id];
             var usedSkill = teamsDay.Activated[shield.Id];
             Assert.Equal((16, 8), (carriedSkill.Uses, carriedSkill.Wins));
@@ -87,7 +87,7 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
             foreach (var faction in balance.Factions)
                 Assert.Equal((faction.Matches, faction.Wins), (teamsDay.Factions[faction.FactionCode].Uses, teamsDay.Factions[faction.FactionCode].Wins));
             var dayCounts = Assert.Single(balance.HeroTrend!);
-            Assert.Equal(("2100-01-01", 16), (dayCounts.Day, dayCounts.Lineups));
+            Assert.Equal(("2100-01-02", 16), (dayCounts.Day, dayCounts.Lineups));
             var counts = dayCounts.Heroes[hero.Id];
             Assert.Equal((16, 0, 0), (counts.Picks, counts.ExclusiveMatches, counts.ExclusiveWins));
         }
@@ -166,7 +166,7 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
         if (mode == "ranked")
         {
             var rankedDay = Assert.Single(ranked.RankedTrend!);
-            Assert.Equal(new DateOnly(2100, 1, 1), rankedDay.Day);
+            Assert.Equal(new DateOnly(2100, 1, 2), rankedDay.Day);
             var won = await service.RankedHistoryAsync(start, start.AddDays(1), 2, default, true, "win");
             Assert.Equal(rankedDay, Assert.Single(won.RankedTrend!));
         }
@@ -186,12 +186,12 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
             Assert.Equal(black.Id, Assert.Single(comparedLosses).Id);
             Assert.Equal(0, Assert.Single(comparedLosses[0].Days).Wins);
         }
-        Assert.Empty(await service.PlayerComparisonAsync(start.AddMinutes(1), start.AddDays(1), mode, null, default));
+        Assert.Empty(await service.PlayerComparisonAsync(start, start.AddMinutes(1), mode, null, default));
         var playerDay = Assert.Single(personal.PlayerTrend!);
-        Assert.Equal((new DateOnly(2100, 1, 1), 8, 8, 8), (playerDay.Day, playerDay.Matches, playerDay.Wins, playerDay.Decided));
+        Assert.Equal((new DateOnly(2100, 1, 2), 8, 8, 8), (playerDay.Day, playerDay.Matches, playerDay.Wins, playerDay.Decided));
         var filteredPlayer = await service.PlayerHistoryAsync(red.Id, start, start.AddDays(1), 1, default, "win", mode);
         Assert.Equal(playerDay, Assert.Single(filteredPlayer.PlayerTrend!));
-        Assert.Empty((await service.PlayerHistoryAsync(red.Id, start.AddMinutes(1), start.AddDays(1), 1, default)).PlayerTrend!);
+        Assert.Empty((await service.PlayerHistoryAsync(red.Id, start, start.AddMinutes(1), 1, default)).PlayerTrend!);
         Assert.Equal(red.DisplayName, personal.PlayerName);
         Assert.Equal(red.Uid, personal.PlayerUid);
         Assert.All(personal.Items, game =>
@@ -229,7 +229,7 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
             Assert.Equal(0, (await Filter(null, "no-such-player")).Total);
             await Assert.ThrowsAsync<ApiException>(() => Filter("bad", null));
             var dayStats = Assert.Single(history.Trend!);
-            Assert.Equal(new DateOnly(2100, 1, 1), dayStats.Day);
+            Assert.Equal(new DateOnly(2100, 1, 2), dayStats.Day);
             Assert.Equal((16, 16, 0, 0), (dayStats.Lineups, dayStats.Picks, dayStats.Wins, dayStats.Decided));
             Assert.Empty((await Filter(null, null, true)).Trend!);
             var redStats = Assert.Single((await Filter("win", red.Uid)).Trend!);
@@ -412,9 +412,9 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
             Assert.Equal(8, bots.BotMatches); Assert.Equal(8, bots.PlayerWins);
             Assert.Equal("unknown", Assert.Single(bots.ByDifficulty).Difficulty);
             var dailyBot = Assert.Single(bots.DifficultyTrend);
-            Assert.Equal(("2100-01-01", "unknown", 8, 8),
+            Assert.Equal(("2100-01-02", "unknown", 8, 8),
                 (dailyBot.Day, dailyBot.Difficulty, dailyBot.Matches, dailyBot.PlayerWins));
-            Assert.Empty((await service.BotAnalyticsAsync(start.AddMinutes(1), start.AddDays(1), default)).DifficultyTrend);
+            Assert.Empty((await service.BotAnalyticsAsync(start, start.AddMinutes(1), default)).DifficultyTrend);
         }
         // Midnight in Vietnam: registration on this date seven days earlier belongs to this cohort.
         await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -434,7 +434,7 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
         if (mode == "ranked")
         {
             var missing = new GameMatch { Id = Guid.NewGuid(), Mode = mode, Status = "completed", RulesetId = rule.Id,
-                CreatedAt = start.AddMinutes(2), StartedAt = start.AddMinutes(2), EndedAt = start.AddMinutes(4),
+                CreatedAt = start.AddDays(1).AddSeconds(-10), StartedAt = start.AddDays(1).AddSeconds(-10), EndedAt = start.AddDays(1).AddMinutes(2),
                 Result = "red_win", EndReason = "checkmate" };
             db.Matches.Add(missing);
             foreach (var side in new[] { "red", "black" })
@@ -442,11 +442,11 @@ public sealed class AdminAnalyticsReadTests(HeroChessFactory factory) : IClassFi
                     PlayerId = side == "red" ? red.Id : black.Id, ParticipantType = "human",
                     LineupSnapshot = JsonDocument.Parse("{}") });
             await db.SaveChangesAsync();
-            var full = await service.RankedHistoryAsync(start, start.AddDays(1), 1, default);
+            var full = await service.RankedHistoryAsync(start, start.AddDays(2), 1, default);
             var nextDay = full.RankedTrend!.Last();
-            Assert.Equal((new DateOnly(2100, 1, 2), 1, 0, 0), (nextDay.Day, nextDay.Matches, nextDay.Decided, nextDay.Wins));
+            Assert.Equal((new DateOnly(2100, 1, 3), 1, 0, 0), (nextDay.Day, nextDay.Matches, nextDay.Decided, nextDay.Wins));
             Assert.Equal(9, full.Total);
-            Assert.Equal(8, (await service.RankedHistoryAsync(start, start.AddDays(1), 1, default, true)).Total);
+            Assert.Equal(8, (await service.RankedHistoryAsync(start, start.AddDays(2), 1, default, true)).Total);
         }
     }
 }

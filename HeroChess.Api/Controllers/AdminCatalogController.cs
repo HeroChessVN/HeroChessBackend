@@ -75,13 +75,18 @@ public sealed class AdminCatalogController(AdminCatalogService catalog, ICurrent
     public async Task<ActionResult<AdminHeroDetailDto>> HeroDetail(Guid id, CancellationToken ct = default) =>
         Ok(await catalog.HeroDetailAsync(id, ct));
 
-    // CreateHero: Tạo hero mới.
+    // CreateHero: Tạo hero mới. Đặt giá hoặc mở bán cần quyền cửa hàng.
     // API: POST /api/v1/admin/heroes.
     // Luồng: AdminCatalogController.CreateHero → AdminCatalogService.CreateHeroAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
     [HttpPost("heroes")]
     [Authorize(Policy = AccountPolicies.HeroWrite)]
-    public async Task<ActionResult<AdminHeroDto>> CreateHero(AdminHeroUpsertRequest request, CancellationToken ct = default) =>
-        Ok(await catalog.CreateHeroAsync(current.UserId, request, ct));
+    public async Task<ActionResult<AdminHeroDto>> CreateHero(AdminHeroUpsertRequest request, CancellationToken ct = default)
+    {
+        if ((request.CoinPrice is not null || request.IsInShop == true) &&
+            !(await authorization.AuthorizeAsync(User, AccountPolicies.ShopWrite)).Succeeded)
+            return Forbid();
+        return Ok(await catalog.CreateHeroAsync(current.UserId, request, ct));
+    }
 
     // UpdateHero: Sửa thông tin hero (đổi giá cần thêm quyền quản lý cửa hàng).
     // API: PATCH /api/v1/admin/heroes/{id:guid}.
@@ -90,7 +95,8 @@ public sealed class AdminCatalogController(AdminCatalogService catalog, ICurrent
     [Authorize(Policy = AccountPolicies.HeroWrite)]
     public async Task<ActionResult<AdminHeroDto>> UpdateHero(Guid id, AdminHeroUpdateRequest request, CancellationToken ct = default)
     {
-        if (request.CoinPrice is not null && !(await authorization.AuthorizeAsync(User, AccountPolicies.ShopWrite)).Succeeded)
+        if ((request.CoinPrice is not null || request.IsInShop.HasValue) &&
+            !(await authorization.AuthorizeAsync(User, AccountPolicies.ShopWrite)).Succeeded)
             return Forbid();
         return Ok(await catalog.UpdateHeroAsync(current.UserId, id, request, ct));
     }

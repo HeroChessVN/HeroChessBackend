@@ -35,7 +35,7 @@ public sealed partial class AdminAnalyticsService
                        m.result = CASE p.side WHEN 'red' THEN 'black_win' WHEN 'black' THEN 'red_win' END AS lost
                 FROM hero_chess.game_match m JOIN hero_chess.match_participant p ON p.match_id = m.id
                 JOIN hero_chess.user_account u ON u.id = p.player_id AND u.role = 'player' AND NOT u.is_guest
-                WHERE m.status = 'completed' AND p.participant_type = 'human' AND m.ended_at >= {since} AND m.ended_at < {end}
+                WHERE m.status = 'completed' AND p.participant_type = 'human' AND m.ended_at >= {since} AND m.ended_at <= {end}
             ), heroes AS (
                 SELECT s.prior, h.id, h.name, count(*) AS picks, count(*) FILTER (WHERE s.won) AS wins,
                        count(*) FILTER (WHERE s.lost) AS losses
