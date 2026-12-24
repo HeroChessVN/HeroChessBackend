@@ -25,15 +25,22 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
             .GroupBy(x => 1).Select(g => new { Total = g.Count(), Enabled = g.Count(x => x.IsEnabled), Shop = g.Count(x => x.IsInShop && x.IsEnabled) })
             .SingleOrDefaultAsync(ct);
         ValidateRange(from, to);
-        var query = db.Matches.AsNoTracking();
-        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value.ToUniversalTime());
-        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value.ToUniversalTime());
+        var query = AdminMatchService.InRange(db.Matches.AsNoTracking(), from, to);
         var matches = await query.GroupBy(x => 1).Select(g => new { Total = g.Count(), Completed = g.Count(x => x.Status == "completed"),
             Ranked = g.Count(x => x.Mode == "ranked"), Bot = g.Count(x => x.Mode == "bot"), Active = g.Count(x => x.Status == "active") }).SingleOrDefaultAsync(ct);
         var balance = await db.Wallets.SumAsync(x => (long?)x.Balance, ct) ?? 0;
         var admins = await db.Admins.CountAsync(x => x.AdminDeletedAt == null, ct);
         return new(totalPlayers, activePlayers, totalPlayers - activePlayers, heroes?.Total ?? 0, heroes?.Enabled ?? 0, heroes?.Shop ?? 0,
             matches?.Total ?? 0, matches?.Completed ?? 0, matches?.Ranked ?? 0, matches?.Bot ?? 0, matches?.Active ?? 0, balance, admins, clock.GetUtcNow());
+    }
+
+    private IQueryable<GameMatch> CompletedMatches(string? mode, DateTimeOffset? from, DateTimeOffset? to)
+    {
+        var query = db.Matches.AsNoTracking().Where(m => m.Status == "completed" && m.EndedAt != null);
+        if (mode != null) query = query.Where(m => m.Mode == mode);
+        if (from.HasValue) query = query.Where(m => m.EndedAt >= from.Value.ToUniversalTime());
+        if (to.HasValue) query = query.Where(m => m.EndedAt <= to.Value.ToUniversalTime());
+        return query;
     }
 
     private sealed class TeamDay
@@ -56,10 +63,8 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
         var normalized = mode.Trim().ToLowerInvariant();
         ValidateRange(from, to);
         if (normalized is not ("ranked" or "bot")) throw new ApiException(400, "INVALID_MODE", "mode must be 'ranked' or 'bot'.");
-        var query = db.Matches.AsNoTracking().Where(x => x.Mode == normalized && x.Status == "completed");
-        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value.ToUniversalTime());
-        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value.ToUniversalTime());
-        var matches = await query.Select(x => new { x.Id, x.CreatedAt, x.StartedAt, x.EndedAt, x.Result, x.RulesetId }).ToListAsync(ct);
+        var query = CompletedMatches(normalized, from, to);
+        var matches = await query.Select(x => new { x.Id, x.StartedAt, x.EndedAt, x.Result, x.RulesetId }).ToListAsync(ct);
         var matchIds = matches.Select(x => x.Id).ToArray();
         var participants = matchIds.Length == 0 ? [] : await db.MatchParticipants.AsNoTracking().Where(x => matchIds.Contains(x.MatchId)).ToListAsync(ct);
         var byMatch = participants.GroupBy(x => x.MatchId).ToDictionary(g => g.Key, g => g.ToList());
@@ -114,14 +119,14 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
             TeamDay? teamDay = null;
             if (activated != null)
             {
-                var day = DateOnly.FromDateTime(match.CreatedAt.UtcDateTime.AddHours(7));
+                var day = DateOnly.FromDateTime(match.EndedAt!.Value.UtcDateTime.AddHours(7));
                 if (!dailyTeams.TryGetValue(day, out teamDay)) dailyTeams[day] = teamDay = new();
                 teamDay.Lineups += human.Count;
             }
             Dictionary<Guid, AdminHeroDayCountsDto>? dailyCounts = null;
             if (includeHeroTrend && normalized == "ranked")
             {
-                var day = DateOnly.FromDateTime(match.CreatedAt.UtcDateTime.AddHours(7));
+                var day = DateOnly.FromDateTime(match.EndedAt!.Value.UtcDateTime.AddHours(7));
                 var previous = dailyHeroes.GetValueOrDefault(day);
                 dailyCounts = previous.Counts ?? [];
                 dailyHeroes[day] = (previous.Lineups + human.Count, dailyCounts);
@@ -246,10 +251,8 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
     public async Task<AdminBotAnalyticsDto> BotAnalyticsAsync(DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct)
     {
         ValidateRange(from, to);
-        var query = db.Matches.AsNoTracking().Where(x => x.Mode == "bot" && x.Status == "completed");
-        if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value.ToUniversalTime());
-        if (to.HasValue) query = query.Where(x => x.CreatedAt <= to.Value.ToUniversalTime());
-        var matches = await query.Select(x => new { x.Id, x.Result, x.RulesetId, x.CreatedAt }).ToListAsync(ct);
+        var query = CompletedMatches("bot", from, to);
+        var matches = await query.Select(x => new { x.Id, x.Result, x.RulesetId, x.EndedAt }).ToListAsync(ct);
         var matchIds = matches.Select(x => x.Id).ToArray();
         var participants = matchIds.Length == 0 ? [] : await db.MatchParticipants.AsNoTracking().Where(x => matchIds.Contains(x.MatchId))
             .Select(x => new { x.MatchId, x.ParticipantType, x.Side, x.BotConfig }).ToListAsync(ct);
@@ -271,7 +274,7 @@ public sealed partial class AdminAnalyticsService(AppDbContext db, TimeProvider 
             if (outcome is null) continue;
             if (outcome == "win") botWins++; else if (outcome == "draw") draws++; else playerWins++;
             var difficulty = BotConfiguration.Client(bot.BotConfig)?.Difficulty ?? "unknown";
-            var day = DateOnly.FromDateTime(match.CreatedAt.UtcDateTime.AddHours(7));
+            var day = DateOnly.FromDateTime(match.EndedAt!.Value.UtcDateTime.AddHours(7));
             var counts = daily.GetValueOrDefault((day, difficulty));
             daily[(day, difficulty)] = (counts.Matches + 1, counts.PlayerWins + (outcome == "loss" ? 1 : 0));
             var current = byDifficulty.GetValueOrDefault(difficulty);
