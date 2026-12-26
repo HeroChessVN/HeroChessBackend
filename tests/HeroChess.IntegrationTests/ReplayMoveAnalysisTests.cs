@@ -14,6 +14,19 @@ namespace HeroChess.IntegrationTests;
 public sealed partial class MatchFlowTests
 {
     [Fact]
+    public void ImpossibleReplayMoveCannotProduceAdviceOrChangeSnapshot()
+    {
+        var state = new GameState { SideToMove = Side.Red };
+        state.Pieces.AddRange([BotDifficultyTests.Piece(PieceClass.General, Side.Red, 3, 0, 0),
+            BotDifficultyTests.Piece(PieceClass.General, Side.Black, 5, 9, 0)]);
+        var before = GameJson.Element(state);
+        var invalid = GameJson.Element(new { type = "move", pieceId = Guid.Empty, to = new { x = 4, y = 0 } });
+        Assert.Throws<InvalidDataException>(() => BotDifficultyTests.Engine().AnalyseReplayMove(state, invalid,
+            BotDifficultyTests.Rules(), BotDifficultyTests.Lineups(), default));
+        Assert.True(JsonElement.DeepEquals(before, GameJson.Element(state)));
+    }
+
+    [Fact]
     public async Task Replay_persists_completed_endgame_once_for_both_players()
     {
         var red = await CreatePlayerWithLineup();

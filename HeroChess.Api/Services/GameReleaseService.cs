@@ -100,7 +100,9 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
             return AdminDto(row);
         }
-        catch (Npgsql.PostgresException error) when (error.SqlState == Npgsql.PostgresErrorCodes.SerializationFailure)
+        // EF can wrap PostgreSQL 40001 while the second import waits for FOR UPDATE.
+        catch (Exception error) when (error.GetBaseException() is Npgsql.PostgresException
+            { SqlState: Npgsql.PostgresErrorCodes.SerializationFailure })
         {
             throw new ApiException(409, "STALE_REVISION", "The catalog or draft changed during import. Reload and try again.");
         }

@@ -135,6 +135,51 @@ public sealed class RiverSnareTests
     }
 
     [Fact]
+    public void QuangTrungCannotCaptureShieldedPieceOrJumpPastIt()
+    {
+        var king = new PieceState { PieceId = Guid.NewGuid(), Class = PieceClass.General, Side = Side.Black,
+            Position = new(1, 5), TraitImplementationKey = SkillKeys.QuangTrungSpecialMove };
+        king.TraitState[SkillKeys.QuangTrungCooldownKey] = 1;
+        var target = Piece(PieceClass.Soldier, Side.Red, 2, 5);
+        var state = new GameState { SideToMove = Side.Black, Pieces = [king, target, Piece(PieceClass.General, Side.Red, 3, 0)] };
+        Assert.Contains(_engine.GenerateQuangTrungSpecialMoves(state, king.PieceId), m => m.CapturedPieceId == target.PieceId);
+        target.Effects.Add(new(SkillKeys.ShieldEffect, null, 2));
+        Assert.DoesNotContain(_engine.GenerateQuangTrungSpecialMoves(state, king.PieceId), m => m.To.Y == 5 && m.To.X > 1);
+        state.ForecastReview = new(Side.Black, 1);
+        var move = new MoveAction(king.PieceId, new(2, 5));
+        Assert.Equal("TURN_ALREADY_COMMITTED", _engine.ApplyHeroSpecialMove(state, move).Error!.Code);
+        Assert.Equal("TURN_ALREADY_COMMITTED", _engine.ApplyMove(state, move).Error!.Code);
+    }
+
+    [Fact]
+    public void FinishedMatchRejectsMoveWithoutChangingBoard()
+    {
+        var king = Piece(PieceClass.General, Side.Red, 4, 0);
+        var state = new GameState { Pieces = [king], Result = "draw", SideToMove = Side.Red };
+        var result = _engine.ApplyMove(state, new(king.PieceId, new(4, 1)));
+        Assert.Equal("MATCH_ENDED", result.Error!.Code);
+        Assert.Same(state, result.State);
+    }
+
+    [Theory]
+    [InlineData(0, "INVALID_HERO_SKILL_CONFIG")]
+    [InlineData(-1, "INVALID_HERO_SKILL_CONFIG")]
+    [InlineData(3, "ILLEGAL_HERO_MOVE")]
+    public void QuangTrungRejectsBadTimingOrDiagonalDash(int cooldownTurns, string expected)
+    {
+        var king = new PieceState { PieceId = Guid.NewGuid(), Class = PieceClass.General, Side = Side.Black,
+            Position = new(1, 5), TraitImplementationKey = SkillKeys.QuangTrungSpecialMove,
+            TraitParameters = System.Text.Json.JsonSerializer.SerializeToElement(new { cooldownTurns, maxSteps = 3 }) };
+        king.TraitState[SkillKeys.QuangTrungCooldownKey] = 1;
+        var state = new GameState { SkillTimingVersion = 2, SideToMove = Side.Black,
+            Pieces = [king, Piece(PieceClass.General, Side.Red, 3, 0)] };
+        var result = _engine.ApplyHeroSpecialMove(state, new(king.PieceId, new(2, 6)));
+        Assert.Equal(expected, result.Error!.Code);
+        Assert.Same(state, result.State);
+        Assert.Equal(1, king.TraitState[SkillKeys.QuangTrungCooldownKey]);
+    }
+
+    [Fact]
     public void Quang_trung_active_movement_stops_at_the_snare_and_still_starts_cooldown()
     {
         var king = new PieceState { PieceId = Guid.NewGuid(), Class = PieceClass.General, Side = Side.Black,

@@ -467,6 +467,22 @@ public sealed class EffectModelTests
     }
 
     [Fact]
+    public void OldSnapshotPreservesMatchIdentityAndInitializesEffectsOnce()
+    {
+        var legacy = new GameState { StateSchemaVersion = 2, RulesetCode = "legacy", ContentVersion = "original",
+            TurnIndex = 11, CountedActions = 9, SideToMove = Side.Black, Version = 17 };
+        var migrated = StateSchemaUpgrade.UpgradeToCurrent(legacy);
+        Assert.Equal(StateSchemaUpgrade.CurrentVersion, migrated.StateSchemaVersion);
+        Assert.Equal(("legacy", "original", 11, 9, Side.Black, 17),
+            (migrated.RulesetCode, migrated.ContentVersion, migrated.TurnIndex, migrated.CountedActions, migrated.SideToMove, migrated.Version));
+        Assert.Empty(migrated.EffectInstances);
+        Assert.Empty(migrated.ProcessedTurns[Side.Black]);
+        Assert.Empty(migrated.ProcessedTurns[Side.Red]);
+        Assert.Same(migrated, StateSchemaUpgrade.UpgradeToCurrent(migrated));
+        Assert.Equal(2, legacy.StateSchemaVersion);
+    }
+
+    [Fact]
     public void StateSchemaUpgrade_v3_to_v4_preserves_existing_fields()
     {
         var v3State = new GameState

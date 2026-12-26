@@ -47,6 +47,37 @@ public sealed class ArmyDeploymentTests
             e => e.Code == "CLASS_COUNT_SOLDIER");
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(11)]
+    [InlineData(1000000)]
+    public void RejectOutOfRangePieceCost(int sp)
+    {
+        var army = Minimum();
+        army[1] = army[1] with { SetupPoints = sp };
+        Assert.Contains(new ArmyDeploymentError("HERO_SP_OUT_OF_RANGE", 2), ArmyDeployment.Validate(army, 50, 10));
+    }
+
+    [Fact]
+    public void DuplicateAdvisorFailsEvenWithoutHistoricalIdentity()
+    {
+        var army = Minimum();
+        army[2] = army[2] with { HeroId = army[1].HeroId };
+        foreach (var draft in new[] { true, false })
+            Assert.Equal(new int?[] { 2, 3 }, ArmyDeployment.Validate(army, 50, 10, draft)
+                .Where(x => x.Code == "DUPLICATE_HERO").Select(x => x.EntryNo));
+    }
+
+    [Fact]
+    public void OnlyDraftMayOmitDeploymentCoordinates()
+    {
+        var army = Minimum();
+        army[6] = army[6] with { Position = null };
+        Assert.Empty(ArmyDeployment.Validate(army, 50, 10, draft: true));
+        Assert.Equal(new ArmyDeploymentError("POSITION_REQUIRED", 7), Assert.Single(ArmyDeployment.Validate(army, 50, 10)));
+    }
+
     private static List<ArmyEntry> Minimum()
     {
         var pawn = Guid.NewGuid();

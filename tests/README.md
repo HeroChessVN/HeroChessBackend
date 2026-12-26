@@ -25,10 +25,12 @@ Open the run's **Build and test backend** job for execution logs. Download **bac
 
 - `rules/rules.trx` and `rules/rules.html`: individual Rules test results.
 - `api/api.trx` and `api/api.html`: individual API, policy and algorithm test results.
-- `frontend.xml` contains Node JUnit cases from `frontend/src/*.test.js`.
+- `frontend.xml` contains Node JUnit cases from `frontend/src/*.test.js` and `tests/web/*.test.mjs`.
+- `by-rule.csv` indexes tests by rule. `workbook-links.csv` cross-references Report 5 scenarios with API test methods. See [version boundaries and evidence](../docs/implementation/ci-rule-mapping-vi.md).
 - `summary.md` and `test-cases.csv` contain suite totals, feature/test names, known BR links, outcomes, durations in seconds, SHA, run URL and source files. Empty BR cells require manual mapping. Local runs with uncommitted changes are labelled.
 - `rules/**/*.cobertura.xml` and `api/**/*.cobertura.xml` measure .NET line coverage per assembly in each run. Overlapping assemblies must not be added together. Use the rates in the summary independently.
-- The Army v2 search benchmark runs separately on every build. Five additional long bot evaluations share `Category=Benchmark`. Select **Run five extended bot benchmarks** on manual dispatch to include them. A missing benchmark is not a passed test. Keep performance evidence separate from functional totals.
+- The Army v2 search benchmark runs separately on every build. Enable `run_benchmarks` on manual dispatch for all seven benchmarks, including six extended evaluations. Keep performance evidence separate from functional totals.
+- Enable `run_smoke` on manual dispatch to start a local API on a separate disposable database. Inspect the four logs in `smoke/` for HTTP, WebSocket, ranking history and mixed load.
 - `run.md`: tested commit, workflow-run URL, attempt and UTC timestamp.
 - `dotnet-info.txt`: SDK/runtime and runner environment details.
 

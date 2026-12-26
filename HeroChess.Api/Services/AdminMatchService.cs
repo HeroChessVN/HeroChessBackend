@@ -68,10 +68,12 @@ public sealed class AdminMatchService(AppDbContext db)
     public async Task<IReadOnlyList<AdminMatchActionDto>> ActionsAsync(Guid matchId, int afterSequence, int limit, CancellationToken ct)
     {
         limit = Math.Clamp(limit, 1, 500);
-        return await db.MatchActions.AsNoTracking().Where(x => x.MatchId == matchId && x.SequenceNo > afterSequence)
+        var page = await db.MatchActions.AsNoTracking().Where(x => x.MatchId == matchId && x.SequenceNo > afterSequence)
             .OrderBy(x => x.SequenceNo).Take(limit)
-            .Select(x => new AdminMatchActionDto(x.SequenceNo, x.Kind, x.ActorSide,
-                x.RequestPayload.RootElement.Clone(), x.ResolvedEvents.RootElement.Clone(), x.CommittedAt)).ToListAsync(ct);
+            .Select(x => new { x.SequenceNo, x.Kind, x.ActorSide, x.RequestPayload, x.ResolvedEvents, x.CommittedAt })
+            .ToListAsync(ct);
+        return page.Select(x => new AdminMatchActionDto(x.SequenceNo, x.Kind, x.ActorSide,
+            x.RequestPayload.RootElement.Clone(), x.ResolvedEvents.RootElement.Clone(), x.CommittedAt)).ToArray();
     }
 
     // BuildMatchesAsync: Dựng DTO trận kèm hai phe, số hành động và số quân mỗi phe.

@@ -13,6 +13,22 @@ namespace HeroChess.Rules.Tests;
 public sealed class TurnLifecycleTests
 {
     [Fact]
+    public void EffectSurvivesCreationAndExpiresExactlyOnce()
+    {
+        var state = new GameState { SkillTimingVersion = 2, TurnIndex = 8 };
+        state.EffectInstances.Add(new EffectInstance { CreatedAtTurn = 7, RemainingDuration = 1,
+            State = EffectStateValue.Active, Creator = Side.Red, Code = "test.boundary" });
+        var created = TurnLifecycle.Apply(state, Side.Black);
+        Assert.Empty(created.ExpiredEffects);
+        Assert.Equal(1, Assert.Single(created.State.EffectInstances).RemainingDuration);
+        created.State.TurnIndex++;
+        var expired = TurnLifecycle.Apply(created.State, Side.Red);
+        Assert.Equal("test.boundary", Assert.Single(expired.ExpiredEffects).Code);
+        expired.State.TurnIndex++;
+        Assert.Empty(TurnLifecycle.Apply(expired.State, Side.Black).ExpiredEffects);
+    }
+
+    [Fact]
     public void Shared_lifecycle_advances_timers_without_transferring_or_cancelling_area_snapshots()
     {
         var state = EmptyState();

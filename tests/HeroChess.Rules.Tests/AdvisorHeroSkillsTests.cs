@@ -37,6 +37,8 @@ public sealed class AdvisorHeroSkillsTests
     [InlineData("cooldown", "SKILL_ON_COOLDOWN")]
     [InlineData("not-general", "INVALID_TARGET")]
     [InlineData("dead", "INVALID_TARGET")]
+    [InlineData("missing-target", "INVALID_TARGET")]
+    [InlineData("missing-source", "HERO_SKILL_NOT_AVAILABLE")]
     [InlineData("enemy", "INVALID_TARGET")]
     public void Invalid_swap_keeps_the_original_position(string scenario, string error)
     {
@@ -53,7 +55,8 @@ public sealed class AdvisorHeroSkillsTests
             case "dead": general.Status = PieceStatus.Captured; break;
             case "enemy": target = state.Pieces.Single(p => p.Side == Side.Black).PieceId; break;
         }
-        var result = AdvisorHeroSkills.Execute(state, Side.Red, hero.PieceId, SkillKeys.LeLaiSwapGeneral, Target(target));
+        var result = AdvisorHeroSkills.Execute(state, Side.Red, scenario == "missing-source" ? Guid.Empty : hero.PieceId,
+            SkillKeys.LeLaiSwapGeneral, scenario == "missing-target" ? default : Target(target));
         Assert.False(result.Accepted);
         Assert.Equal(error, result.Error!.Code);
         Assert.Same(state, result.State);

@@ -333,6 +333,15 @@ public sealed partial class UserMigrationTests
                 await Send<MatchCommandResultDto>(second, HttpMethod.Post, "/matches/" + customId + "/commands",
                     new MatchCommandRequest(Guid.NewGuid(), played.Snapshot.Version, JsonSerializer.SerializeToElement(new { type = "resign" }, json)));
                 var replay = await Send<ReplayPageDto>(first, HttpMethod.Get, "/matches/" + customId + "/replay");
+                var inspect = "/admin/matches/" + customId;
+                var detail = await Send<AdminMatchDetailDto>(admin, HttpMethod.Get, inspect);
+                Assert.Equal(customId, detail.Match.Id);
+                Assert.Equal(2, detail.Lineups.Count);
+                Assert.True(detail.HasReplay);
+                var actions = await Send<AdminMatchActionDto[]>(admin, HttpMethod.Get, inspect + "/actions?afterSequence=0&limit=1");
+                Assert.Equal(1, Assert.Single(actions).SequenceNo);
+                foreach (var endpoint in new[] { inspect, inspect + "/actions" })
+                    Assert.Equal(HttpStatusCode.Forbidden, (await first.GetAsync("/api/v1" + endpoint)).StatusCode);
                 Assert.Equal("black", replay.Entries[0].StateAfter.GetProperty("sideToMove").GetString());
                 Assert.Equal("black", replay.Entries[1].ActorSide);
                 var third = await Send<AdminGameReleaseDto>(admin, HttpMethod.Post, "/admin/game-releases", new CreateGameReleaseRequest("http-v4"));

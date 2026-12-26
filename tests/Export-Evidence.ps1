@@ -8,19 +8,16 @@ if ($env:GITHUB_RUN_ID) {
 } elseif (git status --porcelain) { $commit += ' + local changes' }
 
 # Only assign codes for verified tests. A runner case is not a workbook ID.
-$rules = @{
-    ArmyV2HttpFlowPinsSelectingReleaseAndSettlesDifferentArmies = 'BR-DEP-12, BR-DEP-13'
-    Workshop_shares_one_character_and_biography_across_piece_classes = 'BR-HERO-01'
-    Workshop_validates_traits_and_keeps_unmodelled_heroes_in_admin = 'BR-HERO-03, BR-HERO-06'
-    Hero_editor_requires_identity_checks_models_and_saves_flags_sp_and_explicit_clears = 'BR-HERO-02, BR-HERO-03'
-    Shared_traits_are_split_without_changing_behavior_and_cannot_be_reused_by_another_hero = 'BR-HERO-06'
-    MovementAndActiveTraitsMustMatchTheirPieceClass = 'BR-HERO-06'
-    Swap_works_across_the_palace_without_consuming_effects_or_mutating_the_input = 'BR-ADV-04, BR-ADV-05'
-    Invalid_swap_keeps_the_original_position = 'BR-ADV-04'
-    Palace_step_adds_orthogonal_moves_but_still_respects_root_and_self_check = 'BR-ADV-03, BR-ADV-06'
-    Advisor_moves_one_diagonal_step_inside_palace = 'BR-ADV-02'
-    FourRowDeploymentReservesPalaceCenterOnlyDuringSetup = 'BR-DEP-11'
-    ReadyRequiresBothMinimumsButDraftOnlyChecksUpperLimit = 'BR-DEP-12, BR-DEP-13'
+$rules = Import-PowerShellDataFile "$PSScriptRoot/BusinessRules.psd1"
+$references = Import-Csv "$PSScriptRoot/report5-references.csv"
+$apiLinks = @{}
+$seen = @{}
+function Resolve-Rule([string]$name) {
+    if ($rules.ContainsKey($name)) {
+        $seen[$name] = $true
+        return $rules[$name]
+    }
+    return ''
 }
 $rows = @(foreach ($suite in 'rules','api','benchmark') {
     $path = "$root/$suite/$suite.trx"
@@ -34,7 +31,17 @@ $rows = @(foreach ($suite in 'rules','api','benchmark') {
         $method = $methods[$result.testId]
         $feature = ($method.className.Split('.')[-1] -replace 'Tests$','')
         if ($method.name -match 'replay') { $feature = 'Replay' }
-        [pscustomobject]@{ Suite=$suite; Feature=$feature; BR=$rules[$method.name]; Test=$result.testName
+        $key = $method.name
+        if ($key -eq 'InvalidEquipmentCannotReplaceSavedArmy' -and $result.testName -match '(DUPLICATE_SKILL|INVALID_SKILL_SLOTS|COSMETIC_NOT_OWNED)') {
+            $key += ':' + $Matches[1]
+        }
+        $br = Resolve-Rule $key
+        if ($suite -eq 'api') {
+            $methodId = "$($method.className.Split('.')[-1]).$($method.name)"
+            if (!$apiLinks.ContainsKey($methodId)) { $apiLinks[$methodId] = @() }
+            $apiLinks[$methodId] += [pscustomobject]@{ Test=$result.testName; BR=$br }
+        }
+        [pscustomobject]@{ Suite=$suite; Feature=$feature; BR=$br; Test=$result.testName
             Outcome=$result.outcome; Seconds=([timespan]$result.duration).TotalSeconds
             Commit=$commit; Run=$run; Evidence="$suite/$suite.trx" }
     }
@@ -44,11 +51,30 @@ if (Test-Path "$root/frontend.xml") {
     $rows = @($rows) + @(foreach ($case in $doc.SelectNodes('//testcase')) {
         $outcome = if ($case.SelectSingleNode('failure|error')) {'Failed'} elseif ($case.SelectSingleNode('skipped')) {'Skipped'} else {'Passed'}
         $feature = if ($case.name -match 'replay') {'Replay'} else {'Frontend'}
-        [pscustomobject]@{ Suite='frontend'; Feature=$feature; BR=''; Test=$case.name
+        [pscustomobject]@{ Suite='frontend'; Feature=$feature; BR=(Resolve-Rule $case.name); Test=$case.name
             Outcome=$outcome; Seconds=$case.time; Commit=$commit; Run=$run; Evidence='frontend.xml' }
     })
 }
 $rows | Sort-Object Suite,Feature,Test | Export-Csv "$root/test-cases.csv" -Encoding utf8BOM
+$missing = @($references | Where-Object { $_.Method -and !$apiLinks.ContainsKey($_.Method) })
+$workbook = foreach ($ref in $references) {
+    $matchesForMethod = $apiLinks[$ref.Method]
+    [pscustomobject]@{
+        CaseId=$ref.CaseId; Scope=$ref.Scope; Method=$ref.Method
+        RunnerCases=@($matchesForMethod | Where-Object Test).Count
+        RelatedBR=(($matchesForMethod.BR -split ',\s*' | Where-Object { $_ } | Sort-Object -Unique) -join ', ')
+    }
+}
+$workbook | Export-Csv "$root/workbook-links.csv" -Encoding utf8BOM
+$links = @(foreach ($row in $rows) {
+    if (!$row.BR) { continue }
+    foreach ($id in ($row.BR -split ',\s*')) {
+        if ($id -notmatch '^BR-[A-Z]+-\d+$') { throw "Invalid rule ID $id" }
+        $row | Select-Object @{n='Rule';e={$id}}, Suite, Feature, Test, Outcome, Evidence, Commit, Run
+    }
+})
+$links | Sort-Object Rule,Suite,Test | Export-Csv "$root/by-rule.csv" -Encoding utf8BOM
+$obsolete = @($rules.Keys | Where-Object { !$seen.ContainsKey($_) })
 $summary = @(
     "## Automated results for $commit"
     "$run"
@@ -63,23 +89,29 @@ $summary = @(
         "| $suite | $($group.Count) | $passed | $failed | $($group.Count-$passed-$failed) |"
     }
     ''
-    '### Line coverage by suite (do not add percentages)'
+    '### Line and branch coverage by suite (do not add percentages)'
     foreach ($suite in 'rules','api') {
         $file = Get-ChildItem "$root/$suite" -Recurse -Filter '*.cobertura.xml' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if (!$file) { "- $suite unavailable"; continue }
         [xml]$doc = Get-Content $file.FullName -Raw -Encoding UTF8
         foreach ($pkg in $doc.coverage.packages.package) {
             if ($pkg.name -in 'HeroChess.Api','HeroChess.Rules','HeroChess.Contracts') {
-                "- $suite / $($pkg.name) = $([math]::Round(100 * [double]$pkg.'line-rate',2))%"
+                "- $suite / $($pkg.name) = $([math]::Round(100 * [double]$pkg.'line-rate',2))% lines, $([math]::Round(100 * [double]$pkg.'branch-rate',2))% branches"
             }
         }
     }
     ''
     "Runner cases with a verified BR reference: $(@($rows | Where-Object BR).Count) of $($rows.Count)."
     ''
-    'See test-cases.csv. Empty BR means unmapped. Counts include individual parameter sets. Workbook automation requires separate case mapping.'
+    "Distinct rule IDs: $(@($links.Rule | Sort-Object -Unique).Count). See by-rule.csv for reverse lookup."
+    'See test-cases.csv. Empty BR means unmapped. Counts include individual parameter sets.'
+    "Report 5 references with matching API methods: $(@($workbook | Where-Object RunnerCases).Count) of $($workbook.Count). See workbook-links.csv. A method match does not certify a workbook scenario."
+    if ($missing.Count) { "Unmatched workbook references: $($missing.CaseId -join ', ')" }
+    if ($obsolete.Count) { "Unmatched test names: $($obsolete -join ', ')" }
 )
 $summary | Set-Content "$root/summary.md" -Encoding utf8
-foreach ($suite in 'rules','api','frontend') {
+foreach ($suite in 'rules','api','frontend','benchmark') {
     if ($suite -notin $rows.Suite) { throw "Missing results for $suite" }
 }
+if ($obsolete.Count -or $missing.Count) { throw "Verify stale references in summary.md" }
+if ($rows.Where({$_.Outcome -ne 'Passed'}).Count) { throw 'Failed or skipped cases in test-cases.csv' }

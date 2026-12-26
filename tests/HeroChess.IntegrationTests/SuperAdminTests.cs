@@ -69,11 +69,14 @@ public sealed partial class UserMigrationTests
                 var draftResponse = await admin.PostAsJsonAsync(path, new { version = "policy-test" });
                 draftResponse.EnsureSuccessStatusCode();
                 var draft = (await draftResponse.Content.ReadFromJsonAsync<AdminGameReleaseDto>())!;
+                await CheckDraftGuards(admin, owner, draft);
+                draft = Assert.Single((await admin.GetFromJsonAsync<AdminGameReleaseDto[]>(path))!);
                 var url = path + "/" + draft.Release.Id;
                 var four = new UpdateGameReleaseRequest(draft.Revision, new() { MaxRooks = 4 }, null, "Base", "Before limits", "2.0.0", start.Revision);
                 var original = await admin.PutAsJsonAsync(url, four);
                 original.EnsureSuccessStatusCode();
                 draft = (await original.Content.ReadFromJsonAsync<AdminGameReleaseDto>())!;
+                await CheckUnpublishableBalances(factory, admin, url, draft);
                 var first = await admin.PostAsJsonAsync(url + "/publish", new PublishGameReleaseRequest(draft.Revision, start.Revision));
                 first.EnsureSuccessStatusCode();
                 var next = await admin.PostAsJsonAsync(path, new { version = "policy-second" });
