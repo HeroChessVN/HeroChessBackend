@@ -1,4 +1,4 @@
-import { defaultLineup, lineupPayload } from '../../frontend/src/api.js';
+import { defaultLineup, lineupPayload } from '../../frontend/src/legacyLineup.js';
 // Smoke test: chạy API thật, xác minh ranking / lịch sử / chi tiết / lineup / replay trả đúng.
 const base = process.env.SMOKE_BASE || 'http://127.0.0.1:5012/api/v1';
 if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(base).hostname))

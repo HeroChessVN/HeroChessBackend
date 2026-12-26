@@ -15,6 +15,9 @@ namespace HeroChess.Api.Controllers;
 [Route("api/v1/admin/accounts")]
 public sealed class AdminAccountController(AdminAccountService accounts, ICurrentUser current) : ControllerBase
 {
+    [HttpGet("~/api/v1/admin/me")]
+    public Task<AdminAccessDto> Me(CancellationToken ct) => accounts.AccessAsync(current.UserId, ct);
+
     // Accounts: Danh sách tài khoản admin kèm quyền.
     // API: GET /api/v1/admin/accounts.
     // Luồng: AdminAccountController.Accounts → AdminAccountService.ListAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.

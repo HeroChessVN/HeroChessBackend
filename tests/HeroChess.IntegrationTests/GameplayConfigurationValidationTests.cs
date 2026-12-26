@@ -52,6 +52,26 @@ public sealed class GameplayConfigurationValidationTests
         Assert.Equal("VALUE_OUTSIDE_POLICY", GameplayConfigurationValidation.Validate(new(), policies)["heroSpMaximum"]);
     }
 
+    [Fact] public void PolicyMayExcludeCurrentValuesButMustAllowAValidConfiguration()
+    {
+        var policy = GameplayParameterDefaults.Create().ToDictionary();
+        policy["maxRooks"] = new(2, 2);
+        Assert.Empty(GameplayConfigurationValidation.ValidatePolicy(policy));
+        policy["eloKFactor"] = new(17, 47, 8);
+        policy["winnerCoinReward"] = new(1, 10, 6);
+        policy["drawCoinReward"] = new(8, 10);
+        policy["turnSeconds"] = new(1, 2, 0);
+        policy.Remove("minSoldiers");
+        var errors = GameplayConfigurationValidation.ValidatePolicy(policy);
+        Assert.Equal("INVALID_POLICY", errors["turnSeconds"]);
+        Assert.Equal("POLICY_REQUIRED", errors["minSoldiers"]);
+        policy["turnSeconds"] = new(1, 2);
+        policy["minSoldiers"] = new(1, 5);
+        errors = GameplayConfigurationValidation.ValidatePolicy(policy);
+        Assert.Equal("UNSUPPORTED_K_FACTOR", errors["eloKFactor"]);
+        Assert.Equal("DRAW_EXCEEDS_WINNER_REWARD", errors["drawCoinReward"]);
+    }
+
     [Fact] public void InvalidPolicyAndRewardAreRejected()
     {
         var policies = GameplayParameterDefaults.Create().ToDictionary(x => x.Key, x => x.Value);

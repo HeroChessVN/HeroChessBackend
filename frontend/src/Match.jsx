@@ -4,7 +4,7 @@ import { api, canPlaceStructure, skillTarget } from './api.js';
 import { replayLesson, previewMove, actionLabel, canAnalyseReplayStep, replayArrows, replayDestination, replayRatingLabel, skillNotice } from './history.js';
 import { botDifficultyLabels, endReasonLabel, modeLabel, playerAvatar, playerName, sideLabel } from './records.js';
 import MatchSelection from './MatchSelection.jsx';
-import { createMatchRefresh, mergeMatchSnapshot, syncDelay } from './matchSync.js';
+import { createMatchRefresh, mergeMatchSnapshot, pendingAfterResult, syncDelay, watchLegalActions } from './matchSync.js';
 
 const classes = { general: 'TƯỚNG', advisor: 'SĨ', elephant: 'TƯỢNG', rook: 'XE', cannon: 'PHÁO', horse: 'MÃ', soldier: 'TỐT' };
 const pointSkills = new Set(['thanh', 'rao']);
@@ -201,9 +201,9 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog: l
             refresh({ version: message.payload?.version }).catch(onError);
           }
           if (message.payload?.snapshot) accept(message.payload.snapshot);
-          if (message.type === 'match.command_accepted') setPending(previous => previous?.commandId === message.payload?.commandId ? null : previous);
+          if (message.type === 'match.command_accepted' || message.type === 'match.command_rejected')
+            setPending(previous => pendingAfterResult(previous, message.payload?.commandId));
           if (message.type === 'match.command_rejected') {
-            setPending(previous => previous?.commandId === message.payload?.commandId ? null : previous);
             setActionError(message.payload?.code === 'CELL_OCCUPIED' ? 'Ô này đang có quân hoặc vật cản. Hãy chọn ô trống.' : message.payload?.message || 'Lệnh không hợp lệ.');
           }
           if (message.payload?.resolvedEvents) setEvents(previous => [...message.payload.resolvedEvents, ...previous].slice(0, 12));
@@ -223,9 +223,7 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog: l
   useEffect(() => {
     setSelectedPiece(null); setSkillSlot(null); setTargetPoint(null); setTrapTargets([]); setHeroTargetMode(null); setTargetPieceId(null);
     if (!snapshot || snapshot.status !== 'active' || replay) { setLegal([]); return; }
-    let live = true;
-    api(token, `/matches/${matchId}/legal-actions`).then(value => { if (live) setLegal(value); }).catch(onError);
-    return () => { live = false; };
+    return watchLegalActions(api(token, `/matches/${matchId}/legal-actions`), setLegal, onError);
   }, [token, matchId, snapshot?.version, snapshot?.status, replay]);
 
   useEffect(() => {
@@ -262,7 +260,7 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog: l
     setActionError('');
     try {
       const result = await api(token, `/matches/${matchId}/commands`, { method: 'POST', body: payload });
-      setPending(null); accept(result.snapshot);
+      setPending(previous => pendingAfterResult(previous, payload.commandId)); accept(result.snapshot);
       if (payload.action.type === 'undo') setForecast(null);
       if (!result.duplicate) showSkill(result.sequenceNo, result.resolvedEvents?.find(event => skillNotice(event)));
       setEvents(previous => [...(result.resolvedEvents || []), ...previous].slice(0, 12));
@@ -275,7 +273,7 @@ export default function MatchView({ token, matchId, publicReplayPath, catalog: l
       } else {
         setActionError(error.code === 'CELL_OCCUPIED' ? 'Ô này đang có quân hoặc vật cản. Hãy chọn ô trống.' : error.message);
       }
-      if (error.status) setPending(null);
+      setPending(previous => pendingAfterResult(previous, payload.commandId, error));
       await refresh().catch(onError);
     } finally { setBusy(false); }
   }

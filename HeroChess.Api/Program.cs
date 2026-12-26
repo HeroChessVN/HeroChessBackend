@@ -182,6 +182,9 @@ app.MapGet("/health/ready", async (AppDbContext db, CancellationToken cancellati
                 AND to_regclass('hero_chess.board_cosmetic') IS NOT NULL
                 AND to_regclass('hero_chess.player_board_cosmetic') IS NOT NULL
                 AND to_regclass('hero_chess.player_board_loadout') IS NOT NULL
+                AND to_regclass('hero_chess.gameplay_parameter_policy') IS NOT NULL
+                AND EXISTS (SELECT FROM information_schema.columns
+                    WHERE table_schema='hero_chess' AND table_name='admin_permission' AND column_name='is_super_admin')
                 AND to_regclass('hero_chess.piece_cosmetic') IS NOT NULL
                 AND to_regclass('hero_chess.player_piece_cosmetic') IS NOT NULL
                 AND to_regclass('hero_chess.player_piece_loadout') IS NOT NULL

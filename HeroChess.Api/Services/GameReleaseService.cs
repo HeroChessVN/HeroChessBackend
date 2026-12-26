@@ -11,8 +11,58 @@ namespace HeroChess.Api.Services;
 public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, TimeProvider clock,
     MatchConnectionHub hub, CommandSkillRegistry skillRegistry)
 {
-    public async Task<IReadOnlyList<AdminGameReleaseDto>> ListAsync(CancellationToken ct) =>
-        (await db.GameReleases.AsNoTracking().OrderByDescending(x => x.CreatedAt).Take(100).ToArrayAsync(ct)).Select(AdminDto).ToArray();
+    public async Task<IReadOnlyList<AdminGameReleaseDto>> ListAsync(CancellationToken ct)
+    {
+        var policy = await PolicyAsync(ct);
+        var rows = await db.GameReleases.AsNoTracking().OrderByDescending(x => x.CreatedAt).Take(100).ToArrayAsync(ct);
+        return rows.Select(x => x.Status == "draft" ? AdminDto(x) with { ParameterPolicy = policy.Policy } : AdminDto(x)).ToArray();
+    }
+
+    private sealed record PolicyRow(int Revision, System.Text.Json.JsonDocument Policy);
+
+    public async Task<ParameterPolicyDto> PolicyAsync(CancellationToken ct)
+    {
+        var row = await db.Database.SqlQueryRaw<PolicyRow>(
+            """SELECT revision AS "Revision", policy AS "Policy" FROM hero_chess.gameplay_parameter_policy WHERE id=1""")
+            .SingleOrDefaultAsync(ct);
+        // Trước lần phát hành đầu tiên, bản mặc định có revision 1.
+        if (row == null) return new(1, GameplayParameterDefaults.Create());
+        var policy = Policies(row.Policy);
+        var errors = GameplayConfigurationValidation.ValidatePolicy(policy);
+        if (errors.Count > 0)
+            throw new ApiException(409, "INVALID_POLICY", "Giới hạn đã lưu không hợp lệ.", errors);
+        return new(row.Revision, policy);
+    }
+
+    private async Task<ParameterPolicyDto> LockedPolicyAsync(int? expected, CancellationToken ct)
+    {
+        await LockPublicationAsync(ct);
+        var current = await PolicyAsync(ct);
+        // Client cũ chỉ dùng được khi chính sách chưa từng thay đổi.
+        if ((expected ?? 1) != current.Revision)
+            throw new ApiException(409, "POLICY_CHANGED", "Giới hạn đã thay đổi. Tải lại và kiểm tra trước khi lưu.");
+        return current;
+    }
+
+    public async Task<ParameterPolicyDto> UpdatePolicyAsync(Guid actor, UpdateParameterPolicyRequest input, CancellationToken ct)
+    {
+        var reason = AdminValidation.RequireReason(input.Reason);
+        var errors = GameplayConfigurationValidation.ValidatePolicy(input.Policy);
+        if (errors.Count > 0) throw new ApiException(422, "INVALID_POLICY", "Kiểm tra lại giới hạn.", errors);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var before = await LockedPolicyAsync(input.ExpectedRevision, ct);
+        var after = new ParameterPolicyDto(before.Revision + 1, input.Policy);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO hero_chess.gameplay_parameter_policy(id, policy, revision, updated_by)
+            VALUES (1, {GameJson.Document(input.Policy)}, {after.Revision}, {actor})
+            ON CONFLICT (id) DO UPDATE SET policy=excluded.policy, revision=excluded.revision,
+                updated_at=now(), updated_by=excluded.updated_by
+            """, ct);
+        audit.Write(actor, "release.policy.update", "gameplay_parameter_policy", "1", before, after, reason);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return after;
+    }
 
     public async Task<PublicGameReleaseDto?> CurrentAsync(CancellationToken ct)
     {
@@ -75,7 +125,7 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
         var active = prior == null ? null : GameJson.Read<ReleaseBalance>(prior.BalanceSnapshot);
         var row = new GameRelease { Id = Guid.NewGuid(), Version = input.Version, RulesetId = ruleset.Id, MinClientVersion = prior?.MinClientVersion ?? "2.0.0",
             RuntimeConfig = GameJson.Document(configuration),
-            ParameterPolicy = prior is null ? GameJson.Document(GameplayParameterDefaults.Create()) : GameJson.Document(Policies(prior)),
+            ParameterPolicy = GameJson.Document((await PolicyAsync(ct)).Policy),
             BalanceSnapshot = GameJson.Document(await PrepareDraftAsync(active, false, configuration.HeroSpMaximum, ct)),
             CreatedBy = actor, CreatedAt = clock.GetUtcNow() };
         db.Rulesets.Add(ruleset); db.GameReleases.Add(row);
@@ -86,16 +136,20 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
 
     public async Task<AdminGameReleaseDto> UpdateAsync(Guid actor, Guid id, UpdateGameReleaseRequest input, CancellationToken ct)
     {
-        var errors = GameplayConfigurationValidation.Validate(input.Configuration, input.ParameterPolicy);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var policy = (await LockedPolicyAsync(input.ExpectedPolicyRevision, ct)).Policy;
+        if (input.ParameterPolicy is { } supplied && (supplied.Count != policy.Count ||
+            policy.Any(p => !supplied.TryGetValue(p.Key, out var entry) || entry != p.Value)))
+            throw new ApiException(403, "POLICY_READ_ONLY", "Không được sửa giới hạn trong bản nháp.");
+        var errors = GameplayConfigurationValidation.Validate(input.Configuration, policy);
         if (errors.Count != 0) throw new ApiException(422, "INVALID_GAMEPLAY_CONFIGURATION", "Correct the configuration fields.", errors);
         if (string.IsNullOrWhiteSpace(input.ChangelogTitle) || input.ChangelogTitle.Length > 160 ||
             string.IsNullOrWhiteSpace(input.ChangelogBody) || input.ChangelogBody.Length > 10000 ||
             !Version.TryParse(input.MinClientVersion, out _) || input.MinClientVersion.Length > 80)
             throw new ApiException(422, "INVALID_RELEASE_METADATA", "Provide a title, changelog and numeric client version.");
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
         var row = await LockedDraftAsync(id, input.ExpectedRevision, ct);
         var before = AdminDto(row);
-        row.RuntimeConfig = GameJson.Document(input.Configuration); row.ParameterPolicy = GameJson.Document(input.ParameterPolicy);
+        row.RuntimeConfig = GameJson.Document(input.Configuration); row.ParameterPolicy = GameJson.Document(policy);
         row.ChangelogTitle = input.ChangelogTitle.Trim(); row.ChangelogBody = input.ChangelogBody.Trim();
         row.MinClientVersion = input.MinClientVersion; row.Revision++;
         audit.Write(actor, "release.update", "game_release", id.ToString(), before, AdminDto(row));
@@ -127,10 +181,9 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
     public async Task<AdminGameReleaseDto> PublishAsync(Guid actor, Guid id, PublishGameReleaseRequest input, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await LockPublicationAsync(ct);
+        var policy = (await LockedPolicyAsync(input.ExpectedPolicyRevision, ct)).Policy;
         var row = await LockedDraftAsync(id, input.ExpectedRevision, ct);
         var config = GameJson.Read<GameplayConfiguration>(row.RuntimeConfig);
-        var policy = Policies(row);
         var errors = GameplayConfigurationValidation.Validate(config, policy);
         var balance = GameJson.Read<ReleaseBalance>(row.BalanceSnapshot).ForPublication();
         var invalidHeroes = balance.Heroes.Where(x => x.IsEnabled && (x.SetupPoints < (x.ClassCode == "GENERAL" ? 0 : 1) || x.SetupPoints > config.HeroSpMaximum)).Select(x => x.Id).ToArray();
@@ -357,13 +410,11 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
     }
 
     // Bổ sung các trường mới khi đọc release cũ, không ghi đè miền Admin đã chỉnh.
-    private static Dictionary<string, IntegerParameterPolicy> Policies(GameRelease row)
+    private static Dictionary<string, IntegerParameterPolicy> Policies(System.Text.Json.JsonDocument document)
     {
-        var result = GameJson.Read<Dictionary<string, IntegerParameterPolicy>>(row.ParameterPolicy);
+        var result = GameJson.Read<Dictionary<string, IntegerParameterPolicy>>(document);
         var defaults = GameplayParameterDefaults.Create();
-        foreach (var key in new[] { "minArmyPieces", "maxArmyPieces", "minMajorAndSupportPieces",
-                     "maxRooks", "maxCannons", "maxHorses", "maxElephants", "minSoldiers", "maxSoldiers" })
-            result.TryAdd(key, defaults[key]);
+        foreach (var (key, value) in defaults) result.TryAdd(key, value);
         if (result["minArmyPieces"] == new IntegerParameterPolicy(8, 14)) result["minArmyPieces"] = defaults["minArmyPieces"];
         if (result["minMajorAndSupportPieces"] == new IntegerParameterPolicy(0, 4)) result["minMajorAndSupportPieces"] = defaults["minMajorAndSupportPieces"];
         return result;
@@ -382,7 +433,7 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
     {
         var dto = PublicDto(x);
         return new(dto, x.Status, x.Revision,
-        Policies(x),
+        Policies(x.ParameterPolicy),
         GameJson.Read<ReleaseBalance>(x.BalanceSnapshot).Heroes.Select(h => new ReleaseHeroSpDto(h.Id, h.Name, h.ClassCode, h.SetupPoints, h.IsEnabled,
             HeroBalance.Estimate(h.ClassCode, h.Trait?.ImplementationKey, h.Trait?.Parameters.RootElement, dto.Configuration.HeroSpMaximum))).ToArray());
     }

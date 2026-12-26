@@ -5,6 +5,31 @@ namespace HeroChess.Api.Services;
 /// <summary>Kiểm chính sách và giá trị cấu hình trước khi tạo bản phát hành; không sửa dữ liệu.</summary>
 public static class GameplayConfigurationValidation
 {
+    // Chọn các biên khả thi nhất để kiểm tra có ít nhất một cấu hình phù hợp.
+    public static IReadOnlyDictionary<string, string> ValidatePolicy(IReadOnlyDictionary<string, IntegerParameterPolicy>? policies)
+    {
+        var errors = Validate(new(), policies).Where(e => e.Value != "VALUE_OUTSIDE_POLICY")
+            .ToDictionary(e => e.Key, e => e.Value);
+        if (errors.Count != 0 || policies is null) return errors;
+        int Last(string key)
+        {
+            var p = policies[key];
+            return p.Maximum - (p.Maximum - p.Minimum) % p.Step;
+        }
+        var k = policies["eloKFactor"];
+        if (!GameplayParameterDefaults.Metadata().EloKFactors.Any(v =>
+            v >= k.Minimum && v <= k.Maximum && (v - k.Minimum) % k.Step == 0))
+            errors["eloKFactor"] = "UNSUPPORTED_K_FACTOR";
+        if (policies["drawCoinReward"].Minimum > Last("winnerCoinReward"))
+            errors["drawCoinReward"] = "DRAW_EXCEEDS_WINNER_REWARD";
+        if (policies["minArmyPieces"].Minimum > 3 + Last("maxSoldiers") + Last("maxRooks") +
+            Last("maxCannons") + Last("maxHorses") + Last("maxElephants"))
+            errors["minArmyPieces"] = "INSUFFICIENT_CAPACITY";
+        if (3 + policies["minSoldiers"].Minimum + policies["minMajorAndSupportPieces"].Minimum > Last("maxArmyPieces"))
+            errors["maxArmyPieces"] = "INSUFFICIENT_CAPACITY";
+        return errors;
+    }
+
     /// <summary>Trả mã trường và lý do lỗi để form Admin hiển thị đúng vị trí.</summary>
     public static IReadOnlyDictionary<string, string> Validate(GameplayConfiguration? value,
         IReadOnlyDictionary<string, IntegerParameterPolicy>? policies)

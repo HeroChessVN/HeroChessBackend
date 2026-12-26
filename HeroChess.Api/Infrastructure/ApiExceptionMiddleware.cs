@@ -42,5 +42,12 @@ public sealed class ApiExceptionMiddleware(RequestDelegate next, ILogger<ApiExce
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             await context.Response.WriteAsJsonAsync(new ApiError("INTERNAL_ERROR", "The server could not complete the request.", context.TraceIdentifier));
         }
+        finally
+        {
+            if (context.Response.StatusCode == 403 && context.Request.Path.StartsWithSegments("/api/v1/admin"))
+                logger.LogWarning("Admin access denied: {Actor} {Method} {Endpoint} 403 {TraceId}",
+                    context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value,
+                    context.Request.Method, context.GetEndpoint()?.DisplayName, context.TraceIdentifier);
+        }
     }
 }

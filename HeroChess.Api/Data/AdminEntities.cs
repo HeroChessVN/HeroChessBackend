@@ -6,6 +6,7 @@ namespace HeroChess.Api.Data;
 // AdminPermission: Quyền fine-grained của một tài khoản admin. Không có dòng = admin toàn quyền (tương thích ngược).
 public sealed class AdminPermission
 {
+    public bool IsSuperAdmin { get; set; }
     public Guid AdminUserId { get; set; }
     public string[] Permissions { get; set; } = Array.Empty<string>();
     public DateTimeOffset UpdatedAt { get; set; }

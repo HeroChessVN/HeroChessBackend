@@ -115,6 +115,7 @@ public sealed class DatabaseBootstrapHostedService(IServiceProvider services, IH
         if (environment.IsDevelopment() && options.Value.SeedDevelopmentFixtures)
             await ExecuteFile(connection, Path.Combine(AppContext.BaseDirectory, "Database", "03_seed_dev_only.sql"), cancellationToken);
         await ExecuteFile(connection, Path.Combine(AppContext.BaseDirectory, "Database", "29_game_release_prepare.sql"), cancellationToken);
+        await ExecuteFile(connection, Path.Combine(AppContext.BaseDirectory, "Database", "31_super_admin.sql"), cancellationToken);
         logger.LogInformation("Database bootstrap completed.");
     }
 

@@ -1,3 +1,15 @@
+// A network error leaves the outcome unknown. Preserve the ID for manual retry.
+export function pendingAfterResult(pending, commandId, error) {
+  if (error && !error.status) return pending;
+  return pending?.commandId === commandId ? null : pending;
+}
+
+export function watchLegalActions(request, accept, onError) {
+  let live = true;
+  request.then(value => { if (live) accept(value); }).catch(error => { if (live) onError(error); });
+  return () => { live = false; };
+}
+
 // Keep optional HUD metadata omitted by command ACKs, never merge old board contents.
 export function mergeMatchSnapshot(previous, next, matchId) {
   if (!next?.state || next.matchId !== matchId) return previous;

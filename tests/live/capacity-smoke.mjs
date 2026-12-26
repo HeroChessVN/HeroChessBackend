@@ -1,7 +1,7 @@
 // Disposable test DB only: creates accounts/armies/matches, closes matches through API, retains test accounts.
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { defaultLineup, lineupPayload } from '../../frontend/src/api.js';
+import { defaultLineup, lineupPayload } from '../../frontend/src/legacyLineup.js';
 import { createMatchRefresh, mergeMatchSnapshot } from '../../frontend/src/matchSync.js';
 
 const base = new URL(process.env.HERO_CHESS_SMOKE_URL || 'http://127.0.0.1:5197');

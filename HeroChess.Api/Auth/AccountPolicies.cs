@@ -40,6 +40,7 @@ public static class AccountPolicies
     public const string AnalyticsRead = ReadPrefix + AdminPermissions.Analytics;
     public const string RulesetRead = ReadPrefix + AdminPermissions.Ruleset;
     public const string AuditRead = ReadPrefix + AdminPermissions.Audit;
+    public const string SuperAdmin = "super-admin";
     public const string AdminRead = ReadPrefix + AdminPermissions.Admin;
     public const string AdminWrite = WritePrefix + AdminPermissions.Admin;
 
@@ -49,6 +50,7 @@ public static class AccountPolicies
         options.AddPolicy(Account, p => p.RequireAuthenticatedUser().AddRequirements(new AccountRequirement(null)));
         options.AddPolicy(Player, p => p.RequireAuthenticatedUser().AddRequirements(new AccountRequirement("player")));
         options.AddPolicy(Admin, p => p.RequireAuthenticatedUser().AddRequirements(new AccountRequirement("admin")));
+        options.AddPolicy(SuperAdmin, p => p.RequireAuthenticatedUser().AddRequirements(new AccountRequirement("admin", SuperAdmin, true)));
         foreach (var permission in AdminPermissions.All)
         {
             options.AddPolicy(Read(permission), p => p.RequireAuthenticatedUser().AddRequirements(new AccountRequirement("admin", permission, Write: false)));
@@ -93,6 +95,8 @@ public sealed class AccountAuthorizationHandler(AppDbContext db, IOptions<Identi
     private async Task<bool> HasPermissionAsync(Guid adminId, string permission, bool write)
     {
         var row = await db.AdminPermissions.AsNoTracking().SingleOrDefaultAsync(x => x.AdminUserId == adminId);
+        if (row?.IsSuperAdmin == true) return true;
+        if (permission == AccountPolicies.SuperAdmin) return false;
         if (row is null) return true;
         if (row.Permissions.Contains(AdminPermissions.Wildcard)) return true;
         if (row.Permissions.Contains(permission)) return true;

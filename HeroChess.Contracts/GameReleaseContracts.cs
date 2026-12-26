@@ -31,9 +31,11 @@ public sealed record IntegerParameterPolicy(int Minimum, int Maximum, int Step =
 public sealed record CreateGameReleaseRequest(string Version);
 /// <summary>Thay cấu hình bản nháp theo revision; chỉ publish mới áp dụng vào trận mới.</summary>
 public sealed record UpdateGameReleaseRequest(int ExpectedRevision, GameplayConfiguration Configuration,
-    IReadOnlyDictionary<string, IntegerParameterPolicy> ParameterPolicy, string ChangelogTitle,
-    string ChangelogBody, string MinClientVersion);
-public sealed record PublishGameReleaseRequest(int ExpectedRevision);
+    IReadOnlyDictionary<string, IntegerParameterPolicy>? ParameterPolicy, string ChangelogTitle,
+    string ChangelogBody, string MinClientVersion, int? ExpectedPolicyRevision = null);
+public sealed record PublishGameReleaseRequest(int ExpectedRevision, int? ExpectedPolicyRevision = null);
+public sealed record ParameterPolicyDto(int Revision, IReadOnlyDictionary<string, IntegerParameterPolicy> Policy);
+public sealed record UpdateParameterPolicyRequest(int ExpectedRevision, IReadOnlyDictionary<string, IntegerParameterPolicy> Policy, string Reason);
 public sealed record ReleaseHeroSpRequest(int ExpectedRevision, int SetupPoints, string? Reason = null);
 /// <summary>Metadata công khai; không chứa catalog nháp hoặc audit nội bộ.</summary>
 public sealed record PublicGameReleaseDto(Guid Id, Guid RulesetId, string Version, int SchemaVersion,

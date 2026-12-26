@@ -382,7 +382,9 @@ public sealed record RedeemGiftCodeDto(string Code, string RewardKind, int Rewar
 
 // AdminAccountDto: Tài khoản admin và danh sách quyền đang có.
 public sealed record AdminAccountDto(Guid Id, string DisplayName, string? Email, string Status, IReadOnlyList<string> Permissions,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt, bool IsSuperAdmin = false);
+
+public sealed record AdminAccessDto(string[] Permissions, bool IsSuperAdmin);
 
 // AdminAccountPageDto: Danh sách tài khoản admin.
 public sealed record AdminAccountPageDto(IReadOnlyList<AdminAccountDto> Items);
@@ -396,9 +398,9 @@ public sealed record AdminUpdatePermissionsRequest(IReadOnlyList<string> Permiss
 /// <summary>
 /// Dữ liệu sửa email, tên và trạng thái một admin, kèm lý do phục vụ validation và audit.
 /// </summary>
-public sealed record AdminUpdateAccountRequest(string Email, string DisplayName, string Status, string Reason);
+public sealed record AdminUpdateAccountRequest(string Email, string DisplayName, string Status, string Reason, string? CurrentPassword = null);
 /// <summary>
 /// Mật khẩu admin mới và lý do thay đổi; service giao Identity kiểm chính sách/hash, không trả mật khẩu trong
 /// response.
 /// </summary>
-public sealed record AdminSetPasswordRequest(string NewPassword, string Reason);
+public sealed record AdminSetPasswordRequest(string NewPassword, string Reason, string? CurrentPassword = null);

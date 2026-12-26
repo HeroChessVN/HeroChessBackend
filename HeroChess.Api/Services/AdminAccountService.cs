@@ -13,6 +13,12 @@ namespace HeroChess.Api.Services;
 /// </summary>
 public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit, UserManager<User> users, TimeProvider clock)
 {
+    public async Task<AdminAccessDto> AccessAsync(Guid id, CancellationToken ct)
+    {
+        var row = await db.AdminPermissions.AsNoTracking().SingleOrDefaultAsync(p => p.AdminUserId == id, ct);
+        return new(row is null || row.IsSuperAdmin ? [AdminPermissions.Wildcard] : row.Permissions, row?.IsSuperAdmin == true);
+    }
+
     // ListAsync: Danh sách tài khoản admin kèm quyền đang có.
     public async Task<AdminAccountPageDto> ListAsync(CancellationToken ct)
     {
@@ -20,7 +26,7 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
         var ids = admins.Select(x => x.Id).ToArray();
         var rows = await db.AdminPermissions.AsNoTracking().Where(x => ids.Contains(x.AdminUserId)).ToDictionaryAsync(x => x.AdminUserId, ct);
         var items = admins.Select(x => new AdminAccountDto(x.Id, x.DisplayName, x.Email, x.Status,
-            rows.TryGetValue(x.Id, out var row) ? row.Permissions : [AdminPermissions.Wildcard], x.CreatedAt)).ToArray();
+            rows.TryGetValue(x.Id, out var row) ? row.Permissions : [AdminPermissions.Wildcard], x.CreatedAt, row?.IsSuperAdmin == true)).ToArray();
         return new(items);
     }
 
@@ -50,7 +56,7 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
             throw new ApiException(400, "INVALID_STATUS", "status must be 'active' or 'disabled'.");
         var reason = AdminValidation.RequireReason(request.Reason);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var target = await LockAsync(id, ct);
+        var target = await LockAsync(id, ct, actorId, request.CurrentPassword);
         if (actorId == id && target.Status != request.Status)
             throw new ApiException(409, "CANNOT_MODIFY_SELF", "An administrator cannot change their own account status.");
         var before = new { target.Email, target.DisplayName, target.Status };
@@ -64,8 +70,8 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
             new { target.Email, target.DisplayName, target.Status }, reason);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        var permissions = await db.AdminPermissions.Where(x => x.AdminUserId == id).Select(x => x.Permissions).SingleOrDefaultAsync(ct);
-        return ToDto(target, permissions ?? [AdminPermissions.Wildcard]);
+        var access = await AccessAsync(id, ct);
+        return ToDto(target, access.Permissions) with { IsSuperAdmin = access.IsSuperAdmin };
     }
 
     // SetPasswordAsync: Đặt mật khẩu admin bằng Identity và cập nhật stamp; dùng từ API quản lý tài khoản, có ghi audit.
@@ -74,7 +80,7 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
         if (string.IsNullOrEmpty(request.NewPassword)) throw new ApiException(400, "PASSWORD_REQUIRED", "A new password is required.");
         var reason = AdminValidation.RequireReason(request.Reason);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var target = await LockAsync(id, ct);
+        var target = await LockAsync(id, ct, actorId, request.CurrentPassword);
         var token = await users.GeneratePasswordResetTokenAsync(target);
         Check(await users.ResetPasswordAsync(target, token, request.NewPassword), "PASSWORD_UPDATE_FAILED");
         target.UpdatedAt = clock.GetUtcNow();
@@ -104,12 +110,19 @@ public sealed class AdminAccountService(AppDbContext db, AdminAuditWriter audit,
     }
 
     // LockAsync: Đọc và khóa dòng user_account của admin còn tồn tại trước khi sửa mật khẩu, quyền hoặc trạng thái.
-    private async Task<Admin> LockAsync(Guid id, CancellationToken ct)
+    private async Task<Admin> LockAsync(Guid id, CancellationToken ct, Guid? self = null, string? password = null)
     {
         var target = await db.Users.FromSqlInterpolated($"SELECT * FROM hero_chess.user_account WHERE id={id} FOR UPDATE")
             .SingleOrDefaultAsync(ct);
-        return target is Admin { AdminDeletedAt: null } admin ? admin
-            : throw new ApiException(404, "ADMIN_NOT_FOUND", "The administrator account was not found.");
+        if (target is not Admin { AdminDeletedAt: null } admin)
+            throw new ApiException(404, "ADMIN_NOT_FOUND", "The administrator account was not found.");
+        if (await db.AdminPermissions.AnyAsync(p => p.AdminUserId == id && p.IsSuperAdmin, ct))
+        {
+            if (self != id) throw new ApiException(403, "SUPER_ADMIN_PROTECTED", "Không được thay đổi tài khoản Super Admin.");
+            if (string.IsNullOrEmpty(password) || !await users.CheckPasswordAsync(admin, password))
+                throw new ApiException(403, "REAUTH_REQUIRED", "Cần xác nhận mật khẩu hiện tại.");
+        }
+        return admin;
     }
 
     // RequireEmail: Chuẩn hóa và kiểm tra email tại luồng CRUD admin, trả lỗi nghiệp vụ nếu không hợp lệ.

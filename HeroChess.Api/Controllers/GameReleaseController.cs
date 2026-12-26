@@ -19,6 +19,13 @@ public sealed class GameReleaseController(GameReleaseService service, ICurrentUs
     [HttpGet("admin/game-releases/parameter-limits"), Authorize(Policy = AccountPolicies.RulesetRead)]
     public GameplayParameterMetadataDto ParameterLimits() => GameplayParameterDefaults.Metadata();
 
+    [HttpGet("admin/game-releases/parameter-policy"), Authorize(Policy = AccountPolicies.RulesetRead)]
+    public Task<ParameterPolicyDto> Policy(CancellationToken ct) => service.PolicyAsync(ct);
+
+    [HttpPut("admin/game-releases/parameter-policy"), Authorize(Policy = AccountPolicies.SuperAdmin)]
+    public Task<ParameterPolicyDto> UpdatePolicy(UpdateParameterPolicyRequest input, CancellationToken ct) =>
+        service.UpdatePolicyAsync(current.UserId, input, ct);
+
     [HttpGet("admin/game-releases"), Authorize(Policy = AccountPolicies.RulesetRead)]
     public Task<IReadOnlyList<AdminGameReleaseDto>> List(CancellationToken ct) => service.ListAsync(ct);
 

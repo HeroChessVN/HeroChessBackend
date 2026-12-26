@@ -2,7 +2,7 @@
 // Run only against a disposable Development database; creates three accounts and test matches.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { defaultLineup, lineupPayload } from '../../frontend/src/api.js';
+import { defaultLineup, lineupPayload } from '../../frontend/src/legacyLineup.js';
 const base = process.env.HERO_CHESS_SMOKE_URL || 'http://127.0.0.1:5197';
 if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(base).hostname))
   throw new Error('This account-creating smoke check requires a disposable local API.');

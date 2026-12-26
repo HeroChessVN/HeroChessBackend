@@ -1,3 +1,5 @@
+using HeroChess.Api.Data;
+using Microsoft.EntityFrameworkCore;
 using System.ComponentModel.DataAnnotations;
 using System.Net.Mail;
 using System.Security.Cryptography;
@@ -22,6 +24,14 @@ public sealed class AccountEmailFilter(IOptions<AccountEmailOptions> options) : 
     // InvokeAsync: Filter bao quanh Identity API: chuẩn hóa lỗi đăng nhập, kiểm tra email và giới hạn gửi thư, định dạng phản hồi xác minh cho trang web.
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
+        // Identity cũng có đường đổi email riêng. Super Admin phải dùng luồng có xác thực lại và audit.
+        if (context.Arguments.OfType<InfoRequest>().Any(r => !string.IsNullOrEmpty(r.NewEmail)) &&
+            Guid.TryParse(context.HttpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var id))
+        {
+            var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+            if (await db.AdminPermissions.AnyAsync(p => p.AdminUserId == id && p.IsSuperAdmin, context.HttpContext.RequestAborted))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
         var email = context.Arguments.Select(a => a switch
         {
             RegisterRequest r => r.Email,
