@@ -14,6 +14,49 @@ namespace HeroChess.IntegrationTests;
 public sealed partial class UserMigrationTests
 {
     [Fact]
+    public async Task DraftUpgradesLamSonWithoutImportingOrRewritingPublishedSkills()
+    {
+        await WithLegacyDatabase(async (connection, connectionString) =>
+        {
+            await Execute(connection, "DROP SCHEMA hero_chess CASCADE; DROP SCHEMA identity CASCADE");
+            await SqlFile(connection, "00_install_fresh_database.sql");
+            await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connectionString).Options);
+            var old = await ReleaseBalance.CaptureAsync(db, default);
+            var lam = old.Skills.Single(s => s.ImplementationKey == FactionSkillHandler.Forecast);
+            lam.Parameters = GameJson.Document(new { });
+            lam.MaxUses = null;
+            lam.CooldownTurns = 15;
+            var other = old.Skills.First(s => s.Id != lam.Id);
+            other.Description = "Frozen description";
+            var release = new GameRelease { Id = Guid.NewGuid(), RulesetId = (await db.Rulesets.SingleAsync(r => r.IsActive)).Id,
+                Version = "old-forecast", RuntimeConfig = GameJson.Document(new GameplayConfiguration()),
+                ParameterPolicy = GameJson.Document(GameplayParameterDefaults.Create()), BalanceSnapshot = GameJson.Document(old),
+                Status = "published", PublishedAt = DateTimeOffset.UtcNow, CreatedAt = DateTimeOffset.UtcNow };
+            db.GameReleases.Add(release);
+            await db.SaveChangesAsync();
+            var service = new GameReleaseService(db, new AdminAuditWriter(db, TimeProvider.System), TimeProvider.System,
+                new MatchConnectionHub(), new CommandSkillRegistry(Array.Empty<ICommandSkillHandler>()));
+            var actor = Guid.NewGuid();
+            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO hero_chess.user_account(id,display_name,is_guest) VALUES ({actor},'Release tester',false)");
+            var draft = await service.CreateAsync(actor, new("support-test"), default);
+            Assert.True(draft.LamSon is { SupportTurns: 5, CooldownTurns: 15, MaxUses: 3, Error: null });
+            var copy = await service.BalanceAsync(draft.Release.Id, default);
+            Assert.Equal(other.Description, copy.Skills.Single(s => s.Id == other.Id).Description);
+            Assert.False((await service.BalanceAsync(release.Id, default)).Skills.Single(s => s.Id == lam.Id)
+                .Parameters.RootElement.TryGetProperty("supportTurns", out _));
+            var skill = copy.Skills.Single(s => s.Id == lam.Id);
+            skill.Parameters = GameJson.Document(new { supportTurns = "5" });
+            Assert.Contains("LAM_SON:supportTurns", GameReleaseService.ValidateBalance(copy, 2));
+            skill.Parameters = GameJson.Document(new { supportTurns = 4 });
+            skill.MaxUses = 11;
+            Assert.Contains("LAM_SON:maxUses", GameReleaseService.ValidateBalance(copy, 2));
+            skill.MaxUses = 2;
+            skill.CooldownTurns = 4;
+            Assert.Contains("LAM_SON:cooldownTurns", GameReleaseService.ValidateBalance(copy, 2));
+        });
+    }
+
+    [Fact]
     public async Task PublishingReleaseIsAtomicBlocksLegacyMatchesAndPreservesOldBalance()
     {
         await WithLegacyDatabase(async (connection, connectionString) =>
@@ -82,8 +125,22 @@ public sealed partial class UserMigrationTests
 
             db.ChangeTracker.Clear();
             var second = await service.CreateAsync(actor, new("price-test"), default);
-            second = await service.UpdateAsync(actor, second.Release.Id,
-                new(second.Revision, new(), GameplayParameterDefaults.Create(), "Price", "Review", "2.0.0"), default);
+            Assert.True(second.LamSon is { SupportTurns: 5, CooldownTurns: 15, MaxUses: 3, Error: null });
+            var oldBalance = await service.BalanceAsync(second.Release.Id, default);
+            var lam = oldBalance.Skills.Single(s => s.ImplementationKey == FactionSkillHandler.Forecast);
+            lam.Parameters = GameJson.Document(new { });
+            lam.MaxUses = null;
+            var snapshot = GameJson.Document(oldBalance);
+            await db.GameReleases.Where(r => r.Id == second.Release.Id).ExecuteUpdateAsync(s => s.SetProperty(r => r.BalanceSnapshot, snapshot));
+            db.ChangeTracker.Clear();
+            var edit = new UpdateGameReleaseRequest(second.Revision, new(), GameplayParameterDefaults.Create(), "Price", "Review", "2.0.0");
+            Assert.Equal("INVALID_LAM_SON", (await Assert.ThrowsAsync<ApiException>(() => service.UpdateAsync(actor, second.Release.Id, edit, default))).Code);
+            db.ChangeTracker.Clear();
+            Assert.Equal("RELEASE_NOT_READY", (await Assert.ThrowsAsync<ApiException>(() => service.PublishAsync(actor, second.Release.Id, new(second.Revision), default))).Code);
+            db.ChangeTracker.Clear();
+            second = await service.UpdateAsync(actor, second.Release.Id, edit with { UpgradeLamSon = true }, default);
+            Assert.True(second.LamSon is { SupportTurns: 5, CooldownTurns: 15, MaxUses: 3, Error: null });
+            Assert.Equal(oldBalance.Heroes.Select(h => (int)h.SetupPoints), second.Heroes.Select(h => h.SetupPoints));
             var conflict = await Assert.ThrowsAsync<ApiException>(() => service.PublishAsync(actor, second.Release.Id, new(second.Revision), default));
             Assert.Equal("SP_CATALOG_CHANGED", conflict.Code);
             Assert.Equal(oldSp + 1, await db.Heroes.Where(x => x.Id == hero.Id).Select(x => x.SetupPoints).SingleAsync());

@@ -22,8 +22,13 @@ public sealed partial class AdminModuleTests
         Assert.Equal(HttpStatusCode.Forbidden, (await player.GetAsync(path)).StatusCode);
         var list = (await admin.GetFromJsonAsync<AdminSkillTimingDto[]>(path, Json))!;
         var support = list.Single(s => s.Code == "lam_son_quan_luoc");
-        Assert.Equal(5, support.Timers.Single(t => t.Key == "supportTurns").Value);
-        Assert.Equal(3, support.Timers.Single(t => t.Key == "maxUses").Value);
+        await using (var read = _factory.Services.CreateAsyncScope())
+        {
+            var raw = await read.ServiceProvider.GetRequiredService<AppDbContext>().TeamSkills.SingleAsync(s => s.Id == support.Id);
+            Assert.Equal(raw.Parameters.RootElement.TryGetProperty("supportTurns", out var turns) ? turns.GetInt32() : (int?)null,
+                support.Timers.Single(t => t.Key == "supportTurns").Value);
+            Assert.Equal((int?)raw.MaxUses, support.Timers.Single(t => t.Key == "maxUses").Value);
+        }
         foreach (var invalidValues in new[] { new Dictionary<string, int> { ["supportTurns"] = 5, ["cooldownTurns"] = 5 },
             new Dictionary<string, int> { ["maxUses"] = 0 } })
             Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchAsJsonAsync($"{path}/team/{support.Id}",

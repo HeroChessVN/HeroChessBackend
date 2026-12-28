@@ -24,7 +24,6 @@ public sealed partial class AdminCatalogService
         var skills = await db.TeamSkills.AsNoTracking().Where(s => !s.IsTestFixture && !s.Code.StartsWith("dev-"))
             .OrderBy(s => s.Name).ToListAsync(ct);
         var traits = await db.HeroTraits.AsNoTracking().OrderBy(t => t.Name).ToListAsync(ct);
-        foreach (var item in skills) ReleaseBalance.PrepareLamSon(item);
         return skills.Select(s => TimingDto(s.Id, "team", s.Code, s.Name, s.ImplementationKey, s.Parameters,
                 s.CooldownTurns, s.FactionId.HasValue ? factions.GetValueOrDefault(s.FactionId.Value) : null, [], s.MaxUses))
             .Concat(traits.Select(t => TimingDto(t.Id, "hero", t.Code, t.Name, t.ImplementationKey, t.Parameters, null, null,
@@ -43,7 +42,6 @@ public sealed partial class AdminCatalogService
         if (kind == "team") skill = await db.TeamSkills.FromSqlInterpolated($"SELECT * FROM hero_chess.team_skill WHERE id={id} FOR UPDATE").SingleOrDefaultAsync(ct);
         else trait = await db.HeroTraits.FromSqlInterpolated($"SELECT * FROM hero_chess.hero_trait WHERE id={id} FOR UPDATE").SingleOrDefaultAsync(ct);
         if (skill is null && trait is null) throw new ApiException(404, "SKILL_NOT_FOUND", "The skill was not found.");
-        if (skill != null) ReleaseBalance.PrepareLamSon(skill);
         var key = skill?.ImplementationKey ?? trait!.ImplementationKey;
         var parameters = skill?.Parameters ?? trait!.Parameters;
         var before = TimingDto(id, kind, skill?.Code ?? trait!.Code, skill?.Name ?? trait!.Name, key, parameters, skill?.CooldownTurns, null, [], skill?.MaxUses);
@@ -71,6 +69,10 @@ public sealed partial class AdminCatalogService
             trait!.Parameters = changed;
             await RepriceTraitAsync(actorId, trait, parameters, request.Reason.Trim(), ct);
         }
+        if (skill != null && key == FactionSkillHandler.Forecast && ReleaseBalance.LamSonError(skill) is { } badTimer)
+            throw new ApiException(422, "INVALID_LAM_SON", $"Lam Sơn cần sửa {badTimer}.");
+        if (skill != null && key == FactionSkillHandler.Forecast && !parameters.RootElement.TryGetProperty("supportTurns", out _))
+            skill.Description = ReleaseBalance.LamSonDescription;
         var after = TimingDto(id, kind, before.Code, before.Name, key, changed, skill?.CooldownTurns, null, [], skill?.MaxUses);
         audit.Write(actorId, "skill.timing.update", kind == "team" ? "team_skill" : "hero_trait", id.ToString("D"),
             new { before.Timers, before.Revision }, new { after.Timers, after.Revision }, request.Reason.Trim());

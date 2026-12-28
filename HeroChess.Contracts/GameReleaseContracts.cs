@@ -32,7 +32,7 @@ public sealed record CreateGameReleaseRequest(string Version);
 /// <summary>Thay cấu hình bản nháp theo revision; chỉ publish mới áp dụng vào trận mới.</summary>
 public sealed record UpdateGameReleaseRequest(int ExpectedRevision, GameplayConfiguration Configuration,
     IReadOnlyDictionary<string, IntegerParameterPolicy>? ParameterPolicy, string ChangelogTitle,
-    string ChangelogBody, string MinClientVersion, int? ExpectedPolicyRevision = null);
+    string ChangelogBody, string MinClientVersion, int? ExpectedPolicyRevision = null, bool UpgradeLamSon = false);
 public sealed record PublishGameReleaseRequest(int ExpectedRevision, int? ExpectedPolicyRevision = null);
 public sealed record ParameterPolicyDto(int Revision, IReadOnlyDictionary<string, IntegerParameterPolicy> Policy);
 public sealed record UpdateParameterPolicyRequest(int ExpectedRevision, IReadOnlyDictionary<string, IntegerParameterPolicy> Policy, string Reason);
@@ -43,7 +43,8 @@ public sealed record PublicGameReleaseDto(Guid Id, Guid RulesetId, string Versio
     string ChangelogBody, DateTimeOffset? PublishedAt);
 public sealed record AdminGameReleaseDto(PublicGameReleaseDto Release, string Status, int Revision,
     IReadOnlyDictionary<string, IntegerParameterPolicy> ParameterPolicy,
-    IReadOnlyList<ReleaseHeroSpDto> Heroes);
+    IReadOnlyList<ReleaseHeroSpDto> Heroes, LamSonTimingDto? LamSon = null);
+public sealed record LamSonTimingDto(bool Enabled, int? SupportTurns, int? CooldownTurns, int? MaxUses, string? Error);
 public sealed record ReleaseHeroSpDto(Guid Id, string Name, string ClassCode, int SetupPoints, bool IsEnabled, HeroSpEstimate? Estimate = null);
 
 public sealed record GameplayParameterMetadataDto(IReadOnlyDictionary<string, IntegerParameterPolicy> TechnicalLimits,

@@ -151,6 +151,15 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
             throw new ApiException(422, "INVALID_RELEASE_METADATA", "Provide a title, changelog and numeric client version.");
         var row = await LockedDraftAsync(id, input.ExpectedRevision, ct);
         var before = AdminDto(row);
+        var balance = GameJson.Read<ReleaseBalance>(row.BalanceSnapshot);
+        if (input.UpgradeLamSon)
+        {
+            foreach (var skill in balance.Skills) ReleaseBalance.PrepareLamSon(skill);
+            row.BalanceSnapshot = GameJson.Document(balance);
+        }
+        foreach (var skill in balance.Skills.Where(s => s.IsEnabled && s.ImplementationKey == FactionSkillHandler.Forecast))
+            if (ReleaseBalance.LamSonError(skill) is { } field)
+                throw new ApiException(422, "INVALID_LAM_SON", $"Lam Sơn cần sửa {field} trước khi lưu.");
         row.RuntimeConfig = GameJson.Document(input.Configuration); row.ParameterPolicy = GameJson.Document(policy);
         row.ChangelogTitle = input.ChangelogTitle.Trim(); row.ChangelogBody = input.ChangelogBody.Trim();
         row.MinClientVersion = input.MinClientVersion; row.Revision++;
@@ -311,6 +320,8 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
         }
         foreach (var skill in balance.Skills.Where(x => x.IsEnabled))
         {
+            if (skill.ImplementationKey == FactionSkillHandler.Forecast && ReleaseBalance.LamSonError(skill) is { } field)
+                errors.Add($"LAM_SON:{field}");
             if (skill.MaxUses < 0 || skill.CooldownTurns < 0 || timingVersion >= 2 &&
                 !SkillTiming.ValidCommand(skill.ImplementationKey, skill.CooldownTurns ?? 0, skill.Parameters.RootElement))
                 errors.Add($"SKILL_TIMING:{skill.Id}");
@@ -328,6 +339,8 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
     private async Task<ReleaseBalance> PrepareDraftAsync(ReleaseBalance? active, bool import, int maximum, CancellationToken ct)
     {
         var source = (import || active == null ? await ReleaseBalance.CaptureAsync(db, ct) : active).ForPublication();
+        if (!import && active != null)
+            foreach (var skill in source.Skills) ReleaseBalance.PrepareLamSon(skill);
         var baseline = source.Heroes.ToDictionary(h => h.Id, h => h.SetupPoints);
         if (active is not { SpFormulaVersion: >= 1 })
         {
@@ -434,9 +447,13 @@ public sealed class GameReleaseService(AppDbContext db, AdminAuditWriter audit, 
     private static AdminGameReleaseDto AdminDto(GameRelease x)
     {
         var dto = PublicDto(x);
+        var balance = GameJson.Read<ReleaseBalance>(x.BalanceSnapshot);
+        var lam = balance.Skills.FirstOrDefault(s => s.ImplementationKey == FactionSkillHandler.Forecast);
         return new(dto, x.Status, x.Revision,
         Policies(x.ParameterPolicy),
-        GameJson.Read<ReleaseBalance>(x.BalanceSnapshot).Heroes.Select(h => new ReleaseHeroSpDto(h.Id, h.Name, h.ClassCode, h.SetupPoints, h.IsEnabled,
-            HeroBalance.Estimate(h.ClassCode, h.Trait?.ImplementationKey, h.Trait?.Parameters.RootElement, dto.Configuration.HeroSpMaximum))).ToArray());
+        balance.Heroes.Select(h => new ReleaseHeroSpDto(h.Id, h.Name, h.ClassCode, h.SetupPoints, h.IsEnabled,
+            HeroBalance.Estimate(h.ClassCode, h.Trait?.ImplementationKey, h.Trait?.Parameters.RootElement, dto.Configuration.HeroSpMaximum))).ToArray(),
+        lam == null ? null : new(lam.IsEnabled, SkillTiming.Positive(lam.Parameters.RootElement, "supportTurns", out var turns) ? turns : null,
+            lam.CooldownTurns, lam.MaxUses, ReleaseBalance.LamSonError(lam)));
     }
 }

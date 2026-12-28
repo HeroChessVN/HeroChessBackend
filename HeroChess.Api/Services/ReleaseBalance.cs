@@ -46,17 +46,26 @@ public sealed record ReleaseBalance(IReadOnlyList<Hero> Heroes, IReadOnlyList<Te
         return release is null ? await CaptureAsync(db, ct) : GameJson.Read<ReleaseBalance>(release.BalanceSnapshot);
     }
 
-    // Chuyển cấu hình cũ khi nhập catalog. Không thay snapshot đang được chơi.
+    internal const string LamSonDescription = "Phân tích riêng nguy cơ và cơ hội ăn quân. Sau khi kích hoạt, đi một nước thường trong thời gian còn lại.";
+    internal static string? LamSonError(TeamSkill skill)
+    {
+        if (!HeroChess.Rules.Skills.SkillTiming.Positive(skill.Parameters.RootElement, "supportTurns", out var turns) || turns > 15)
+            return "supportTurns";
+        if (skill.CooldownTurns is null || skill.CooldownTurns <= turns) return "cooldownTurns";
+        return skill.MaxUses is null or < 1 or > 10 ? "maxUses" : null;
+    }
+
     internal static void PrepareLamSon(TeamSkill skill)
     {
         if (skill.ImplementationKey != HeroChess.Rules.Skills.FactionSkillHandler.Forecast ||
-            skill.Parameters.RootElement.TryGetProperty("supportTurns", out _)) return;
+            skill.Parameters.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+        skill.MaxUses ??= 3;
+        skill.CooldownTurns ??= 15;
+        if (skill.Parameters.RootElement.TryGetProperty("supportTurns", out _)) return;
         var values = System.Text.Json.Nodes.JsonNode.Parse(skill.Parameters.RootElement.GetRawText())!.AsObject();
         values["supportTurns"] = 5;
         skill.Parameters = System.Text.Json.JsonDocument.Parse(values.ToJsonString());
-        skill.MaxUses ??= 3;
-        skill.CooldownTurns ??= 15;
-        skill.Description = "Phân tích riêng nguy cơ và cơ hội ăn quân. Sau khi kích hoạt, đi một nước thường trong thời gian còn lại.";
+        skill.Description = LamSonDescription;
     }
 
     /// <summary>Sao chép catalog để tạo bản nháp đầu tiên hoặc đưa nội dung mới vào bản nháp.</summary>

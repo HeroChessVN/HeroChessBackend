@@ -6,7 +6,7 @@ AdminWeb có mục **Kỹ năng**, dùng quyền `hero` hiện có: đọc theo 
 |---|---|
 | Thành, Rào, Khiên | `cooldownTurns`, `durationTurns` |
 | Bạch Đằng Trận Pháp | `cooldownTurns`, `durationTurns`, `rootDurationTurns` |
-| Lam Sơn Quân Lược | `cooldownTurns` |
+| Lam Sơn Quân Lược | `supportTurns` 1–15, `cooldownTurns` lớn hơn hiệu lực, `maxUses` 1–10 |
 | Hịch xuất quân | `cooldownTurns`, `durationTurns` |
 | Quang Trung — Hành Quân Thần Tốc | `cooldownTurns` |
 | Trần Hưng Đạo — Bạch Đằng Giang | `cooldownTurns`, `durationTurns` |
@@ -50,6 +50,8 @@ Mỗi lần lưu cần lý do 1–500 ký tự. Audit action `skill.timing.updat
 
 ## Áp dụng và triển khai
 
-Thông số được snapshot **khi chốt đội hình vào trận**, không phải lúc bấm tìm trận. Trận đã đóng băng đội hình giữ nguyên; catalog và đội hình chốt sau khi lưu lấy thông số mới. Không sửa snapshot lịch sử hay ép cập nhật giữa trận.
+BR-FAC-10 · Kỹ năng hiển thị dữ liệu danh mục. Phiên bản luật hiển thị riêng bản đang áp dụng và bản nháp. Sửa danh mục chỉ có hiệu lực sau khi nhập vào nháp và phát hành. Nhập toàn bộ có thể thay đổi SP và kỹ năng khác.
+
+Nháp mới sao chép luật đang chạy và bổ sung trường Lam Sơn còn thiếu (5 lượt chung, hồi 15, dùng 3 lần). Với nháp cũ, chọn bổ sung riêng Lam Sơn rồi lưu. Kiểm tra chênh lệch trước khi phát hành. Lỗi 409 cần tải lại dữ liệu mới nhất trước khi sửa lại. Lỗi 422 cần sửa trường được báo. Trận đã tạo tiếp tục dùng phiên bản đã ghim.
 
 Không cần migration/schema mới. Deploy BE trước rồi AdminWeb. Cần ruleset `skillTimingVersion=2` và các migration timer hiện có đã được áp dụng. Không sửa source Unity; Unity tiếp tục đọc catalog cho thông tin ngoài trận và snapshot/state cho thông tin trong trận.

@@ -131,7 +131,9 @@ Lỗi 409 STALE_REVISION: tải lại dữ liệu, không tự ghi đè. Hiển 
 
 ## 7. Lam Sơn và phân tích replay
 
-Lam Sơn giữ API forecast/review hiện có; ngân sách mềm 1 giây cho toàn chuỗi do BE quản lý. Bot không tự kích hoạt Lam Sơn. Dự báo là chuỗi giả định phản ứng của hai bên, không bảo đảm đối thủ sẽ đi đúng chuỗi.
+BR-FAC-10 · Đọc parameters.supportTurns trong kỹ năng của trận. Với cấu hình 5/15/3, hỗ trợ kéo dài 5 lượt chung kể cả lượt kích hoạt, hồi 15 lượt và dùng tối đa 3 lần. Giữ bên đi và hạn chót, cập nhật version, cho đi hoặc ăn quân ngay. Chỉ người kích hoạt xem được gợi ý. Khi kết nối lại, lấy trạng thái mới nhất từ server.
+
+BR-FAC-09 · Trận cũ có state.forecastReview vẫn hiện nút kết thúc dự báo. Không tự đổi snapshot cũ theo luật mới. Không dùng mô tả ở Admin để quyết định giao diện trong trận.
 
 Phân tích sau trận dùng API đã có trên GitHub, tiếp tục được BE hợp nhất:
 
