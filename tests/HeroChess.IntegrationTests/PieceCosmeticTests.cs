@@ -73,11 +73,11 @@ public sealed partial class ShopAdminTests
         {
             row.CoinPrice = 2001;
             await db.SaveChangesAsync();
-            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await PurchasePiece(player, item.Id, Guid.NewGuid())).StatusCode);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await PurchasePiece(player, item.Id, Guid.NewGuid(), "2001")).StatusCode);
             row.CoinPrice = 0;
             await db.SaveChangesAsync();
             var key = Guid.NewGuid();
-            var bought = (await (await PurchasePiece(player, item.Id, key)).Content.ReadFromJsonAsync<PurchasePieceCosmeticDto>(Json))!;
+            var bought = (await (await PurchasePiece(player, item.Id, key, "0")).Content.ReadFromJsonAsync<PurchasePieceCosmeticDto>(Json))!;
             Assert.Equal("0", bought.Charged);
             Assert.Equal("1000", bought.CoinBalance);
             Assert.False(await db.CoinTransactions.AnyAsync(x => x.IdempotencyKey == key.ToString("D")));
@@ -122,9 +122,10 @@ public sealed partial class ShopAdminTests
         finally { row.IsEnabled = true; await db.SaveChangesAsync(); }
     }
 
-    private static Task<HttpResponseMessage> PurchasePiece(HttpClient client, Guid id, Guid key)
+    private static Task<HttpResponseMessage> PurchasePiece(HttpClient client, Guid id, Guid key, string price = "200")
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/shop/piece-cosmetics/{id}/purchase");
+        request.Content = JsonContent.Create(new { expectedCoinPrice = price });
         request.Headers.Add("Idempotency-Key", key.ToString("D"));
         return client.SendAsync(request);
     }

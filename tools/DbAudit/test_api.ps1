@@ -189,7 +189,7 @@ if ($token -and $jCat) {
         $shopHeroId = $shopHeroes.Id
         Write-Host "  Testing purchase of: $($shopHeroes.Code) ($($shopHeroes.Name)) price=$($shopHeroes.CoinPrice)" -ForegroundColor Yellow
         try { 
-            $r = Invoke-WebRequest "$base/api/v1/shop/heroes/$shopHeroId/purchase" -Method POST -Headers $hdr -UseBasicParsing -TimeoutSec 5
+            $r = Invoke-WebRequest "$base/api/v1/shop/heroes/$shopHeroId/purchase" -Method POST -Headers ($hdr + @{ "Idempotency-Key" = [guid]::NewGuid().ToString() }) -ContentType "application/json" -Body (@{ expectedCoinPrice = [string]$shopHeroes.CoinPrice } | ConvertTo-Json) -UseBasicParsing -TimeoutSec 5
             Add-Test "shop_purchase" "POST" "/api/v1/shop/heroes/$shopHeroId/purchase" $r.StatusCode $r.Content "Purchase hero"
         } catch { 
             $errCode = [int]$_.Exception.Response.StatusCode

@@ -96,10 +96,10 @@ public sealed partial class ShopAdminTests : IClassFixture<HeroChessFactory>
         try
         {
             Assert.Equal(HttpStatusCode.OK, (await admin.PatchAsJsonAsync(priceUrl, new UpdatePriceRequest("2001", "test board price"), Json)).StatusCode);
-            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await PurchaseBoard(player, board.Id, Guid.NewGuid())).StatusCode);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await PurchaseBoard(player, board.Id, Guid.NewGuid(), "2001")).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await admin.PatchAsJsonAsync(priceUrl, new UpdatePriceRequest("0", "free test"), Json)).StatusCode);
             var key = Guid.NewGuid();
-            var acquired = (await (await PurchaseBoard(player, board.Id, key)).Content.ReadFromJsonAsync<PurchaseBoardCosmeticDto>(Json))!;
+            var acquired = (await (await PurchaseBoard(player, board.Id, key, "0")).Content.ReadFromJsonAsync<PurchaseBoardCosmeticDto>(Json))!;
             Assert.Equal("0", acquired.Charged);
             Assert.Equal("1000", acquired.CoinBalance);
             await using var scope = factory.Services.CreateAsyncScope();
@@ -115,9 +115,10 @@ public sealed partial class ShopAdminTests : IClassFixture<HeroChessFactory>
         finally { (await admin.PatchAsJsonAsync(priceUrl, new UpdatePriceRequest("200", "restore"), Json)).EnsureSuccessStatusCode(); }
     }
 
-    private static Task<HttpResponseMessage> PurchaseBoard(HttpClient client, Guid id, Guid key)
+    private static Task<HttpResponseMessage> PurchaseBoard(HttpClient client, Guid id, Guid key, string price = "200")
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/shop/board-cosmetics/{id}/purchase");
+        request.Content = JsonContent.Create(new { expectedCoinPrice = price });
         request.Headers.Add("Idempotency-Key", key.ToString("D"));
         return client.SendAsync(request);
     }
@@ -137,7 +138,7 @@ public sealed partial class ShopAdminTests : IClassFixture<HeroChessFactory>
         Assert.Equal(HttpStatusCode.Forbidden, (await player.PatchAsJsonAsync($"/api/v1/admin/heroes/{paid.Id}/price", new UpdatePriceRequest("123", "forbidden"), Json)).StatusCode);
 
         var paidKey = Guid.NewGuid();
-        var concurrent = await Task.WhenAll(Purchase(player, paid.Id, paidKey), Purchase(player, paid.Id, paidKey));
+        var concurrent = await Task.WhenAll(Purchase(player, paid.Id, paidKey, paid.CoinPrice), Purchase(player, paid.Id, paidKey, paid.CoinPrice));
         Assert.All(concurrent, x => Assert.Equal(HttpStatusCode.OK, x.StatusCode));
         var first = await concurrent[0].Content.ReadFromJsonAsync<PurchaseHeroDto>(Json);
         var second = await concurrent[1].Content.ReadFromJsonAsync<PurchaseHeroDto>(Json);
@@ -148,7 +149,7 @@ public sealed partial class ShopAdminTests : IClassFixture<HeroChessFactory>
         var freeKey = Guid.NewGuid();
         var freeResult = await (await Purchase(player, free.Id, freeKey)).Content.ReadFromJsonAsync<PurchaseHeroDto>(Json);
         Assert.Equal("0", freeResult!.Charged); Assert.Equal("900", freeResult.CoinBalance);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Purchase(player, expensive.Id, Guid.NewGuid())).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Purchase(player, expensive.Id, Guid.NewGuid(), expensive.CoinPrice)).StatusCode);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Purchase(player, disabledId, Guid.NewGuid())).StatusCode);
 
         await using (var scope = _factory.Services.CreateAsyncScope())
@@ -191,6 +192,56 @@ public sealed partial class ShopAdminTests : IClassFixture<HeroChessFactory>
         Assert.Equal(setupPoints, startPiece.GetProperty("setupPoints").GetInt32());
     }
 
+    [Fact]
+    public async Task Hero_purchase_requires_confirmed_price_and_replays_original_charge()
+    {
+        await using var factory = new HeroChessFactory();
+        var shop = new ShopAdminTests(factory);
+        using var player = await shop.Register();
+        using var admin = await shop.Register(factory.DevelopmentAdminEmail);
+        async Task<HeroDto> Offer() => (await player.GetFromJsonAsync<HeroDto[]>("/api/v1/shop/heroes", Json))!
+            .Single(h => h.Code == "dev-shop-soldier");
+        var hero = await Offer();
+        async Task Price(string price) => (await admin.PatchAsJsonAsync($"/api/v1/admin/heroes/{hero.Id}/price",
+            new UpdatePriceRequest(price, "confirmed price test"), Json)).EnsureSuccessStatusCode();
+        var me = (await player.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!;
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var ledger = db.CoinTransactions.Where(x => x.PlayerId == me.PlayerId && x.HeroId == hero.Id);
+        try
+        {
+            await Price("500");
+            var confirmed = (await Offer()).CoinPrice;
+            Assert.Equal("500", confirmed);
+            foreach (var price in new[] { "800", "300", "0", "1200" })
+            {
+                await Price(price);
+                var response = await Purchase(player, hero.Id, Guid.NewGuid(), confirmed);
+                Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+                var error = await response.Content.ReadFromJsonAsync<JsonElement>();
+                Assert.Equal("HERO_PRICE_CHANGED", error.GetProperty("code").GetString());
+                Assert.Equal(price, error.GetProperty("details").GetProperty("price").GetString());
+            }
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Purchase(player, hero.Id, Guid.NewGuid(), "1200")).StatusCode);
+            await Price("800");
+            foreach (var invalid in new string?[] { null, "", "-1", "8.00", "9223372036854775808" })
+                Assert.Equal(HttpStatusCode.BadRequest, (await Purchase(player, hero.Id, Guid.NewGuid(), invalid)).StatusCode);
+            Assert.False((await Offer()).IsOwned);
+            Assert.Equal(me.CoinBalance, (await player.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!.CoinBalance);
+            Assert.False(await ledger.AnyAsync());
+
+            var key = Guid.NewGuid();
+            var receipt = await (await Purchase(player, hero.Id, key, "800")).Content.ReadFromJsonAsync<PurchaseHeroDto>(Json);
+            Assert.Equal("800", receipt!.Charged);
+            Assert.Equal("200", receipt.CoinBalance);
+            await Price("900");
+            Assert.Equal(receipt, await (await Purchase(player, hero.Id, key, "800")).Content.ReadFromJsonAsync<PurchaseHeroDto>(Json));
+            Assert.True((await Offer()).IsOwned);
+            Assert.Equal(-800, (await ledger.SingleAsync()).Amount);
+        }
+        finally { await Price(hero.CoinPrice); }
+    }
+
     // Register: Tạo tài khoản và gắn bearer token vào HttpClient.
     private async Task<HttpClient> Register(string? requestedEmail = null)
     {
@@ -202,9 +253,10 @@ public sealed partial class ShopAdminTests : IClassFixture<HeroChessFactory>
     }
 
     // Purchase: POST mua hero kèm Idempotency-Key.
-    private static Task<HttpResponseMessage> Purchase(HttpClient client, Guid heroId, Guid key)
+    private static Task<HttpResponseMessage> Purchase(HttpClient client, Guid heroId, Guid key, string? price = "0")
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/shop/heroes/{heroId}/purchase");
+        if (price != null) request.Content = JsonContent.Create(new { expectedCoinPrice = price });
         request.Headers.Add("Idempotency-Key", key.ToString("D")); return client.SendAsync(request);
     }
     // Post: POST JSON và đọc kết quả T sau khi assert success.

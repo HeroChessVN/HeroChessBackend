@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using HeroChess.Api.Data;
 using HeroChess.Contracts;
 using Microsoft.EntityFrameworkCore;
@@ -10,6 +11,69 @@ namespace HeroChess.IntegrationTests;
 
 public sealed partial class ShopAdminTests
 {
+    [Theory]
+    [InlineData("board")]
+    [InlineData("piece")]
+    public async Task Cosmetic_purchase_checks_confirmed_price_before_debit_and_preserves_retries(string kind)
+    {
+        await using var factory = new HeroChessFactory();
+        var shop = new ShopAdminTests(factory);
+        using var player = await shop.Register();
+        using var admin = await shop.Register(factory.DevelopmentAdminEmail);
+        var me = (await player.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!;
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        async Task<JsonElement> Offer() =>
+            (await player.GetFromJsonAsync<JsonElement>($"/api/v1/{kind}-cosmetics", Json))
+                .GetProperty("items").EnumerateArray().Single(x => x.GetProperty("code").GetString() == "son-mai");
+        var original = await Offer();
+        var id = original.GetProperty("id").GetGuid();
+        async Task SetPrice(string price) => (await admin.PatchAsJsonAsync($"/api/v1/admin/{kind}-cosmetics/{id}/price",
+            new UpdatePriceRequest(price, "price change during checkout"), Json)).EnsureSuccessStatusCode();
+        async Task<HttpResponseMessage> Buy(string? price, Guid key)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/shop/{kind}-cosmetics/{id}/purchase");
+            request.Headers.Add("Idempotency-Key", key.ToString());
+            if (price != null) request.Content = JsonContent.Create(new { expectedCoinPrice = price });
+            return await player.SendAsync(request);
+        }
+        var ledger = db.CoinTransactions.Where(x => x.PlayerId == me.PlayerId &&
+            (x.BoardCosmeticId == id || x.PieceCosmeticId == id));
+        try
+        {
+            await SetPrice("500");
+            var confirmed = (await Offer()).GetProperty("coinPrice").GetString();
+            Assert.Equal("500", confirmed);
+            foreach (var price in new[] { "800", "300", "1200", "0", "800" })
+            {
+                await SetPrice(price);
+                var response = await Buy(confirmed, Guid.NewGuid());
+                var error = await response.Content.ReadFromJsonAsync<JsonElement>();
+                Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+                Assert.Equal("COSMETIC_PRICE_CHANGED", error.GetProperty("code").GetString());
+                Assert.Equal(price, error.GetProperty("details").GetProperty("price").GetString());
+                confirmed = price;
+            }
+            foreach (var invalid in new string?[] { null, "-1", "1.5", "9223372036854775808" })
+                Assert.Equal(HttpStatusCode.BadRequest, (await Buy(invalid, Guid.NewGuid())).StatusCode);
+            Assert.Equal(me.CoinBalance, (await player.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!.CoinBalance);
+            Assert.False((await Offer()).GetProperty("isOwned").GetBoolean());
+            Assert.False(await ledger.AnyAsync());
+
+            var key = Guid.NewGuid();
+            var bought = await Buy(confirmed, key);
+            bought.EnsureSuccessStatusCode();
+            await SetPrice("900");
+            var retry = await Buy(confirmed, key);
+            retry.EnsureSuccessStatusCode();
+            Assert.Equal(await bought.Content.ReadAsStringAsync(), await retry.Content.ReadAsStringAsync());
+            Assert.Equal("200", (await player.GetFromJsonAsync<MeDto>("/api/v1/me", Json))!.CoinBalance);
+            Assert.True((await Offer()).GetProperty("isOwned").GetBoolean());
+            Assert.Equal(-800, (await ledger.SingleAsync()).Amount);
+        }
+        finally { await SetPrice(original.GetProperty("coinPrice").GetString()!); }
+    }
+
     [Theory]
     [InlineData("board")]
     [InlineData("piece")]
@@ -55,10 +119,11 @@ public sealed partial class ShopAdminTests
         Assert.Equal(adminProfile.UserId, audit.ActorUserId);
 
         using var purchase = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/shop/{kind}-cosmetics/{id}/purchase");
+        purchase.Content = JsonContent.Create(new { expectedCoinPrice = "321" });
         purchase.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var bought = await player.SendAsync(purchase);
         bought.EnsureSuccessStatusCode();
-        var receipt = await bought.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Json);
+        var receipt = await bought.Content.ReadFromJsonAsync<JsonElement>(Json);
         Assert.Equal("321", receipt.GetProperty("charged").GetString());
         Assert.Equal("679", receipt.GetProperty("coinBalance").GetString());
         (await admin.PatchAsJsonAsync(priceUrl, new UpdatePriceRequest("0", "Free promotion"), Json)).EnsureSuccessStatusCode();

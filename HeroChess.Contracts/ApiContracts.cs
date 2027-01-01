@@ -153,6 +153,8 @@ public sealed record ReplayEntryDto(int SequenceNo, string Kind, string? ActorSi
 // ReplayPageDto: Trang replay theo sequence.
 public sealed record ReplayPageDto(Guid MatchId, IReadOnlyList<ReplayEntryDto> Entries, int? NextAfterSequence);
 
+public sealed record ShopPurchaseRequest(string? ExpectedCoinPrice);
+
 // PurchaseHeroDto: Kết quả mua, số coin đã trừ và số dư.
 public sealed record PurchaseHeroDto(Guid HeroId, bool Acquired, string CoinBalance, string Charged);
 /// <summary>

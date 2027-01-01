@@ -4,6 +4,7 @@ using HeroChess.Api.Services;
 using HeroChess.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace HeroChess.Api.Controllers;
 
@@ -18,22 +19,31 @@ public sealed class ShopController(ShopService shop, ShopCatalogService catalog,
     // API: POST /api/v1/shop/piece-cosmetics/{id:guid}/purchase.
     // Luồng: ShopController.PurchasePiece → ShopService.PurchasePieceAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
     [HttpPost("piece-cosmetics/{id:guid}/purchase")]
-    public Task<PurchasePieceCosmeticDto> PurchasePiece(Guid id, CancellationToken ct) =>
-        shop.PurchasePieceAsync(current.UserId, id, Request.Headers["Idempotency-Key"].FirstOrDefault(), ct);
+    public Task<PurchasePieceCosmeticDto> PurchasePiece(Guid id,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ShopPurchaseRequest? request,
+        CancellationToken ct) =>
+        shop.PurchasePieceAsync(current.UserId, id, request?.ExpectedCoinPrice,
+            Request.Headers["Idempotency-Key"].FirstOrDefault(), ct);
 
     // PurchaseBoard: Mua bàn cờ bằng giá server và Idempotency-Key; retry cùng nội dung không bị trừ Xu hai lần.
     // API: POST /api/v1/shop/board-cosmetics/{id:guid}/purchase.
     // Luồng: ShopController.PurchaseBoard → ShopService.PurchaseBoardAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
     [HttpPost("board-cosmetics/{id:guid}/purchase")]
-    public Task<PurchaseBoardCosmeticDto> PurchaseBoard(Guid id, CancellationToken ct) =>
-        shop.PurchaseBoardAsync(current.UserId, id, Request.Headers["Idempotency-Key"].FirstOrDefault(), ct);
+    public Task<PurchaseBoardCosmeticDto> PurchaseBoard(Guid id,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ShopPurchaseRequest? request,
+        CancellationToken ct) =>
+        shop.PurchaseBoardAsync(current.UserId, id, request?.ExpectedCoinPrice,
+            Request.Headers["Idempotency-Key"].FirstOrDefault(), ct);
 
     // API: POST /api/v1/shop/heroes/{heroId:guid}/purchase.
     // Luồng: ShopController.PurchaseHero → ShopService.PurchaseHeroAsync; xem tài liệu API trong docs/defense/HeroChess_API_Guide_VI.docx.
     [HttpPost("heroes/{heroId:guid}/purchase")]
     // PurchaseHero: Đọc header Idempotency-Key và chuyển actor/hero sang ShopService.
-    public async Task<ActionResult<PurchaseHeroDto>> PurchaseHero(Guid heroId, CancellationToken ct) =>
-        Ok(await shop.PurchaseHeroAsync(current.UserId, heroId, Request.Headers["Idempotency-Key"].FirstOrDefault(), ct));
+    public async Task<ActionResult<PurchaseHeroDto>> PurchaseHero(Guid heroId,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ShopPurchaseRequest? request,
+        CancellationToken ct) =>
+        Ok(await shop.PurchaseHeroAsync(current.UserId, heroId, request?.ExpectedCoinPrice,
+            Request.Headers["Idempotency-Key"].FirstOrDefault(), ct));
 
     // Heroes: Danh sách hero đang bán trong cửa hàng.
     // API: GET /api/v1/shop/heroes.

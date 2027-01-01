@@ -62,16 +62,25 @@ export default function Shop({ token, onChanged, onError }) {
   }
   function purchase(type, item) {
     const key = type + "/" + item.id;
-    let id = attempts.current.get(key);
-    if (!id) {
-      id = crypto.randomUUID();
-      attempts.current.set(key, id);
+    let attempt = attempts.current.get(key);
+    if (!attempt) {
+      attempt = { id: crypto.randomUUID(), price: item.coinPrice };
+      attempts.current.set(key, attempt);
     }
     act(async () => {
-      await api(token, "/shop/" + type + "/" + item.id + "/purchase", {
-        method: "POST",
-        headers: { "Idempotency-Key": id },
-      });
+      try {
+        await api(token, "/shop/" + type + "/" + item.id + "/purchase", {
+          method: "POST",
+          headers: { "Idempotency-Key": attempt.id },
+          body: { expectedCoinPrice: String(attempt.price) },
+        });
+      } catch (error) {
+        if (error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status))
+          attempts.current.delete(key);
+        if (error.code !== "HERO_PRICE_CHANGED" && error.code !== "COSMETIC_PRICE_CHANGED") throw error;
+        setNotice("Giá " + item.name + " đã thay đổi. Chưa trừ Xu. Hãy kiểm tra giá mới trước khi mua lại.");
+        return;
+      }
       attempts.current.delete(key);
       setNotice("Đã mua " + item.name + ".");
     });
