@@ -10,7 +10,7 @@ if ($env:GITHUB_RUN_ID) {
 # Only assign codes for verified tests. A runner case is not a workbook ID.
 $rules = Import-PowerShellDataFile "$PSScriptRoot/BusinessRules.psd1"
 $references = Import-Csv "$PSScriptRoot/report5-references.csv"
-$apiLinks = @{}
+$methodLinks = @{}
 $seen = @{}
 function Resolve-Rule([string]$name) {
     if ($rules.ContainsKey($name)) {
@@ -36,10 +36,10 @@ $rows = @(foreach ($suite in 'rules','api','benchmark') {
             $key += ':' + $Matches[1]
         }
         $br = Resolve-Rule $key
-        if ($suite -eq 'api') {
+        if ($suite -in 'api','rules') {
             $methodId = "$($method.className.Split('.')[-1]).$($method.name)"
-            if (!$apiLinks.ContainsKey($methodId)) { $apiLinks[$methodId] = @() }
-            $apiLinks[$methodId] += [pscustomobject]@{ Test=$result.testName; BR=$br }
+            if (!$methodLinks.ContainsKey($methodId)) { $methodLinks[$methodId] = @() }
+            $methodLinks[$methodId] += [pscustomobject]@{ Test=$result.testName; BR=$br; Outcome=$result.outcome; Suite=$suite }
         }
         [pscustomobject]@{ Suite=$suite; Feature=$feature; BR=$br; Test=$result.testName
             Outcome=$result.outcome; Seconds=([timespan]$result.duration).TotalSeconds
@@ -56,15 +56,20 @@ if (Test-Path "$root/frontend.xml") {
     })
 }
 $rows | Sort-Object Suite,Feature,Test | Export-Csv "$root/test-cases.csv" -Encoding utf8BOM
-$missing = @($references | Where-Object { $_.Method -and !$apiLinks.ContainsKey($_.Method) })
+$parameters = @{ ADMI_018='kind: "board"'; ADMI_019='kind: "piece"'; SHOP_012='kind: "board"'; SHOP_013='kind: "piece"'; BOTM_013='completion: 4' }
+$coverageFailures = @()
 $workbook = foreach ($ref in $references) {
-    $matchesForMethod = $apiLinks[$ref.Method]
+    $parameter = $parameters[$ref.CaseId]
+    $matchesForMethod = @($methodLinks[$ref.Method] | Where-Object { $_.Test -and (!$parameter -or $_.Test.Contains("($parameter)")) })
     [pscustomobject]@{
         CaseId=$ref.CaseId; Scope=$ref.Scope; Method=$ref.Method
-        RunnerCases=@($matchesForMethod | Where-Object Test).Count
+        Parameter=$parameter; RunnerCases=$matchesForMethod.Count; Commit=$commit; Run=$run
+        Suite=(($matchesForMethod.Suite | Sort-Object -Unique) -join ', ')
+        Passed=@($matchesForMethod | Where-Object Outcome -eq Passed).Count
         RelatedBR=(($matchesForMethod.BR -split ',\s*' | Where-Object { $_ } | Sort-Object -Unique) -join ', ')
     }
 }
+$missing = @($workbook | Where-Object { $_.Method -and !$_.RunnerCases })
 $workbook | Export-Csv "$root/workbook-links.csv" -Encoding utf8BOM
 $links = @(foreach ($row in $rows) {
     if (!$row.BR) { continue }
@@ -92,8 +97,13 @@ $summary = @(
     '### Line and branch coverage by suite (do not add percentages)'
     foreach ($suite in 'rules','api') {
         $file = Get-ChildItem "$root/$suite" -Recurse -Filter '*.cobertura.xml' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if (!$file) { "- $suite unavailable"; continue }
+        if (!$file) { $coverageFailures += "$suite missing"; continue }
         [xml]$doc = Get-Content $file.FullName -Raw -Encoding UTF8
+        $primary = if ($suite -eq 'rules') { 'HeroChess.Rules' } else { 'HeroChess.Api' }
+        $target = $doc.coverage.packages.package | Where-Object name -eq $primary
+        if (!$target -or [double]$target.'line-rate' -lt 0.85 -or [double]$target.'branch-rate' -lt 0.75) {
+            $coverageFailures += "$primary requires 85% lines and 75% branches"
+        }
         foreach ($pkg in $doc.coverage.packages.package) {
             if ($pkg.name -in 'HeroChess.Api','HeroChess.Rules','HeroChess.Contracts') {
                 "- $suite / $($pkg.name) = $([math]::Round(100 * [double]$pkg.'line-rate',2))% lines, $([math]::Round(100 * [double]$pkg.'branch-rate',2))% branches"
@@ -101,11 +111,12 @@ $summary = @(
         }
     }
     ''
+    foreach ($failure in $coverageFailures) { "Coverage gate failed: $failure" }
     "Runner cases with a verified BR reference: $(@($rows | Where-Object BR).Count) of $($rows.Count)."
     ''
     "Distinct rule IDs: $(@($links.Rule | Sort-Object -Unique).Count). See by-rule.csv for reverse lookup."
     'See test-cases.csv. Empty BR means unmapped. Counts include individual parameter sets.'
-    "Report 5 references with matching API methods: $(@($workbook | Where-Object RunnerCases).Count) of $($workbook.Count). See workbook-links.csv. A method match does not certify a workbook scenario."
+    "Report 5 references with matching .NET methods: $(@($workbook | Where-Object RunnerCases).Count) of $($workbook.Count). See workbook-links.csv. A method match does not certify a workbook scenario."
     if ($missing.Count) { "Unmatched workbook references: $($missing.CaseId -join ', ')" }
     if ($obsolete.Count) { "Unmatched test names: $($obsolete -join ', ')" }
 )
@@ -113,5 +124,6 @@ $summary | Set-Content "$root/summary.md" -Encoding utf8
 foreach ($suite in 'rules','api','frontend','benchmark') {
     if ($suite -notin $rows.Suite) { throw "Missing results for $suite" }
 }
+if ($coverageFailures.Count) { throw ($coverageFailures -join ', ') }
 if ($obsolete.Count -or $missing.Count) { throw "Verify stale references in summary.md" }
 if ($rows.Where({$_.Outcome -ne 'Passed'}).Count) { throw 'Failed or skipped cases in test-cases.csv' }

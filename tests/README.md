@@ -17,7 +17,7 @@ The API test project contains both pure policy/algorithm tests and API/database 
 
 ### GitHub Actions CI
 
-`.github/workflows/backend-ci.yml` runs on pushes to `master`, pull requests targeting `master`, and manual **Actions → Backend CI → Run workflow** runs. It restores and builds the backend solution in Release, then runs both test projects above. The API/policy suite still runs if the Rules suite fails after a successful build; any failed test step makes the job fail.
+`.github/workflows/backend-ci.yml` runs on pushes to `master` or `ci/**`, pull requests targeting `master`, and manual **Actions → Backend CI → Run workflow** runs. It restores and builds the backend solution in Release, then runs both test projects above. The API/policy suite still runs if the Rules suite fails after a successful build; any failed test step makes the job fail.
 
 Each run creates its own PostgreSQL 18 service with test-only credentials. The fixture installs the schema and test data; migration tests may create additional disposable databases on that service. No production database, Azure credentials or SMTP credentials are used. The service is discarded after the job.
 
@@ -26,17 +26,17 @@ Open the run's **Build and test backend** job for execution logs. Download **bac
 - `rules/rules.trx` and `rules/rules.html`: individual Rules test results.
 - `api/api.trx` and `api/api.html`: individual API, policy and algorithm test results.
 - `frontend.xml` contains Node JUnit cases from `frontend/src/*.test.js` and `tests/web/*.test.mjs`.
-- `by-rule.csv` indexes tests by rule. `workbook-links.csv` cross-references Report 5 scenarios with API test methods. See [version boundaries and evidence](../docs/implementation/ci-rule-mapping-vi.md).
+- `by-rule.csv` indexes tests by rule. `workbook-links.csv` cross-references Report 5 scenarios with Rules and API test methods and selects the board, piece or support branch for ADMI_018, ADMI_019, SHOP_012, SHOP_013 and BOTM_013. See [version boundaries and evidence](../docs/implementation/ci-rule-mapping-vi.md).
 - `summary.md` and `test-cases.csv` contain suite totals, feature/test names, known BR links, outcomes, durations in seconds, SHA, run URL and source files. Empty BR cells require manual mapping. Local runs with uncommitted changes are labelled.
 - `rules/**/*.cobertura.xml` and `api/**/*.cobertura.xml` measure .NET line coverage per assembly in each run. Overlapping assemblies must not be added together. Use the rates in the summary independently.
 - The Army v2 search benchmark runs separately on every build. Enable `run_benchmarks` on manual dispatch for all seven benchmarks, including six extended evaluations. Keep performance evidence separate from functional totals.
-- Enable `run_smoke` on manual dispatch to start a local API on a separate disposable database. Inspect the four logs in `smoke/` for HTTP, WebSocket, ranking history and mixed load.
+- After successful functional tests and benchmark, every run starts a local API on a separate disposable database. Inspect the four logs in `smoke/` for HTTP, WebSocket, ranking history and mixed load.
 - `run.md`: tested commit, workflow-run URL, attempt and UTC timestamp.
 - `dotnet-info.txt`: SDK/runtime and runner environment details.
 
 Reports are uploaded even when a test fails, provided the runner reaches the upload step. Artifacts are retained for 90 days subject to repository policy; download the submission evidence before it expires. For pull requests, the tested commit is normally GitHub's merge commit, recorded in `run.md`.
 
-Use the run URL and tested commit as evidence in the test workbook. Match automated runner cases to the workbook scenarios before reporting an automation percentage; parameterized instances and feature scenarios are different counts. The frontend suite runs Node tests, with no Unity client or browser interaction. The Azure deployment workflow remains independent and has no CI test gate. Configure the CI job as a required check in GitHub branch protection/rulesets to block pull-request merges when tests fail; direct pushes and manual deployments need separate protection.
+Use the run URL and tested commit as evidence in the test workbook. Match automated runner cases to the workbook scenarios before reporting an automation percentage; parameterized instances and feature scenarios are different counts. The frontend suite runs Node tests, with no Unity client or browser interaction. The Azure workflow is callable only from a workflow. Backend CI calls it after the tests job succeeds on a push to master or a manual master run with `deploy` selected. Manual runs default to testing only. Coverage requires 85% lines and 75% branches for Rules in the Rules suite and Api in the API suite. Missing coverage fails the job. Configure the CI job as a required check in GitHub branch protection/rulesets to block pull-request merges when tests fail; restrict direct pushes to master.
 
 For measured production-assembly coverage, use the installed Microsoft collector:
 

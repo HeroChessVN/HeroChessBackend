@@ -2,13 +2,13 @@ name: Backend CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, 'ci/**']
   pull_request:
     branches: [master]
   workflow_dispatch:
     inputs:
-      run_smoke:
-        description: Run four local Kestrel smoke checks using an isolated database
+      deploy:
+        description: Deploy master after successful tests and smoke checks
         type: boolean
         default: false
       run_benchmarks:
@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   group: backend-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   tests:
@@ -91,7 +91,7 @@ jobs:
           --configuration Release --no-build --no-restore
           --logger "trx;LogFileName=rules.trx"
           --logger "html;LogFileName=rules.html"
-          --collect:"Code Coverage;Format=cobertura"
+          --settings tests/coverage.runsettings --collect:"Code Coverage;Format=cobertura"
           --results-directory artifacts/ci/rules
           -- RunConfiguration.TreatNoTestsAsError=true
 
@@ -103,7 +103,7 @@ jobs:
           --logger "trx;LogFileName=api.trx"
           --logger "html;LogFileName=api.html"
           --filter "Category!=Benchmark"
-          --collect:"Code Coverage;Format=cobertura"
+          --settings tests/coverage.runsettings --collect:"Code Coverage;Format=cobertura"
           --results-directory artifacts/ci/api
           -- RunConfiguration.TreatNoTestsAsError=true
 
@@ -124,7 +124,7 @@ jobs:
           -- RunConfiguration.TreatNoTestsAsError=true
 
       - name: Local HTTP, WebSocket, history and mixed-load smoke tests
-        if: ${{ inputs.run_smoke && success() }}
+        if: success()
         shell: pwsh
         run: |
           docker exec ${{ job.services.postgres.id }} createdb -U postgres hc_smoke
@@ -136,8 +136,12 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          ./tests/Export-Evidence.ps1
-          Get-Content artifacts/ci/summary.md >> $env:GITHUB_STEP_SUMMARY
+          try { ./tests/Export-Evidence.ps1 }
+          finally {
+            if (Test-Path artifacts/ci/summary.md) {
+              Get-Content artifacts/ci/summary.md | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            }
+          }
 
       - name: Upload test evidence
         if: ${{ always() }}
@@ -149,3 +153,11 @@ jobs:
             !artifacts/ci/smoke-*.log
           if-no-files-found: error
           retention-days: 90
+
+  deploy:
+    if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || inputs.deploy)
+    needs: tests
+    uses: ./.github/workflows/deploy-azure.yml
+    secrets:
+      AZURE_DEPLOY_KEY: ${{ secrets.AZURE_DEPLOY_KEY }}
+      AZURE_KNOWN_HOSTS: ${{ secrets.AZURE_KNOWN_HOSTS }}

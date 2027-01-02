@@ -1,5 +1,6 @@
 # Exact runner names only. See docs/implementation/ci-rule-mapping-vi.md for the version boundaries.
 @{
+    'FullArmyChargesEverySoldierAtBudgetBoundary' = 'BR-ARM-02'
     'A_shield_skill_is_considered_before_declaring_checkmate' = 'BR-CHK-04, BR-CHK-05'
     'Admin_api_requires_admin_role_and_player_cannot_reach_admin_endpoints' = 'BR-ADM-01'
     'Admin_can_adjust_wallet_and_grant_then_revoke_only_admin_granted_heroes' = 'BR-ADM-05'

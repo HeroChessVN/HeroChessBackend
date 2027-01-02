@@ -6,6 +6,23 @@ namespace HeroChess.Rules.Tests;
 public sealed class ArmyDeploymentTests
 {
     [Theory]
+    [InlineData(49)]
+    [InlineData(50)]
+    [InlineData(51)]
+    public void FullArmyChargesEverySoldierAtBudgetBoundary(int total)
+    {
+        var army = Minimum(); // 15 SP
+        foreach (var x in new[] { 1, 2, 3, 5, 6, 7 })
+            army.Add(army[3] with { EntryNo = army.Count + 1, Position = new(x, 3) });
+        foreach (var x in new[] { 0, 2, 6, 8 })
+            army.Add(new(army.Count + 1, Guid.NewGuid(), null, PieceClass.Cannon, 7, new(x, 2)));
+        army[^1] = army[^1] with { SetupPoints = total - 42 };
+        var errors = ArmyDeployment.Validate(army, 50, 10, limits: new());
+        if (total <= 50) Assert.Empty(errors);
+        else Assert.Equal("SP_BUDGET_EXCEEDED", Assert.Single(errors).Code);
+    }
+
+    [Theory]
     [InlineData("elephant.diagonal_range", 4, 4, 4)]
     [InlineData("elephant.alternating_distance", 2, 2, 2)]
     [InlineData("elephant.river_crossing", 1, 1, 1)]
